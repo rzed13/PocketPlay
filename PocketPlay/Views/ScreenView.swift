@@ -2,7 +2,8 @@
 // Copyright (C) 2026 rzed13
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-import MetalKit
+import Metal
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -51,44 +52,53 @@ struct ScreenView: UIViewRepresentable {
     }
 }
 
+/// The game screen. Everything Metal does (building the shaders, uploading
+/// frames, waiting for a drawable, drawing) happens on its own queue, so the
+/// main thread never waits on the GPU or the display: a slow GPU drops frames
+/// instead of freezing touches and animations.
 final class ScreenUIView: UIView {
     var platform: GamePlatform = .gb {
-        didSet { if oldValue != platform { redraw() } }
+        didSet { if oldValue != platform { pipe.set(filter: filter, platform: platform) } }
     }
     private var imageSize = CGSize(width: 240, height: 160)
-    private let renderer = ScreenRenderer()
-    private let metalView: MTKView
-    /// Used only if Metal can't start.
+    private let metalLayer = CAMetalLayer()
+    /// Used if Metal can't start or the GPU reports an error.
     private let fallbackLayer = CALayer()
+    private let pipe: ScreenPipe
+    private var usingFallback = false
+    private var lastFrame: VideoFrame?
+    private var filter = ScreenFilter.current
     private var defaultsObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
-        metalView = MTKView(frame: .zero, device: renderer?.device)
+        pipe = ScreenPipe(layer: metalLayer)
         super.init(frame: frame)
         backgroundColor = .black
-        if let renderer {
-            metalView.colorPixelFormat = renderer.pixelFormat
-            metalView.framebufferOnly = true
-            // Draw only when a frame arrives (or a setting changes), not on a timer.
-            metalView.isPaused = true
-            metalView.enableSetNeedsDisplay = false
-            metalView.autoResizeDrawable = true
-            metalView.isOpaque = true
-            metalView.backgroundColor = .black
-            metalView.isUserInteractionEnabled = false
-            addSubview(metalView)
-        } else {
-            fallbackLayer.magnificationFilter = .nearest
-            fallbackLayer.contentsGravity = .resize
-            fallbackLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-            layer.addSublayer(fallbackLayer)
+        for sublayer in [fallbackLayer, metalLayer] as [CALayer] {
+            sublayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+            layer.addSublayer(sublayer)
         }
+        fallbackLayer.magnificationFilter = .nearest
+        fallbackLayer.contentsGravity = .resize
+        metalLayer.pixelFormat = ScreenRenderer.pixelFormat
+        metalLayer.framebufferOnly = true
+        metalLayer.isOpaque = true
+        metalLayer.allowsNextDrawableTimeout = true
+        metalLayer.device = ScreenPipe.device
+        if ScreenPipe.device == nil {
+            usingFallback = true
+            metalLayer.isHidden = true
+        }
+        pipe.onFailure = { [weak self] in self?.useFallback() }
+        pipe.set(filter: filter, platform: platform)
         isAccessibilityElement = true
         accessibilityLabel = "Game screen"
         // A filter change shows straight away, even on a paused game.
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.redraw()
+            guard let self, ScreenFilter.current != self.filter else { return }
+            self.filter = .current
+            self.pipe.set(filter: self.filter, platform: self.platform)
         }
     }
 
@@ -99,23 +109,25 @@ final class ScreenUIView: UIView {
     }
 
     func show(_ frame: VideoFrame) {
+        lastFrame = frame
         let size = CGSize(width: frame.width, height: frame.height)
         if size != imageSize {
             imageSize = size
             setNeedsLayout()
-            layoutIfNeeded()
         }
-        if let renderer {
-            renderer.upload(frame)
-            redraw()
-        } else {
+        if usingFallback {
             fallbackLayer.contents = frame.cgImage
+        } else {
+            pipe.submit(frame)
         }
     }
 
-    private func redraw() {
-        guard let renderer, metalView.bounds.width > 0 else { return }
-        renderer.draw(in: metalView, filter: .current, platform: platform)
+    /// Switches to plain Core Animation drawing for the rest of this game.
+    private func useFallback() {
+        guard !usingFallback else { return }
+        usingFallback = true
+        metalLayer.isHidden = true
+        fallbackLayer.contents = lastFrame?.cgImage
     }
 
     override func layoutSubviews() {
@@ -123,31 +135,132 @@ final class ScreenUIView: UIView {
         // Fill the screen window. When each game pixel is under 4 device pixels,
         // snap to a whole number so pixels stay even; above that the difference
         // can't be seen, and snapping would leave a black border.
+        let displayScale = window?.screen.scale ?? traitCollection.displayScale
         let fitScale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
-        let devicePixels = fitScale * traitCollection.displayScale
-        let integerScale = floor(devicePixels) / traitCollection.displayScale
+        let devicePixels = fitScale * displayScale
+        let integerScale = floor(devicePixels) / displayScale
         let scale = devicePixels < 4 && integerScale >= 1 && integerScale / fitScale > 0.85 ? integerScale : fitScale
         let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         let rect = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                           width: size.width, height: size.height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metalView.frame = rect
+        metalLayer.frame = rect
+        metalLayer.contentsScale = displayScale
         fallbackLayer.frame = rect
         CATransaction.commit()
-        redraw()
+        let pixels = CGSize(width: (rect.width * displayScale).rounded(), height: (rect.height * displayScale).rounded())
+        if pixels.width > 0, pixels.height > 0 {
+            pipe.resize(to: pixels)
+        }
+    }
+}
+
+/// Owns the Metal work for one screen, on a private serial queue.
+final class ScreenPipe {
+    static let device = MTLCreateSystemDefaultDevice()
+
+    private let queue = DispatchQueue(label: "PocketPlay.screen", qos: .userInteractive)
+    private let layer: CAMetalLayer
+    /// Called on the main thread if Metal can't draw.
+    var onFailure: (() -> Void)?
+
+    // Shared with the main thread, under `lock`.
+    private let lock = NSLock()
+    private var pendingFrame: VideoFrame?
+    private var filter = ScreenFilter.none
+    private var platform = GamePlatform.gb
+    private var drawableSize = CGSize.zero
+    private var scheduled = false
+
+    // Queue only.
+    private var renderer: ScreenRenderer?
+    private var failed = false
+    private var inFlight = 0
+    private var skippedWhileBusy = false
+
+    init(layer: CAMetalLayer) {
+        self.layer = layer
+    }
+
+    func submit(_ frame: VideoFrame) {
+        lock.lock(); pendingFrame = frame; lock.unlock()
+        schedule()
+    }
+
+    func set(filter: ScreenFilter, platform: GamePlatform) {
+        lock.lock(); self.filter = filter; self.platform = platform; lock.unlock()
+        schedule()
+    }
+
+    func resize(to size: CGSize) {
+        lock.lock(); drawableSize = size; lock.unlock()
+        schedule()
+    }
+
+    /// Runs one draw on the queue, coalescing requests that arrive meanwhile.
+    private func schedule() {
+        lock.lock()
+        let already = scheduled
+        scheduled = true
+        lock.unlock()
+        if !already { queue.async { [weak self] in self?.run() } }
+    }
+
+    private func run() {
+        lock.lock()
+        scheduled = false
+        let frame = pendingFrame
+        pendingFrame = nil
+        let filter = self.filter, platform = self.platform, size = drawableSize
+        lock.unlock()
+
+        guard !failed else { return }
+        if renderer == nil {
+            renderer = ScreenRenderer()
+            if renderer == nil { return fail() }
+        }
+        guard let renderer else { return }
+        if let frame { renderer.upload(frame) }
+        guard renderer.hasFrame, size.width > 0, size.height > 0 else { return }
+        // Keep at most two frames on the GPU; drop one rather than wait.
+        guard inFlight < 2 else { skippedWhileBusy = true; return }
+        if layer.drawableSize != size { layer.drawableSize = size }
+        guard let drawable = layer.nextDrawable() else { return }
+        inFlight += 1
+        renderer.draw(to: drawable, filter: filter, platform: platform) { [weak self] ok in
+            self?.queue.async {
+                guard let self else { return }
+                self.inFlight -= 1
+                if !ok {
+                    self.fail()
+                } else if self.skippedWhileBusy {
+                    self.skippedWhileBusy = false
+                    self.schedule()
+                }
+            }
+        }
+    }
+
+    private func fail() {
+        failed = true
+        DispatchQueue.main.async { [weak self] in self?.onFailure?() }
     }
 }
 
 /// Uploads frames into textures and draws them through ScreenShaders.metal.
+/// Use from one thread at a time.
 final class ScreenRenderer {
+    static let pixelFormat = MTLPixelFormat.bgra8Unorm
     let device: MTLDevice
-    let pixelFormat = MTLPixelFormat.bgra8Unorm
+    var pixelFormat: MTLPixelFormat { Self.pixelFormat }
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     /// The newest frame and the one before it (for the LCD's slow response).
     private var current: MTLTexture?
     private var previous: MTLTexture?
+
+    var hasFrame: Bool { current != nil }
 
     /// Matches ScreenParams in ScreenShaders.metal.
     private struct Params {
@@ -160,13 +273,13 @@ final class ScreenRenderer {
     }
 
     init?() {
-        guard let device = MTLCreateSystemDefaultDevice(),
+        guard let device = ScreenPipe.device,
               let queue = device.makeCommandQueue(),
               let library = device.makeDefaultLibrary() else { return nil }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "screen_vertex")
         descriptor.fragmentFunction = library.makeFunction(name: "screen_fragment")
-        descriptor.colorAttachments[0].pixelFormat = pixelFormat
+        descriptor.colorAttachments[0].pixelFormat = Self.pixelFormat
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
         self.device = device
         self.queue = queue
@@ -174,7 +287,7 @@ final class ScreenRenderer {
     }
 
     func upload(_ frame: VideoFrame) {
-        // Write into the older of the two textures (never the one on screen).
+        // Write into the older of the two textures (never the newest one).
         var texture = previous !== current ? previous : nil
         if texture?.width != frame.width || texture?.height != frame.height {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -182,7 +295,7 @@ final class ScreenRenderer {
             descriptor.usage = .shaderRead
             texture = device.makeTexture(descriptor: descriptor)
         }
-        guard let texture else { return }
+        guard let texture, frame.pixels.count >= frame.bytesPerRow * frame.height else { return }
         frame.pixels.withUnsafeBytes { bytes in
             texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
                             withBytes: bytes.baseAddress!, bytesPerRow: frame.bytesPerRow)
@@ -191,12 +304,20 @@ final class ScreenRenderer {
         current = texture
     }
 
-    func draw(in view: MTKView, filter: ScreenFilter, platform: GamePlatform) {
-        guard current != nil, let drawable = view.currentDrawable,
-              let pass = view.currentRenderPassDescriptor,
-              let commands = queue.makeCommandBuffer() else { return }
-        encode(into: commands, pass: pass, outputSize: view.drawableSize, filter: filter, platform: platform)
+    /// Draws into a layer's drawable and presents it. `completion` gets false on a GPU error.
+    func draw(to drawable: CAMetalDrawable, filter: ScreenFilter, platform: GamePlatform,
+              completion: @escaping (Bool) -> Void) {
+        guard let commands = queue.makeCommandBuffer() else { return completion(true) }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        pass.colorAttachments[0].storeAction = .store
+        encode(into: commands, pass: pass,
+               outputSize: CGSize(width: drawable.texture.width, height: drawable.texture.height),
+               filter: filter, platform: platform)
         commands.present(drawable)
+        commands.addCompletedHandler { buffer in completion(buffer.status != .error) }
         commands.commit()
     }
 
