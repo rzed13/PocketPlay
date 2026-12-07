@@ -16,17 +16,19 @@ struct LibraryView: View {
     @State private var playing: Game?
     @State private var renaming: Game?
     @State private var newTitle = ""
-    @State private var filter: GamePlatform?
+    @AppStorage(LibraryPage.storageKey) private var storedPage = LibraryPage.recent.rawValue
     @State private var artworkTarget: Game?
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var artworkMessage: String?
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
 
-    private var visibleGames: [Game] {
-        library.games
-            .filter { filter == nil || $0.platform == filter }
-            .sorted { ($0.lastPlayed ?? $0.dateAdded) > ($1.lastPlayed ?? $1.dateAdded) }
+    private var pages: [LibraryPage] { LibraryPage.pages(for: library.games) }
+
+    /// The page on screen; a page whose console has no games left falls back to Recent.
+    private var page: Binding<LibraryPage> {
+        Binding(get: { LibraryPage.resolve(storedPage, games: library.games) },
+                set: { storedPage = $0.rawValue })
     }
 
     var body: some View {
@@ -35,20 +37,18 @@ struct LibraryView: View {
                 if library.games.isEmpty {
                     emptyState
                 } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(visibleGames) { game in
-                                GameTile(game: game, artwork: library.artwork(for: game),
-                                         revision: library.artworkRevision)
-                                    .onTapGesture { playing = game }
-                                    .contextMenu { menu(for: game) }
-                            }
+                    // Swipe sideways between Recent and one page per console, like the Home Screen.
+                    TabView(selection: page) {
+                        ForEach(pages, id: \.self) { page in
+                            grid(page.games(from: library.games))
+                                .tag(page)
                         }
-                        .padding()
                     }
+                    .tabViewStyle(.page(indexDisplayMode: pages.count > 1 ? .always : .never))
+                    .indexViewStyle(.page(backgroundDisplayMode: .always))
                 }
             }
-            .navigationTitle("Library")
+            .navigationTitle(library.games.isEmpty ? "Library" : page.wrappedValue.title)
             .safeAreaInset(edge: .bottom) {
                 if let current = running.current, running.isSuspended {
                     ResumeBar(game: current.game, artwork: library.artwork(for: current.game),
@@ -63,13 +63,7 @@ struct LibraryView: View {
                     Button { showingSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Menu {
-                        Picker("Show", selection: $filter) {
-                            Text("All").tag(GamePlatform?.none)
-                            ForEach(GamePlatform.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
-                        }
-                    } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showingImporter = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Import games")
                 }
@@ -123,6 +117,21 @@ struct LibraryView: View {
                     .environmentObject(library)
                     .environmentObject(running)
             }
+        }
+    }
+
+    private func grid(_ games: [Game]) -> some View {
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(games) { game in
+                    GameTile(game: game, artwork: library.artwork(for: game),
+                             revision: library.artworkRevision)
+                        .onTapGesture { playing = game }
+                        .contextMenu { menu(for: game) }
+                }
+            }
+            .padding()
+            .padding(.bottom, 32)   // clear of the page dots
         }
     }
 
