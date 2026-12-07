@@ -191,10 +191,18 @@ struct GameView: View {
         createSession()
     }
 
+    /// The controller's Fast Forward input: normal speed ↔ double speed.
+    private func toggleFastForward() {
+        guard let session else { return }
+        session.speed = session.speed > 1 ? 1 : 2
+        showToast(session.speed > 1 ? "Fast Forward 2x" : "Normal Speed")
+    }
+
     private func attach(_ current: RunningGame.Current) {
         detectedPlatform = current.platform
         controllers.retarget(to: current.session.input)
         controllers.onMenuPressed = { openMenu() }
+        controllers.onFastForwardPressed = { toggleFastForward() }
         session = current.session
         states = current.states
         library.markPlayed(game)
@@ -213,6 +221,7 @@ struct GameView: View {
             let states = SaveStateStore(folder: library.statesFolder(for: game))
             controllers.retarget(to: session.input)
             controllers.onMenuPressed = { openMenu() }
+            controllers.onFastForwardPressed = { toggleFastForward() }
             self.session = session
             self.states = states
             library.markPlayed(game)

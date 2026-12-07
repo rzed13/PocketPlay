@@ -3,19 +3,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import Combine
+import Foundation
 import GameController
 
 /// Maps MFi, Xbox, PlayStation and other extended gamepads, plus hardware
-/// keyboards, onto the emulated buttons.
+/// keyboards, onto the emulated buttons, using each controller kind's mapping
+/// from Settings › Controllers.
 @MainActor
 final class GameControllerInput: ObservableObject {
     @Published private(set) var connectedControllerName: String?
 
-    /// Called when the Menu/Options button is pressed, so the game screen can open its menu.
+    /// Called when the mapped Menu input is pressed, so the game screen can open its menu.
     var onMenuPressed: (() -> Void)?
+    /// Called when the mapped Fast Forward input is pressed.
+    var onFastForwardPressed: (() -> Void)?
 
     private nonisolated(unsafe) var input: InputState
     private var observers: [NSObjectProtocol] = []
+
+    /// Mappings and last-held actions, read on the controller callback queue.
+    private nonisolated let lock = NSLock()
+    private nonisolated(unsafe) var mappings: [ControllerKind: ControllerMapping] = [:]
+    private nonisolated(unsafe) var held: [String: Set<ControllerAction>] = [:]
 
     init(input: InputState) {
         self.input = input
@@ -30,8 +39,11 @@ final class GameControllerInput: ObservableObject {
         observers.append(center.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.attachKeyboard() }
         })
-        GCController.controllers().forEach(attach)
-        attachKeyboard()
+        // A mapping was changed, or Settings finished listening for a button: take the controllers back.
+        observers.append(center.addObserver(forName: .controllerMappingChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.attachAll() }
+        })
+        attachAll()
         GCController.startWirelessControllerDiscovery()
     }
 
@@ -46,6 +58,12 @@ final class GameControllerInput: ObservableObject {
         self.input = input
     }
 
+    private func attachAll() {
+        lock.lock(); mappings = [:]; held = [:]; lock.unlock()
+        GCController.controllers().forEach(attach)
+        attachKeyboard()
+    }
+
     private func refreshConnected() {
         connectedControllerName = GCController.controllers().first?.vendorName
         if GCController.controllers().isEmpty {
@@ -56,53 +74,36 @@ final class GameControllerInput: ObservableObject {
     private func attach(_ controller: GCController) {
         refreshConnected()
         guard let pad = controller.extendedGamepad else { return }
+        let kind = ControllerInputs.kind(of: controller)
+        let id = "pad.\(ObjectIdentifier(controller).hashValue)"
+        // The Menu button reports through its own handler on some controllers.
+        pad.buttonMenu.pressedChangedHandler = nil
         pad.valueChangedHandler = { [weak self] pad, _ in
-            self?.update(from: pad)
+            self?.update(ControllerInputs.pressed(on: pad), kind: kind, id: id, source: .controller)
         }
-        pad.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
-            if pressed { Task { @MainActor in self?.onMenuPressed?() } }
-        }
-    }
-
-    private nonisolated func update(from pad: GCExtendedGamepad) {
-        var pressed = Set<GameButton>()
-        // Face buttons: A/B follow position (right = A), the way handhelds lay them out.
-        if pad.buttonB.isPressed { pressed.insert(.a) }
-        if pad.buttonA.isPressed { pressed.insert(.b) }
-        if pad.buttonX.isPressed { pressed.insert(.select) }
-        if pad.buttonY.isPressed { pressed.insert(.start) }
-        if pad.buttonOptions?.isPressed == true { pressed.insert(.select) }
-        if pad.leftShoulder.isPressed || pad.leftTrigger.isPressed { pressed.insert(.l) }
-        if pad.rightShoulder.isPressed || pad.rightTrigger.isPressed { pressed.insert(.r) }
-
-        let dpad = pad.dpad
-        let stick = pad.leftThumbstick
-        let threshold: Float = 0.5
-        if dpad.up.isPressed || stick.yAxis.value > threshold { pressed.insert(.up) }
-        if dpad.down.isPressed || stick.yAxis.value < -threshold { pressed.insert(.down) }
-        if dpad.left.isPressed || stick.xAxis.value < -threshold { pressed.insert(.left) }
-        if dpad.right.isPressed || stick.xAxis.value > threshold { pressed.insert(.right) }
-
-        input.setAll(pressed, source: .controller)
     }
 
     private func attachKeyboard() {
         guard let keyboard = GCKeyboard.coalesced?.keyboardInput else { return }
         keyboard.keyChangedHandler = { [weak self] keyboard, _, _, _ in
-            self?.update(from: keyboard)
+            self?.update(ControllerInputs.pressed(on: keyboard), kind: .keyboard, id: "keyboard", source: .keyboard)
         }
     }
 
-    private nonisolated func update(from keyboard: GCKeyboardInput) {
-        let map: [(GCKeyCode, GameButton)] = [
-            (.keyX, .a), (.keyZ, .b), (.returnOrEnter, .start), (.rightShift, .select),
-            (.upArrow, .up), (.downArrow, .down), (.leftArrow, .left), (.rightArrow, .right),
-            (.keyA, .l), (.keyS, .r),
-        ]
-        var pressed = Set<GameButton>()
-        for (code, button) in map where keyboard.button(forKeyCode: code)?.isPressed == true {
-            pressed.insert(button)
+    private nonisolated func update(_ pressed: Set<String>, kind: ControllerKind, id: String, source: InputState.Source) {
+        lock.lock()
+        let mapping = mappings[kind] ?? ControllerMapping.load(kind)
+        mappings[kind] = mapping
+        let result = mapping.resolve(pressed, previous: held[id] ?? [])
+        held[id] = result.held
+        lock.unlock()
+
+        input.setAll(result.buttons, source: source)
+        if !result.justPressed.isEmpty {
+            Task { @MainActor [weak self] in
+                if result.justPressed.contains(.menu) { self?.onMenuPressed?() }
+                if result.justPressed.contains(.fastForward) { self?.onFastForwardPressed?() }
+            }
         }
-        input.setAll(pressed, source: .keyboard)
     }
 }

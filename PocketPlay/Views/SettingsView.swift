@@ -19,10 +19,11 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Haptic Feedback", isOn: $haptics)
+                    NavigationLink("Controllers") { ControllersView() }
                 } header: {
                     Text("Controls")
                 } footer: {
-                    Text("A light tap when you press an on-screen button.")
+                    Text("A light tap when you press an on-screen button. Controllers sets the buttons on game controllers and keyboards.")
                 }
                 Section {
                     Toggle("Resume Where You Left Off", isOn: $resume)
