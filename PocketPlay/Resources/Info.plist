@@ -25,11 +25,6 @@
 	<false/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>PocketPlay saves game screenshots to your photo library.</string>
-	<!-- Lets a game keep playing in the background when "Pause When in Background" is off. -->
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>audio</string>
-	</array>
 	<!-- Google sign-in returns to the app through its reversed client ID. -->
 	<key>CFBundleURLTypes</key>
 	<array>

@@ -123,14 +123,7 @@ struct GameView: View {
                 if !session.audio.isEngineRunning { session.audio.start() }
                 return
             }
-            // "Pause When in Background" off: keep playing while iOS lets the sound run.
-            let keepPlaying = !BackgroundSetting.pauseInBackground && AudioSettings.canPlayInBackground
-                && !session.audio.isMuted && !session.isPaused
-            if keepPlaying {
-                if phase == .background { autosave() }
-                return
-            }
-            // Otherwise pause, write the resume slot and show the menu for when you return.
+            // Leaving the app always pauses: write the resume slot and show the menu for when you return.
             if !session.isPaused {
                 session.setPaused(true)
                 autosave()

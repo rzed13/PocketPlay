@@ -44,7 +44,4 @@ enum AudioSettings {
             print("[PocketPlay] setCategory failed: \(error)")
         }
     }
-
-    /// Background play needs the .playback category: the others are silenced by iOS in the background.
-    static var canPlayInBackground: Bool { category == .playback }
 }

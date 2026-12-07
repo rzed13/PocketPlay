@@ -11,7 +11,6 @@ struct SettingsView: View {
     @EnvironmentObject private var sync: SaveSyncManager
     @AppStorage(HapticsSetting.key) private var haptics = true
     @AppStorage(ResumeSetting.key) private var resume = true
-    @AppStorage(BackgroundSetting.key) private var pauseInBackground = true
     @AppStorage(ScreenFilter.key) private var screenFilter = ScreenFilter.none.rawValue
 
     var body: some View {
@@ -27,7 +26,6 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle("Resume Where You Left Off", isOn: $resume)
-                    Toggle("Pause When in Background", isOn: $pauseInBackground)
                 } header: {
                     Text("Games")
                 } footer: {
@@ -69,10 +67,7 @@ struct SettingsView: View {
         let resumeText = resume
             ? "Opening a game picks up exactly where you left it."
             : "Opening a game starts it fresh from the title screen. Your in-game saves load as usual, and your place is still kept if you turn this back on."
-        let backgroundText = pauseInBackground
-            ? "Leaving the app pauses the game."
-            : "Leaving the app keeps the game running while its sound is on. iOS only allows this when Follow Silent Mode is off; otherwise the game still pauses."
-        return resumeText + "\n\n" + backgroundText
+        return resumeText + " Leaving the app pauses the game."
     }
 }
 
@@ -80,12 +75,6 @@ struct SettingsView: View {
 enum ResumeSetting {
     static let key = "resumeWhereLeftOff"
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
-}
-
-/// The "Pause When in Background" setting.
-enum BackgroundSetting {
-    static let key = "pauseInBackground"
-    static var pauseInBackground: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 }
 
 // MARK: - Audio
