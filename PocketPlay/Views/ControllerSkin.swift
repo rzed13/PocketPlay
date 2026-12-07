@@ -185,22 +185,22 @@ struct SkinLayout {
         let top = insets.top + 6
 
         if mode == .widePortrait {
-            // Screen across the full width inside a thin black frame, controls below.
-            let border: CGFloat = 12
-            var screenWidth = w - 2 * border
+            // Screen edge to edge across the top, so the display's own frame is its
+            // bezel; a thin black edge below it separates it from the controls.
+            let edge: CGFloat = 4
+            var screenWidth = w
             var screenHeight = screenWidth / aspect
-            let maxHeight = h * 0.62
+            let maxHeight = h * 0.64
             if screenHeight > maxHeight {
                 screenHeight = maxHeight
                 screenWidth = screenHeight * aspect
             }
-            let screenTop = max(insets.top, border)
-            screen = CGRect(x: (w - screenWidth) / 2, y: screenTop, width: screenWidth, height: screenHeight)
-            bezel = CGRect(x: 0, y: 0, width: w, height: screen.maxY + border)
+            screen = CGRect(x: (w - screenWidth) / 2, y: 0, width: screenWidth, height: screenHeight)
+            bezel = CGRect(x: 0, y: 0, width: w, height: screen.maxY + edge)
             blackBezel = true
-            // Follow the display's curved top corners when the screen reaches them.
-            if screen.minX <= border + 1 && screenTop <= border + 1 {
-                screenTopCornerRadius = max(Self.foldableDisplayCornerRadius - border, 0)
+            // The picture's top corners follow the display's curve.
+            if screen.minX < 1 {
+                screenTopCornerRadius = Self.foldableDisplayCornerRadius
             }
             wordmark = CGRect(x: 0, y: bezel.maxY + 6, width: w, height: 22)
         } else {
@@ -1001,7 +1001,9 @@ final class SkinView: UIView {
             shape = UIBezierPath(rect: bounds)
         } else {
             switch style.kind {
-            case .classic: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 72, bl: 18)
+            // The original's rounded corners would leave gaps in the display's
+            // corners: fill them square and let the display's own curve shape them.
+            case .classic: shape = UIBezierPath(rect: bounds)
             case .color: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 40, bl: 40)
             case .advance: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 30, bl: 30)
             }
@@ -1019,7 +1021,7 @@ final class SkinView: UIView {
         if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
             ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: bounds.height), options: [])
         }
-        if hasShellDetail { drawShell(ctx, shape) }
+        if hasShellDetail { drawShell(ctx) }
         ctx.restoreGState()
     }
 
@@ -1027,53 +1029,14 @@ final class SkinView: UIView {
     private var hasShellDetail: Bool { style.kind != .classic }
 
     /// Moulded-shell detail, drawn clipped to the body: a soft sheen across the
-    /// plastic, a lit edge along the outline, and the seam where front and back
-    /// halves meet.
-    private func drawShell(_ ctx: CGContext, _ shape: UIBezierPath) {
+    /// plastic. (No lines along the outline: the display's edges would cut them off.)
+    private func drawShell(_ ctx: CGContext) {
         // Sheen: slightly lighter towards the top left, falling off across the body.
         Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.07), UIColor.white.withAlphaComponent(0)],
                     from: .zero, to: CGPoint(x: bounds.width * 0.6, y: bounds.height * 0.55))
         // Lower part curves away from the light.
         Self.linear(ctx, colors: [UIColor.black.withAlphaComponent(0), UIColor.black.withAlphaComponent(0.10)],
                     from: CGPoint(x: 0, y: bounds.height * 0.7), to: CGPoint(x: 0, y: bounds.height))
-
-        // Seam: a dark groove with a lit lip just inside it, following the outline.
-        let inset: CGFloat = 7
-        let seamRect = bounds.insetBy(dx: inset, dy: inset)
-        let seam: UIBezierPath
-        if layout.landscape {
-            // Only top and bottom: the sides run off the display.
-            seam = UIBezierPath()
-            for y in [seamRect.minY, seamRect.maxY] {
-                seam.move(to: CGPoint(x: bounds.minX, y: y))
-                seam.addLine(to: CGPoint(x: bounds.maxX, y: y))
-            }
-        } else {
-            // Sides and the rounded bottom; the top runs under the status area.
-            let corner = style.kind == .color ? 40 - inset : 30 - inset
-            seam = UIBezierPath()
-            seam.move(to: CGPoint(x: seamRect.minX, y: bounds.minY))
-            seam.addLine(to: CGPoint(x: seamRect.minX, y: seamRect.maxY - corner))
-            seam.addArc(withCenter: CGPoint(x: seamRect.minX + corner, y: seamRect.maxY - corner), radius: corner,
-                        startAngle: .pi, endAngle: .pi / 2, clockwise: false)
-            seam.addLine(to: CGPoint(x: seamRect.maxX - corner, y: seamRect.maxY))
-            seam.addArc(withCenter: CGPoint(x: seamRect.maxX - corner, y: seamRect.maxY - corner), radius: corner,
-                        startAngle: .pi / 2, endAngle: 0, clockwise: false)
-            seam.addLine(to: CGPoint(x: seamRect.maxX, y: bounds.minY))
-        }
-        seam.lineWidth = 1
-        let lip = seam.copy() as! UIBezierPath
-        lip.apply(CGAffineTransform(translationX: 0, y: 1))
-        UIColor.white.withAlphaComponent(0.09).setStroke()
-        lip.stroke()
-        UIColor.black.withAlphaComponent(0.22).setStroke()
-        seam.stroke()
-
-        // Edge: light catches the outer rim.
-        let rim = shape.copy() as! UIBezierPath
-        rim.lineWidth = 3
-        UIColor.white.withAlphaComponent(0.10).setStroke()
-        rim.stroke()
     }
 
     /// A recess moulded into the body for a control to sit in: darker inside,

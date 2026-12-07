@@ -157,4 +157,24 @@ final class SkinLayoutTests: XCTestCase {
             }
         }
     }
+
+    /// Open foldable held upright: the game runs edge to edge across the top, using the
+    /// display's own frame as its bezel, with its top corners following the display's curve.
+    func testOpenPortraitScreenIsEdgeToEdge() {
+        let size = CGSize(width: 669, height: 951)
+        for platform in GamePlatform.allCases {
+            let layout = SkinLayout(size: size, insets: UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0), platform: platform)
+            XCTAssertEqual(layout.screen.minY, 0, "\(platform)")
+            XCTAssertEqual(layout.screen.width, size.width, "\(platform)")
+            let aspect: CGFloat = platform == .gba ? 1.5 : 10.0 / 9.0
+            XCTAssertEqual(layout.screen.width / layout.screen.height, aspect, accuracy: 0.001, "\(platform)")
+            XCTAssertEqual(layout.screenTopCornerRadius, SkinLayout.foldableDisplayCornerRadius)
+            XCTAssertEqual(layout.bezel.maxY - layout.screen.maxY, 4, accuracy: 0.5, "thin edge below the game")
+            // Everything else stays on the display, below the game.
+            for control in [layout.dpad, layout.a, layout.b, layout.start, layout.select, layout.l, layout.r] where !control.isEmpty {
+                XCTAssertGreaterThan(control.minY, layout.screen.maxY, "\(platform)")
+                XCTAssertLessThanOrEqual(control.maxY, size.height - 16, "\(platform)")
+            }
+        }
+    }
 }
