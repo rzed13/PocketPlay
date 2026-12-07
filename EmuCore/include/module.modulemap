@@ -1,0 +1,4 @@
+module EmuCore {
+    header "EmuCore.h"
+    export *
+}

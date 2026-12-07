@@ -1,0 +1,290 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import SwiftUI
+
+/// Full-screen play view: the game screen, touch controls and the pause menu.
+struct GameView: View {
+    let game: Game
+
+    @EnvironmentObject private var library: GameLibrary
+    @EnvironmentObject private var running: RunningGame
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var controllers: GameControllerInput
+    @State private var session: EmulatorSession?
+    @State private var states: SaveStateStore?
+    /// Chosen in Settings › Skins; changes show straight away, even on a paused game.
+    @AppStorage(FullScreenSetting.key) private var fullScreenLandscape = false
+    @AppStorage(SkinColor.storageKey) private var skinColor = SkinColor.classic.rawValue
+    /// A slot waiting for the "made with another core version" confirmation.
+    @State private var versionWarningSlot: Int?
+
+    private var versionWarningText: String {
+        let core = versionWarningSlot.flatMap { states?.differentCore(in: $0) } ?? "another version"
+        return "Slot \(versionWarningSlot ?? 0) was saved with \(core); this app uses \(SaveStateStore.coreIdentifier). It may not load correctly. Your in-game save isn't affected."
+    }
+    @State private var loadError: String?
+    @State private var showingMenu = false
+    @State private var showingStates = false
+    @State private var toast: String?
+    /// Bumped after a quick save so the menu re-checks whether Quick Load can run.
+    @State private var quickRevision = 0
+    /// Read from the game file in `start()`, so the right handheld skin shows
+    /// even if the file's extension was wrong.
+    @State private var detectedPlatform: GamePlatform?
+
+    init(game: Game) {
+        self.game = game
+        // The controller mapper needs the session's input; it is re-pointed in `start()`.
+        _controllers = StateObject(wrappedValue: GameControllerInput(input: InputState()))
+    }
+
+    var body: some View {
+        // Outer reader: safe-area insets. Inner reader: the whole screen.
+        GeometryReader { safe in
+          GeometryReader { geo in
+            let insets = safe.safeAreaInsets
+            let layout = SkinLayout(size: geo.size,
+                                    insets: UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                         bottom: insets.bottom, right: insets.trailing),
+                                    platform: detectedPlatform ?? game.platform,
+                                    fullScreen: fullScreenLandscape)
+            ZStack(alignment: .topLeading) {
+                if let session {
+                    // The game screen sits under the skin, which leaves a hole for it
+                    // and may lay controls over its corners in landscape.
+                    ScreenView(session: session)
+                        .frame(width: layout.screen.width, height: layout.screen.height)
+                        .offset(x: layout.screen.minX, y: layout.screen.minY)
+                        .allowsHitTesting(false)
+                    ControllerSkin(layout: layout, style: SkinStyle(platform: detectedPlatform ?? game.platform,
+                                                                    color: SkinColor(rawValue: skinColor) ?? .classic),
+                                   input: session.input, onHome: quit) {
+                        openMenu()
+                    }
+                    if showingMenu {
+                        PauseMenuView(title: game.title,
+                                      accent: Color(SkinStyle(platform: detectedPlatform ?? game.platform,
+                                                                        color: SkinColor(rawValue: skinColor) ?? .classic).accent),
+                                      landscape: geo.size.width > geo.size.height,
+                                      session: session,
+                                      canQuickLoad: quickRevision >= 0 && states?.latestQuickSaveSlot != nil,
+                                      onQuickSave: quickSave,
+                                      onQuickLoad: quickLoad,
+                                      onScreenshot: takeScreenshot,
+                                      onSaveStates: { showingStates = true },
+                                      onRestart: {
+                                          session.reset()
+                                          closeMenu()
+                                      },
+                                      onHome: quit,
+                                      onResume: closeMenu)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                            .zIndex(1)
+                    }
+                } else if let loadError {
+                    Color.black
+                    errorView(loadError)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    Color.black
+                    ProgressView().tint(.white)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
+                if let toast {
+                    Text(toast)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .frame(width: geo.size.width)
+                        .offset(y: insets.top + 20)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .zIndex(2)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+          }
+          .ignoresSafeArea()
+        }
+        .background(Color.black.ignoresSafeArea())
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onAppear(perform: start)
+        .onChange(of: scenePhase) { phase in
+            guard let session else { return }
+            if phase == .active {
+                // Back from the background: sound on again (the menu keeps the game paused).
+                if !session.audio.isEngineRunning { session.audio.start() }
+                return
+            }
+            // "Pause When in Background" off: keep playing while iOS lets the sound run.
+            let keepPlaying = !BackgroundSetting.pauseInBackground && AudioSettings.canPlayInBackground
+                && !session.audio.isMuted && !session.isPaused
+            if keepPlaying {
+                if phase == .background { autosave() }
+                return
+            }
+            // Otherwise pause, write the resume slot and show the menu for when you return.
+            if !session.isPaused {
+                session.setPaused(true)
+                autosave()
+                openMenu()
+            }
+            // Stop the audio engine too, so the app doesn't stay awake playing silence.
+            if phase == .background { session.audio.stop() }
+        }
+        .alert("Load a state from another version?", isPresented: Binding(get: { versionWarningSlot != nil },
+                                                                         set: { if !$0 { versionWarningSlot = nil } })) {
+            Button("Load Anyway") { if let slot = versionWarningSlot { load(slot) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(versionWarningText)
+        }
+        // The menu stays up (and the game paused) after the list closes, unless a state was loaded.
+        .sheet(isPresented: $showingStates) {
+            if let session, let states {
+                SaveStatesView(store: states, session: session, onMessage: { message in
+                    showToast(message)
+                }, onLoaded: closeMenu)
+            }
+        }
+    }
+
+    private func errorView(_ message: String) -> some View {
+        VStack(spacing: 16) {
+            Text("Couldn't start this game").font(.title3.bold())
+            Text(message).foregroundStyle(.secondary)
+            Button("Back to Library") { dismiss() }.buttonStyle(.borderedProminent)
+        }
+        .foregroundStyle(.white)
+        .padding()
+    }
+
+    // MARK: Session
+
+    private func start() {
+        guard session == nil else { return }
+        if let current = running.current {
+            if current.game.id == game.id {
+                // Back from the library: carry on exactly where it was.
+                attach(current)
+                running.resume()
+                current.session.setPaused(false)
+                return
+            }
+            // A different game was waiting: close it properly first.
+            running.end { createSession() }
+            return
+        }
+        createSession()
+    }
+
+    private func attach(_ current: RunningGame.Current) {
+        detectedPlatform = current.platform
+        controllers.retarget(to: current.session.input)
+        controllers.onMenuPressed = { openMenu() }
+        session = current.session
+        states = current.states
+        library.markPlayed(game)
+    }
+
+    private func createSession() {
+        let platform = GamePlatform.detect(romURL: library.romURL(for: game))
+        detectedPlatform = platform
+        // Mark the save as open before the emulator opens it, so sync won't replace it.
+        OpenGames.shared.insert(saveURL: library.saveURL(for: game))
+        do {
+            let session = try EmulatorSession(game: game,
+                                              romURL: library.romURL(for: game),
+                                              saveURL: library.saveURL(for: game))
+            let states = SaveStateStore(folder: library.statesFolder(for: game))
+            controllers.retarget(to: session.input)
+            controllers.onMenuPressed = { openMenu() }
+            self.session = session
+            self.states = states
+            library.markPlayed(game)
+            running.adopt(.init(game: game, session: session, states: states, platform: platform ?? game.platform))
+            session.start()
+            // The resume slot is always written on exit; this setting only decides whether to load it.
+            // A resume point from a different core version may not load cleanly: start fresh instead.
+            if ResumeSetting.isEnabled && states.hasState(SaveStateStore.autoSlot)
+                && states.differentCore(in: SaveStateStore.autoSlot) == nil {
+                states.load(slot: SaveStateStore.autoSlot, session: session) { ok in
+                    if ok { showToast("Resumed where you left off") }
+                }
+            }
+        } catch {
+            OpenGames.shared.remove(saveURL: library.saveURL(for: game))
+            loadError = error.localizedDescription
+        }
+    }
+
+    // MARK: Menu
+
+    private func openMenu() {
+        session?.setPaused(true)
+        withAnimation(.easeOut(duration: 0.2)) { showingMenu = true }
+    }
+
+    private func closeMenu() {
+        withAnimation(.easeOut(duration: 0.2)) { showingMenu = false }
+        session?.setPaused(false)
+    }
+
+    private func quickSave() {
+        guard let session, let states else { return }
+        let slot = states.nextQuickSaveSlot()
+        states.save(slot: slot, session: session) { ok in
+            if ok { states.recordQuickSave(slot) }
+            quickRevision += 1
+            showToast(ok ? "Saved to slot \(slot)" : "Couldn't save")
+        }
+    }
+
+    private func quickLoad() {
+        guard let states else { return }
+        guard let slot = states.latestQuickSaveSlot else { return showToast("No quick save yet") }
+        if states.differentCore(in: slot) != nil {
+            versionWarningSlot = slot
+        } else {
+            load(slot)
+        }
+    }
+
+    /// Loads a state, then closes the menu so the toast shows over the running game.
+    private func load(_ slot: Int) {
+        guard let session, let states else { return }
+        states.load(slot: slot, session: session) { ok in
+            if ok { closeMenu() }
+            showToast(ok ? "Loaded slot \(slot)" : "Couldn't load slot \(slot)")
+        }
+    }
+
+    private func takeScreenshot() {
+        guard let session else { return }
+        Screenshotter.capture(session: session, title: game.title) { message in
+            showToast(message)
+        }
+    }
+
+    private func autosave() {
+        guard let session, let states else { return }
+        states.save(slot: SaveStateStore.autoSlot, session: session) { _ in }
+    }
+
+    /// Home: the game stays loaded and paused so the library can resume it.
+    private func quit() {
+        guard session != nil else { return dismiss() }
+        running.suspend { dismiss() }
+    }
+
+    private func showToast(_ message: String) {
+        withAnimation { toast = message }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            withAnimation { if toast == message { toast = nil } }
+        }
+    }
+}

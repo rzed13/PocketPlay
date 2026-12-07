@@ -1,0 +1,71 @@
+# PocketPlay
+
+An iOS and iPadOS app that plays Game Boy, Game Boy Color and Game Boy Advance
+games that the user imports. "PocketPlay" is a working name.
+
+The emulation core is [mGBA](https://mgba.io) 0.10.5 (Mozilla Public License 2.0),
+behind a small C wrapper in `EmuCore/`. The app is SwiftUI.
+
+## Getting it running
+
+You need a Mac with Xcode, plus Homebrew for two tools:
+
+```sh
+brew install cmake xcodegen
+cd ~/Documents/PocketPlay
+./scripts/setup.sh        # downloads mGBA 0.10.5 into Vendor/mgba
+./scripts/build-mgba.sh   # builds Vendor/mGBA.xcframework (a few minutes)
+xcodegen generate         # creates PocketPlay.xcodeproj from project.yml
+open PocketPlay.xcodeproj
+```
+
+In Xcode, pick your team under Signing & Capabilities, choose a simulator or
+your iPhone, and press Run. Then tap **+** and import a `.gb`, `.gbc` or `.gba`
+file you own (put it in iCloud Drive or On My iPhone first).
+
+Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
+`project.yml`, and the `com.example.pocketplay.*` type IDs in `Info.plist` and
+`Game.swift`.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `EmuCore/` | C API over mGBA (load a game, run a frame, video, audio, save states) and our own audio resampler |
+| `PocketPlay/Library/` | Imported games, stored in Application Support |
+| `PocketPlay/Emulation/` | Frame loop thread, audio output, save-state slots |
+| `PocketPlay/Input/` | Pressed-button state, game controllers and keyboards |
+| `PocketPlay/Views/` | Library, game screen, touch controls, save states, acknowledgements |
+| `Vendor/mgba/` | Unmodified mGBA source (fetched by `setup.sh`, not committed) |
+
+## What works in this first version
+
+- Import games from the Files app or "Open in…", with a grid library you can filter, rename and delete from
+- Game Boy, Game Boy Color and Game Boy Advance through mGBA, with its built-in BIOS replacement (no BIOS file needed)
+- Battery saves, written by the core next to each game
+- 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background
+- Touch controls laid out for portrait and landscape, with haptics; L/R only for GBA games
+- MFi, Xbox and PlayStation controllers and hardware keyboards (touch controls hide when a controller is connected)
+- Fast forward (3x), mute, restart
+- Acknowledgements screen with the mGBA credit, MPL 2.0 text and a link to the exact source version
+
+## App Store rules this follows (Guideline 4.7)
+
+- No games, BIOS or system files are included; users bring their own.
+- No JIT or downloaded code. mGBA's interpreter runs fine on iPhone.
+- No Nintendo names or artwork in the app's name, icon or screenshots. Platform labels in the library use "GB", "GBC" and "GBA".
+
+## Licences
+
+PocketPlay is free software under the GNU General Public License, version 2
+or (at your option) any later version: Copyright (C) 2026 rzed13. See
+`LICENSE` and `COPYING`. Third-party parts keep their own licences, all of which
+are compatible with the GPL; see `THIRD_PARTY_NOTICES.md`.
+
+mGBA is MPL 2.0 and is used unmodified from `Vendor/mgba`. Any change to an
+mGBA file must also be published under MPL 2.0.
+
+mGBA normally bundles `blip_buf` (LGPL 2.1) for audio. PocketPlay doesn't ship it:
+`scripts/build-mgba.sh` removes it from the built library and fails if any of it
+remains, and the app supplies its own resampler with the same C interface in
+`EmuCore/BandlimitedSynth.c`. The only other component built into mGBA is inih (BSD).

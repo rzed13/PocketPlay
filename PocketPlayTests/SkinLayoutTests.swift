@@ -1,0 +1,160 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import XCTest
+import UIKit
+@testable import PocketPlay
+
+/// Pins down the controller layouts that have been tuned by eye, so a change to one
+/// layout can't quietly move things in another. Sizes and safe-area insets are the
+/// ones measured at run time in the foldable simulator (in a game, status bar hidden).
+final class SkinLayoutTests: XCTestCase {
+    // The folded foldable's cover screen on its side: the camera is top-left when iOS
+    // reports the inset on the left, bottom-right when it's on the right.
+    let closedSize = CGSize(width: 678, height: 466)
+    let closedCameraLeft = UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)
+    let closedCameraRight = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+    let closedPortraitSize = CGSize(width: 466, height: 678)
+    let closedPortraitInsets = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+    let openLandscapeSize = CGSize(width: 951, height: 669)
+    let openLandscapeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+    let phoneLandscapeSize = CGSize(width: 852, height: 393)
+    let phoneLandscapeInsets = UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+
+    /// The camera hole itself (36 pt across, its centre 48 pt in from both edges), measured
+    /// from simulator screenshots, independent of the layout code's own constant.
+    func camera(size: CGSize, insets: UIEdgeInsets) -> CGRect {
+        let c: CGPoint
+        if size.width > size.height {
+            c = insets.left > 0 ? CGPoint(x: 48, y: 48) : CGPoint(x: size.width - 48, y: size.height - 48)
+        } else {
+            c = CGPoint(x: size.width - 48, y: 48)
+        }
+        return CGRect(x: c.x - 18, y: c.y - 18, width: 36, height: 36)
+    }
+
+    func controls(_ l: SkinLayout) -> [(String, CGRect)] {
+        [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("ab", l.ab), ("l", l.l), ("r", l.r), ("menu", l.menu),
+         ("home", l.home), ("select", l.select), ("start", l.start)].filter { !$0.1.isEmpty }
+    }
+
+    // MARK: Open landscape (skinned)
+
+    func testOpenLandscapeShouldersAreLevelAndBelowTheCorner() {
+        for (size, insets) in [(openLandscapeSize, openLandscapeInsets), (phoneLandscapeSize, phoneLandscapeInsets)] {
+            let l = SkinLayout(size: size, insets: insets, platform: .gba)
+            let corner = SkinLayout.displayCornerRadius(size: size, insets: insets)
+            XCTAssertEqual(l.l.minY, l.r.minY, "L and R level at \(size)")
+            XCTAssertGreaterThanOrEqual(l.l.minY, corner, "L/R below the rounded corner at \(size)")
+            if size == openLandscapeSize {
+                // Open foldable: down by the controls, below the game screen.
+                XCTAssertGreaterThanOrEqual(l.l.minY, l.screen.maxY, "L/R below the game screen at \(size)")
+                XCTAssertLessThan(l.l.maxY, l.dpad.minY, "L above the d-pad at \(size)")
+                XCTAssertLessThan(l.r.maxY, min(l.a.minY, l.b.minY), "R above A and B at \(size)")
+            }
+            for (name, rect) in controls(l) where name != "l" && name != "r" {
+                XCTAssertFalse(l.l.intersects(rect) || l.r.intersects(rect), "L/R overlap \(name) at \(size)")
+            }
+            XCTAssertFalse(l.l.intersects(l.bezel) || l.r.intersects(l.bezel), "L/R overlap the screen frame at \(size)")
+            print("open-landscape \(size) L \(l.l.integral) R \(l.r.integral) screen \(l.screen.integral) dpad \(l.dpad.integral) menu \(l.menu.integral)")
+        }
+    }
+
+    func testOpenLandscapeControlsNearBothEdges() {
+        for platform in GamePlatform.allCases {
+            let l = SkinLayout(size: openLandscapeSize, insets: openLandscapeInsets, platform: platform)
+            let rightGap = openLandscapeSize.width - max(l.a.maxX, l.b.maxX)
+            XCTAssertLessThanOrEqual(l.dpad.minX, 30, "\(platform) d-pad near the left edge")
+            XCTAssertEqual(l.dpad.minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
+        }
+    }
+
+    // MARK: Closed landscape (skinned)
+
+    func testClosedLandscapeMenuAndHomeTopRight() {
+        for insets in [closedCameraLeft, closedCameraRight] {
+            for platform in GamePlatform.allCases {
+                let l = SkinLayout(size: closedSize, insets: insets, platform: platform)
+                XCTAssertGreaterThan(l.menu.minX, closedSize.width * 0.75, "\(platform) menu on the right")
+                XCTAssertLessThan(l.menu.maxY, closedSize.height * 0.2, "\(platform) menu at the top")
+                XCTAssertEqual(l.home.midX, l.menu.midX, accuracy: 0.5, "\(platform) home under menu")
+                XCTAssertGreaterThan(l.home.minY, l.menu.maxY, "\(platform) home under menu")
+            }
+        }
+    }
+
+    func testClosedLandscapeButtonsMirrorTheDpad() {
+        for insets in [closedCameraLeft, closedCameraRight] {
+            for platform in GamePlatform.allCases {
+                let l = SkinLayout(size: closedSize, insets: insets, platform: platform)
+                let rightGap = closedSize.width - max(l.a.maxX, l.b.maxX)
+                let abBottom = closedSize.height - max(l.a.maxY, l.b.maxY)
+                XCTAssertEqual(l.dpad.minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
+                _ = abBottom
+                XCTAssertLessThanOrEqual(l.dpad.minX, 20, "\(platform) d-pad near its edge")
+                if platform == .gba { XCTAssertEqual(l.l.minY, l.r.minY, "L and R level") }
+            }
+        }
+    }
+
+    // MARK: Full screen
+
+    func testFullScreenShouldersAreLevel() {
+        for (size, insets) in [(closedSize, closedCameraLeft), (closedSize, closedCameraRight), (openLandscapeSize, openLandscapeInsets)] {
+            let l = SkinLayout(size: size, insets: insets, platform: .gba, fullScreen: true)
+            XCTAssertEqual(l.l.minY, l.r.minY, "L and R level at \(size) \(insets)")
+            XCTAssertFalse(l.l.intersects(l.dpad), "L clear of the d-pad")
+            XCTAssertFalse(l.r.intersects(l.a), "R clear of A")
+            // R sits just above A, not lifted to wherever L happens to fit.
+            XCTAssertEqual(l.r.maxY, l.a.minY - 22, accuracy: 0.5, "R just above A at \(size)")
+            print("fullscreen \(size) L/R top \(l.l.minY) d-pad \(l.dpad.width) screen \(l.screen.size)")
+        }
+    }
+
+    // MARK: D-pad level with A/B
+
+    func testDpadCentreLevelWithButtons() {
+        let cases: [(CGSize, UIEdgeInsets, Bool)] = [
+            (openLandscapeSize, openLandscapeInsets, false), (openLandscapeSize, openLandscapeInsets, true),
+            (phoneLandscapeSize, phoneLandscapeInsets, false), (phoneLandscapeSize, phoneLandscapeInsets, true),
+            (closedSize, closedCameraLeft, false), (closedSize, closedCameraRight, false),
+            (closedSize, closedCameraLeft, true), (closedSize, closedCameraRight, true)]
+        for (size, insets, fullScreen) in cases {
+            for platform in GamePlatform.allCases {
+                let l = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: fullScreen)
+                let keys = [l.a, l.b, l.ab].filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
+                XCTAssertEqual(l.dpad.midY, keys.midY, accuracy: 2, "\(platform) d-pad level with A/B at \(size) fs=\(fullScreen)")
+                XCTAssertLessThanOrEqual(l.dpad.maxY, size.height - max(insets.bottom, 8), "\(platform) d-pad inside the safe area at \(size)")
+                if platform == .gba {
+                    XCTAssertEqual(l.l.minY, l.r.minY, "L/R level at \(size) fs=\(fullScreen)")
+                    XCTAssertLessThan(l.l.maxY, l.dpad.minY, "L above the d-pad at \(size) fs=\(fullScreen)")
+                    XCTAssertLessThan(l.r.maxY, min(l.a.minY, l.b.minY), "R above A/B at \(size) fs=\(fullScreen)")
+                }
+                if platform == .gba { print("level \(size) fs=\(fullScreen) dpad \(l.dpad.integral) a \(l.a.integral) b \(l.b.integral) screen \(l.screen.size)") }
+            }
+        }
+    }
+
+    // MARK: Camera
+
+    func testNothingOverTheClosedCamera() {
+        var cases = [(closedSize, closedCameraLeft, false), (closedSize, closedCameraRight, false),
+                     (closedSize, closedCameraLeft, true), (closedSize, closedCameraRight, true),
+                     (closedPortraitSize, closedPortraitInsets, false)]
+        for (size, insets, fullScreen) in cases {
+            let hole = camera(size: size, insets: insets)
+            for platform in GamePlatform.allCases {
+                let l = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: fullScreen)
+                for (name, rect) in controls(l) {
+                    XCTAssertFalse(rect.intersects(hole), "\(platform) \(name) over the camera at \(size) fs=\(fullScreen)")
+                }
+                // The skinned game picture stays clear too; full screen lets the camera sit
+                // over the picture's corner, as on a punch-hole phone.
+                if !fullScreen {
+                    XCTAssertFalse(l.screen.intersects(hole), "\(platform) picture under the camera at \(size)")
+                }
+            }
+        }
+    }
+}

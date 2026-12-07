@@ -1,0 +1,152 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import SwiftUI
+
+/// The pause menu: fades in over the frozen game with a blurred background,
+/// a centred panel of tiles, and Home / Resume in the panel's bottom corners.
+struct PauseMenuView: View {
+    let title: String
+    let accent: Color
+    let landscape: Bool
+    let session: EmulatorSession
+    let canQuickLoad: Bool
+    let onQuickSave: () -> Void
+    let onQuickLoad: () -> Void
+    let onScreenshot: () -> Void
+    let onSaveStates: () -> Void
+    let onRestart: () -> Void
+    let onHome: () -> Void
+    let onResume: () -> Void
+
+    @State private var speed: Int
+    @State private var muted: Bool
+    @AppStorage(HapticsSetting.key) private var haptics = true
+
+    init(title: String, accent: Color, landscape: Bool, session: EmulatorSession, canQuickLoad: Bool,
+         onQuickSave: @escaping () -> Void, onQuickLoad: @escaping () -> Void, onScreenshot: @escaping () -> Void,
+         onSaveStates: @escaping () -> Void, onRestart: @escaping () -> Void,
+         onHome: @escaping () -> Void, onResume: @escaping () -> Void) {
+        self.title = title
+        self.accent = accent
+        self.landscape = landscape
+        self.session = session
+        self.canQuickLoad = canQuickLoad
+        self.onQuickSave = onQuickSave
+        self.onQuickLoad = onQuickLoad
+        self.onScreenshot = onScreenshot
+        self.onSaveStates = onSaveStates
+        self.onRestart = onRestart
+        self.onHome = onHome
+        self.onResume = onResume
+        _speed = State(initialValue: session.speed)
+        _muted = State(initialValue: session.audio.isMuted)
+    }
+
+    var body: some View {
+        ZStack {
+            // Blurred, slightly darkened game behind; tapping it resumes.
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.28))
+                .ignoresSafeArea()
+                .onTapGesture(perform: onResume)
+                .accessibilityLabel("Resume game")
+                .accessibilityAddTraits(.isButton)
+
+            panel
+                .padding(20)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: landscape ? 4 : 2)
+    }
+
+    private var panel: some View {
+        VStack(spacing: 16) {
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                tile("Quick Save", symbol: "square.and.arrow.down", action: onQuickSave)
+                    .accessibilityHint("Saves to the next free slot")
+                tile("Quick Load", symbol: "square.and.arrow.up", action: onQuickLoad)
+                    .disabled(!canQuickLoad)
+                    .opacity(canQuickLoad ? 1 : 0.4)
+                    .accessibilityHint("Loads your most recent quick save")
+                tile("Save States", symbol: "square.stack.3d.up", action: onSaveStates)
+                // Each press steps 2x → 4x → 8x → off; the menu stays open.
+                // Off, it shows the speed the next press gives.
+                tile("Fast Forward \(speed > 1 ? speed : 2)x", symbol: "forward.fill", isOn: speed > 1) {
+                    speed = EmulatorSession.nextSpeed(after: speed)
+                    session.speed = speed
+                }
+                .accessibilityValue(speed > 1 ? "\(speed) times speed" : "Off")
+                tile(muted ? "Sound Off" : "Sound On", symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                     isOn: !muted) {
+                    muted.toggle()
+                    session.audio.isMuted = muted
+                }
+                tile(haptics ? "Haptics On" : "Haptics Off", symbol: haptics ? "iphone.radiowaves.left.and.right" : "iphone.slash",
+                     isOn: haptics) {
+                    haptics.toggle()
+                }
+                tile("Screenshot", symbol: "camera.fill", action: onScreenshot)
+                    .accessibilityHint("Saves the game screen to Photos and the Files app")
+                tile("Restart", symbol: "arrow.counterclockwise", action: onRestart)
+            }
+
+            HStack {
+                Button(action: onHome) {
+                    Label("Home", systemImage: "house.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .accessibilityHint("Saves your place and returns to the library")
+                Spacer()
+                Button(action: onResume) {
+                    Label("Resume", systemImage: "play.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                        .background(accent, in: Capsule())
+                }
+            }
+            .foregroundStyle(.white)
+        }
+        .padding(20)
+        .frame(maxWidth: landscape ? 560 : 420)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .fill(Color(white: 0.12).opacity(0.82)))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .strokeBorder(Color.white.opacity(0.12)))
+        .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
+    }
+
+    private func tile(_ label: String, symbol: String, isOn: Bool? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.title2)
+                Text(label)
+                    .font(.footnote.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: landscape ? 74 : 86)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(isOn == true ? accent : Color.white.opacity(0.10)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn.map { $0 ? "On" : "Off" } ?? "")
+    }
+}

@@ -1,0 +1,39 @@
+# Third-party notices
+
+PocketPlay's own code is licensed under GPL-2.0-or-later (see `LICENSE`). It
+includes or downloads the following third-party material, each under its own
+terms. Every licence below is compatible with GPL-2.0-or-later.
+
+## Included in the app
+
+### mGBA 0.10.5
+- Copyright © Jeffrey Pfau and contributors
+- Licence: Mozilla Public License 2.0, full text in
+  `PocketPlay/Resources/mGBA-LICENSE.txt` and in the app under Settings > Credits
+- Source: https://github.com/mgba-emu/mgba/tree/0.10.5
+- Built unmodified from `Vendor/mgba`. MPL 2.0 is file-level copyleft: any change
+  to an mGBA file must be published under MPL 2.0. PocketPlay's own files are
+  under GPL-2.0-or-later, which MPL 2.0 allows (mGBA is not marked
+  "Incompatible With Secondary Licenses").
+- PocketPlay removes mGBA's bundled `blip_buf` (LGPL 2.1) from the built library
+  and supplies its own resampler (`EmuCore/BandlimitedSynth.c`).
+
+### Components built in as part of mGBA
+- **inih**, Copyright © 2009 Ben Hoyt. BSD 3-Clause licence, full text in
+  `PocketPlay/Resources/inih-LICENSE.txt`.
+- **CRC-32 routine**, Copyright © 1986 Gary S. Brown. "You may use this program,
+  or code or tables extracted from it, as desired without restriction."
+- **MurmurHash3**, by Austin Appleby. Public domain.
+
+## Downloaded at runtime, not included
+
+### Box art
+- Game lists from libretro-database (https://github.com/libretro/libretro-database),
+  using the No-Intro DAT files.
+- Images from libretro-thumbnails (https://github.com/libretro-thumbnails/libretro-thumbnails).
+- Artwork belongs to its respective owners and is fetched on the user's device
+  only for games the user adds.
+
+## Apple and Google services
+iCloud Drive and Google Drive save sync use Apple's and Google's public APIs and
+are subject to those services' terms. No third-party SDKs are bundled.

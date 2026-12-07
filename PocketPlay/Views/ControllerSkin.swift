@@ -1,0 +1,1432 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import SwiftUI
+import UIKit
+
+// The on-screen handheld. There are three original PocketPlay skins, one for
+// each kind of game, picked from the game file itself:
+//   classic: grey body, maroon A/B, slanted Start/Select (Game Boy games)
+//   color:   grape-purple body, dark keys (Game Boy Color games)
+//   advance: indigo body, L/R shoulders, lavender A/B (Game Boy Advance games)
+// They echo the shapes and colours of the era's handhelds but use our own
+// name and no console maker's logos or wording.
+//
+// The skin sits on top of the game screen: the body is drawn with a hole
+// where the screen is, so controls can overlap the picture (half see-through)
+// when there isn't room beside it.
+// Touches are tracked in UIKit so several fingers work at once and a thumb
+// can slide between buttons, the way it does on real hardware.
+
+// MARK: - Style
+
+struct SkinStyle {
+    enum Kind { case classic, color, advance }
+
+    var kind: Kind
+    var bodyTop: UIColor
+    var bodyBottom: UIColor
+    var bezel: UIColor
+    var dpad: UIColor
+    var key: UIColor          // A and B
+    var keyText: UIColor
+    var pill: UIColor         // Start and Select
+    var shoulder: UIColor     // L and R
+    var label: UIColor        // printing on the body
+    var led: UIColor
+    var speaker: UIColor
+
+    var stripeTop = UIColor(red: 0.55, green: 0.14, blue: 0.32, alpha: 1)
+    var stripeBottom = UIColor(red: 0.17, green: 0.21, blue: 0.46, alpha: 1)
+    /// Set for colour options, so menus pick up the body colour.
+    var accentOverride: UIColor?
+
+    /// Highlight colour for menus that go with this skin.
+    var accent: UIColor {
+        if let accentOverride { return accentOverride }
+        switch kind {
+        case .classic: return key
+        case .color: return UIColor(red: 0.58, green: 0.40, blue: 0.86, alpha: 1)
+        case .advance: return UIColor(red: 0.45, green: 0.42, blue: 0.88, alpha: 1)
+        }
+    }
+
+    init(platform: GamePlatform) {
+        func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> UIColor {
+            UIColor(red: r, green: g, blue: b, alpha: a)
+        }
+        switch platform {
+        case .gb:
+            kind = .classic
+            bodyTop = rgb(0.82, 0.81, 0.78); bodyBottom = rgb(0.73, 0.72, 0.69)
+            bezel = rgb(0.34, 0.35, 0.42)
+            dpad = rgb(0.17, 0.17, 0.19)
+            key = rgb(0.64, 0.15, 0.37); keyText = rgb(1, 0.92, 0.96, 0.9)
+            pill = rgb(0.55, 0.55, 0.59); shoulder = pill
+            label = rgb(0.17, 0.21, 0.46)
+            led = rgb(0.92, 0.16, 0.16)
+            speaker = rgb(0.45, 0.44, 0.42)
+        case .gbc:
+            kind = .color
+            bodyTop = rgb(0.45, 0.29, 0.66); bodyBottom = rgb(0.31, 0.18, 0.49)
+            bezel = rgb(0.10, 0.10, 0.12)
+            dpad = rgb(0.18, 0.18, 0.21)
+            key = rgb(0.22, 0.22, 0.25); keyText = rgb(0.92, 0.90, 0.96, 0.85)
+            pill = rgb(0.20, 0.20, 0.23); shoulder = pill
+            label = rgb(1, 1, 1, 0.78)
+            led = rgb(0.95, 0.20, 0.20)
+            speaker = rgb(0.16, 0.09, 0.26)
+        case .gba:
+            kind = .advance
+            bodyTop = rgb(0.34, 0.30, 0.66); bodyBottom = rgb(0.24, 0.20, 0.51)
+            bezel = rgb(0.08, 0.08, 0.10)
+            dpad = rgb(0.20, 0.20, 0.25)
+            key = rgb(0.82, 0.80, 0.90); keyText = rgb(0.30, 0.27, 0.52, 0.95)
+            pill = rgb(0.20, 0.20, 0.25); shoulder = rgb(0.74, 0.74, 0.80)
+            label = rgb(1, 1, 1, 0.72)
+            led = rgb(0.30, 0.90, 0.45)
+            speaker = rgb(0.15, 0.12, 0.33)
+        }
+    }
+}
+
+// MARK: - Layout
+
+struct SkinLayout {
+    /// Shapes the layout handles, worked out from the size alone.
+    enum Mode {
+        case portrait       // phone-sized portrait (e.g. a foldable when closed)
+        case widePortrait   // tablet-like portrait (e.g. a foldable when open)
+        case landscape
+    }
+
+    var mode: Mode = .portrait
+    var screen: CGRect = .zero
+    var bezel: CGRect = .zero
+    var wordmark: CGRect = .zero
+    var dpad: CGRect = .zero
+    var a: CGRect = .zero
+    var b: CGRect = .zero
+    var start: CGRect = .zero
+    var select: CGRect = .zero
+    var l: CGRect = .zero
+    var r: CGRect = .zero
+    var menu: CGRect = .zero
+    /// Where "MENU" is printed under the menu key (landscape only).
+    var menuLabel: CGRect = .zero
+    /// Back to the library (like the pause menu's Home), and its label in landscape.
+    var home: CGRect = .zero
+    var homeLabel: CGRect = .zero
+    var speaker: CGRect = .zero
+    /// Power light and (original model) accent stripes, drawn on the body in landscape.
+    var led: CGRect = .zero
+    var stripes: CGRect = .zero
+    var hasShoulders = false
+    /// Full-screen landscape: the game fills the display and see-through controls float over it.
+    var overlay = false
+    /// Presses A and B together (full-screen landscape).
+    var ab: CGRect = .zero
+    var roundStartSelect = false
+    /// A plain black frame around the screen (open foldable, wide portrait, landscape).
+    var blackBezel = false
+    /// Rounds the screen's top corners to follow a curved display edge.
+    var screenTopCornerRadius: CGFloat = 0
+    /// The display's size and corner rounding (landscape), so the shoulders can follow the curve.
+    var displaySize: CGSize = .zero
+    var displayCorner: CGFloat = 0
+    /// The screen and its frame follow the display's rounded top-right corner
+    /// (the folded foldable's outer edge, where the corner is big).
+    var followsTopRightCorner = false
+
+    /// Corner radius of the foldable's inner display, measured in its simulator
+    /// (59 pt). A fixed value, so the app doesn't rely on private screen APIs.
+    static let foldableDisplayCornerRadius: CGFloat = 59
+
+    var landscape: Bool { mode == .landscape }
+
+    init() {}
+
+    init(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, fullScreen: Bool = false) {
+        let aspect: CGFloat = platform == .gba ? 3.0 / 2.0 : 10.0 / 9.0
+        hasShoulders = platform == .gba
+        roundStartSelect = platform == .gba
+        if size.width > size.height {
+            mode = .landscape
+            let short = size.height, long = size.width
+            if fullScreen {
+                layoutOverlay(size: size, insets: insets, aspect: aspect)
+            } else if short >= 440 && short < 560 && short / long > 0.6 {
+                // The folded foldable on its side: nearly square, so the screen
+                // goes on top and every control along the bottom.
+                layoutCompactLandscape(size: size, insets: insets, aspect: aspect)
+            } else {
+                layoutLandscape(size: size, insets: insets, aspect: aspect)
+            }
+        } else {
+            // Wider than any phone held upright: an unfolded foldable or a tablet.
+            mode = size.width >= 560 ? .widePortrait : .portrait
+            layoutPortrait(size: size, insets: insets, aspect: aspect, platform: platform)
+        }
+    }
+
+    private static func square(center: CGPoint, side: CGFloat) -> CGRect {
+        CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
+    }
+
+    private static func pill(center: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
+        CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+    }
+
+    // MARK: Portrait
+
+    private mutating func layoutPortrait(size: CGSize, insets: UIEdgeInsets, aspect: CGFloat, platform: GamePlatform) {
+        let w = size.width, h = size.height
+        let top = insets.top + 6
+
+        if mode == .widePortrait {
+            // Screen across the full width inside a thin black frame, controls below.
+            let border: CGFloat = 12
+            var screenWidth = w - 2 * border
+            var screenHeight = screenWidth / aspect
+            let maxHeight = h * 0.62
+            if screenHeight > maxHeight {
+                screenHeight = maxHeight
+                screenWidth = screenHeight * aspect
+            }
+            let screenTop = max(insets.top, border)
+            screen = CGRect(x: (w - screenWidth) / 2, y: screenTop, width: screenWidth, height: screenHeight)
+            bezel = CGRect(x: 0, y: 0, width: w, height: screen.maxY + border)
+            blackBezel = true
+            // Follow the display's curved top corners when the screen reaches them.
+            if screen.minX <= border + 1 && screenTop <= border + 1 {
+                screenTopCornerRadius = max(Self.foldableDisplayCornerRadius - border, 0)
+            }
+            wordmark = CGRect(x: 0, y: bezel.maxY + 6, width: w, height: 22)
+        } else {
+            // Screen and its bezel take about half the display.
+            let margin: CGFloat = 8, side: CGFloat = 10, bottomStrip: CGFloat = 10
+            let topStrip: CGFloat = 18
+            let blockMax = h * 0.5 - top
+            var screenWidth = w - 2 * margin - 2 * side
+            var screenHeight = screenWidth / aspect
+            if screenHeight + topStrip + bottomStrip > blockMax {
+                screenHeight = blockMax - topStrip - bottomStrip
+                screenWidth = screenHeight * aspect
+            }
+            // The folded foldable's camera, in a top corner: if narrowing the picture a
+            // little clears it, do that. Otherwise (the wide GBA picture) the whole bezel
+            // moves down below the camera, keeping its size and its even frame, with plain
+            // skin above it; the controls move down with it.
+            var blockTop = top
+            if let camera = Self.coverCamera(size: size, insets: insets) {
+                let picture = CGRect(x: (w - screenWidth) / 2, y: top + topStrip, width: screenWidth, height: screenHeight)
+                let narrow = 2 * (camera.midX > w / 2 ? camera.minX - w / 2 : w / 2 - camera.maxX)
+                if picture.intersects(camera) {
+                    if narrow >= screenWidth * 0.95 {
+                        screenWidth = narrow
+                        screenHeight = screenWidth / aspect
+                    } else {
+                        blockTop = camera.maxY
+                    }
+                }
+            }
+            let bezelWidth = screenWidth + 2 * side
+            bezel = CGRect(x: (w - bezelWidth) / 2, y: blockTop,
+                           width: bezelWidth, height: screenHeight + topStrip + bottomStrip)
+            screen = CGRect(x: (w - screenWidth) / 2, y: bezel.minY + topStrip,
+                            width: screenWidth, height: screenHeight)
+            wordmark = CGRect(x: bezel.minX, y: bezel.maxY + 4, width: bezel.width, height: 22)
+            let corner = Self.displayCornerRadius(size: size, insets: insets)
+            // The frame follows the display's rounded corner only while it reaches it.
+            if platform == .gba && corner >= Self.foldableDisplayCornerRadius && bezel.minY < corner {
+                displaySize = size
+                displayCorner = corner
+                followsTopRightCorner = true
+            }
+        }
+
+        let area = CGRect(x: 0, y: wordmark.maxY + 4, width: w,
+                          height: h - max(insets.bottom, 10) - (wordmark.maxY + 4))
+        layoutPortraitControls(in: area, platform: platform)
+    }
+
+    private mutating func layoutPortraitControls(in area: CGRect, platform: GamePlatform) {
+        let w = area.width, margin: CGFloat = 12
+        let shoulderHeight: CGFloat = hasShoulders ? 40 : 0
+        if hasShoulders {
+            let shoulderWidth = min(w * 0.28, 170)
+            l = CGRect(x: margin, y: area.minY, width: shoulderWidth, height: shoulderHeight)
+            r = CGRect(x: w - margin - shoulderWidth, y: area.minY, width: shoulderWidth, height: shoulderHeight)
+        }
+        // Menu and Home side by side between the shoulders.
+        menu = Self.pill(center: CGPoint(x: w / 2 - 32, y: area.minY + 16), width: 52, height: 26)
+        home = Self.pill(center: CGPoint(x: w / 2 + 32, y: area.minY + 16), width: 52, height: 26)
+
+        let startSelectY = area.maxY - 30
+        let bandTop = area.minY + max(shoulderHeight + 10, 34)
+        let bandBottom = startSelectY - 24
+        let band = max(bandBottom - bandTop, 60)
+        let midY = bandTop + band / 2
+
+        let dpadSide = min(w * 0.40, 190, band * 0.95)
+        dpad = Self.square(center: CGPoint(x: margin + 10 + dpadSide / 2, y: midY), side: dpadSide)
+
+        let button = min(w * 0.18, 86, band * 0.46)
+        let tilt: CGFloat = platform == .gb ? 0.45 : (platform == .gba ? 0.25 : 0.36)
+        let aCenter = CGPoint(x: w - margin - 12 - button / 2, y: midY - button * tilt)
+        a = Self.square(center: aCenter, side: button)
+        b = Self.square(center: CGPoint(x: aCenter.x - button * 1.25, y: midY + button * tilt), side: button)
+
+        if roundStartSelect {
+            select = Self.square(center: CGPoint(x: dpad.midX - 26, y: startSelectY), side: 26)
+            start = Self.square(center: CGPoint(x: dpad.midX + 26, y: startSelectY), side: 26)
+        } else {
+            select = Self.pill(center: CGPoint(x: w / 2 - 40, y: startSelectY), width: 56, height: 20)
+            start = Self.pill(center: CGPoint(x: w / 2 + 40, y: startSelectY), width: 56, height: 20)
+        }
+
+        // Speaker in the bottom-right corner, only if it doesn't run into a key.
+        let speakerRect = CGRect(x: w - margin - 92, y: area.maxY - 64, width: 84, height: 58)
+        let keys = [a, b, start, select].map { $0.insetBy(dx: -6, dy: -6) }
+        speaker = keys.contains { $0.intersects(speakerRect) } ? .zero : speakerRect
+    }
+
+    // MARK: Landscape
+
+    private mutating func layoutLandscape(size: CGSize, insets: UIEdgeInsets, aspect: CGFloat) {
+        let w = size.width, h = size.height
+        // The same margin on both sides (the larger, so a camera cut-out on either side
+        // stays clear), so the d-pad and A/B sit the same distance in from their corners.
+        // The open foldable reports an inset down one side with nothing cut out there, so
+        // its controls sit near both edges.
+        let sideInset = Self.isOpenFoldable(size: size) ? 0 : max(insets.left, insets.right)
+        let left = max(sideInset, 10), right = left
+        let controlTop = max(insets.top, 6), bottom = h - max(insets.bottom, 8)
+        // Roomy landscape (an open foldable): the screen's frame runs up to the top
+        // edge of the display (nothing is cut out there), and the wordmark sits
+        // under the screen with Select and Start below it.
+        let roomy = h >= 560 && insets.top == 0
+        let top = roomy ? 0 : controlTop
+        let corner = Self.displayCornerRadius(size: size, insets: insets)
+
+        // Controls around the edges first; the screen is then fitted between them.
+        let dpadSide = min(h * 0.36, 180)
+        let button = min(h * 0.17, 80)
+        let shoulderWidth: CGFloat = 130
+        let gap: CGFloat = 10
+
+        displaySize = size
+        displayCorner = corner
+        let shoulderHeight: CGFloat = hasShoulders ? 40 : 0
+        // GBA on a short (phone) display: plain L and R up top, level, just below the
+        // display's rounded corners. On a roomy one they go down by the d-pad and A/B (below).
+        let topShoulders = hasShoulders && !roomy
+        if topShoulders {
+            let y = max(controlTop, corner)
+            l = CGRect(x: left, y: y, width: shoulderWidth, height: shoulderHeight)
+            r = CGRect(x: w - right - shoulderWidth, y: y, width: shoulderWidth, height: shoulderHeight)
+        }
+        // Menu key in the top-right corner (under R when R is up there), kept clear of
+        // the display's rounded corner, with its label below.
+        let menuHeight: CGFloat = 26
+        let menuStart = topShoulders
+            ? Self.pill(center: CGPoint(x: r.midX, y: r.maxY + 24 + menuHeight / 2), width: 52, height: menuHeight)
+            : Self.pill(center: CGPoint(x: w - right - 14 - 26, y: controlTop + 6 + menuHeight / 2), width: 52, height: menuHeight)
+        menu = Self.insideCorners(menuStart, size: size, radius: corner)
+        menuLabel = CGRect(x: menu.midX - 30, y: menu.maxY + 3, width: 60, height: 14)
+        // Home under it, with its own label.
+        home = Self.pill(center: CGPoint(x: menu.midX, y: menuLabel.maxY + 8 + menuHeight / 2), width: 52, height: menuHeight)
+        homeLabel = CGRect(x: home.midX - 30, y: home.maxY + 3, width: 60, height: 14)
+
+        // Bottom-left: d-pad. Bottom-right: A and B.
+        dpad = Self.square(center: CGPoint(x: left + 14 + dpadSide / 2, y: bottom - 16 - dpadSide / 2), side: dpadSide)
+        // B's bottom lines up with the d-pad's, and A sits as far in from the side.
+        let aCenter = CGPoint(x: w - right - 14 - button / 2, y: bottom - 16 - button)
+        a = Self.square(center: aCenter, side: button)
+        b = Self.square(center: CGPoint(x: aCenter.x - button * 1.22, y: aCenter.y + button * 0.5), side: button)
+        // The d-pad's centre level with the middle of A and B.
+        var levelKeys = [a, b]
+        Self.levelDpad(&dpad, with: &levelKeys, maxBottom: bottom - 4)
+        (a, b) = (levelKeys[0], levelKeys[1])
+
+        // GBA on a roomy display: L just above the d-pad and R just above A and B, level
+        // with each other, below the bottom of the game screen (which is kept above them).
+        let lowShoulders = hasShoulders && roomy
+        let shoulderTop = min(dpad.minY, a.minY, b.minY) - gap - shoulderHeight
+        if lowShoulders {
+            l = CGRect(x: left, y: shoulderTop, width: shoulderWidth, height: shoulderHeight)
+            r = CGRect(x: w - right - shoulderWidth, y: shoulderTop, width: shoulderWidth, height: shoulderHeight)
+        }
+
+        // Power light top-left (with its lens), clear of the rounded corner.
+        let ledStart = CGRect(x: left + 16, y: topShoulders ? l.maxY + 16 : controlTop + 14, width: 7, height: 7)
+        let ledLens = Self.insideCorners(ledStart.insetBy(dx: -4, dy: -4), size: size, radius: corner)
+        let ledRect = ledLens.insetBy(dx: 4, dy: 4)
+
+        // Speaker above A and B, centred over the pair.
+        let bandTop = homeLabel.maxY + 10
+        let speakerSize = CGSize(width: 84, height: 58)
+        let speakerRect = CGRect(x: (a.midX + b.midX) / 2 - speakerSize.width / 2,
+                                 y: bandTop + max((a.minY - 10 - bandTop - speakerSize.height) / 2, 0),
+                                 width: speakerSize.width, height: speakerSize.height)
+
+        // The screen, in a black frame, centred left to right.
+        let border: CGFloat = 10
+        let keyWidth: CGFloat = roundStartSelect ? 24 : 56
+        let keyHeight: CGFloat = roundStartSelect ? 24 : 20
+        let wordmarkWidth: CGFloat = 118
+        struct Placement { var screen, bezel, wordmark, select, start: CGRect }
+        func place(width screenWidth: CGFloat) -> Placement {
+            let screenHeight = screenWidth / aspect
+            let screen = CGRect(x: (w - screenWidth) / 2, y: top + border, width: screenWidth, height: screenHeight)
+            let bezel = screen.insetBy(dx: -border, dy: -border)
+            var wordmark = CGRect.zero
+            let rowY: CGFloat, offset: CGFloat
+            if roomy {
+                // PocketPlay, then Select and Start side by side below it.
+                wordmark = CGRect(x: w / 2 - wordmarkWidth / 2, y: bezel.maxY + 8, width: wordmarkWidth, height: 20)
+                rowY = wordmark.maxY + 10 + keyHeight / 2
+                offset = roundStartSelect ? 30 : 12 + keyWidth / 2
+            } else {
+                // Select | PocketPlay | Start in one row; no wordmark if it's too narrow.
+                rowY = bezel.maxY + 6 + 12
+                if bezel.width >= 2 * keyWidth + wordmarkWidth + 28 {
+                    wordmark = CGRect(x: w / 2 - wordmarkWidth / 2, y: rowY - 10, width: wordmarkWidth, height: 20)
+                    offset = wordmarkWidth / 2 + 14 + keyWidth / 2
+                } else {
+                    offset = 12 + keyWidth / 2
+                }
+            }
+            let select = Self.pill(center: CGPoint(x: w / 2 - offset, y: rowY), width: keyWidth, height: keyHeight)
+            let start = Self.pill(center: CGPoint(x: w / 2 + offset, y: rowY), width: keyWidth, height: keyHeight)
+            return Placement(screen: screen, bezel: bezel, wordmark: wordmark, select: select, start: start)
+        }
+        // Everything the screen and the keys under it must stay clear of.
+        let obstacles = [dpad, a, b, l, r, menu.union(menuLabel).union(home).union(homeLabel), ledLens, speakerRect]
+            .filter { !$0.isEmpty }.map { $0.insetBy(dx: -gap, dy: -gap) }
+        func fits(_ p: Placement) -> Bool {
+            // Start/Select labels hang 17 pt below their keys.
+            let parts = [p.bezel, p.wordmark, p.select.union(p.start).insetBy(dx: -24, dy: 0)
+                            .union(CGRect(x: p.select.minX, y: p.select.maxY, width: 1, height: 17))]
+                .filter { !$0.isEmpty }
+            return p.bezel.minX >= left && p.bezel.maxX <= w - right
+                && p.select.maxY + 17 <= h - 2
+                && (!lowShoulders || p.screen.maxY <= shoulderTop)
+                && !parts.contains { part in obstacles.contains { $0.intersects(part) } }
+        }
+
+        // Start beside the control columns (as large as fits between them, never overlapping),
+        // then let it grow wider where nothing beside it is in the way.
+        let leftColumn = left + 14 + max(dpadSide, hasShoulders ? shoulderWidth : 0) + gap
+        let rightColumn = right + 14 + max(button * 2.22, hasShoulders ? shoulderWidth : 52) + gap
+        let column = max(leftColumn, rightColumn)
+        let below: CGFloat = roomy ? 8 + 20 + 10 + keyHeight : 6 + 24
+        let maxHeight = bottom - top - 2 * border - below
+        var width = min(w - 2 * column - 2 * border, maxHeight * aspect)
+        while width + 1 <= maxHeight * aspect, fits(place(width: width + 1)) { width += 1 }
+        var placement = place(width: width)
+        if !roomy {
+            // Centre the screen and the row under it as one block, as before.
+            let block = placement.select.maxY - placement.bezel.minY
+            let shift = max((bottom - top - block) / 2, 0)
+            placement = place(width: width)
+            placement.screen.origin.y += shift; placement.bezel.origin.y += shift
+            placement.wordmark.origin.y += placement.wordmark.isEmpty ? 0 : shift
+            placement.select.origin.y += shift; placement.start.origin.y += shift
+        }
+        screen = placement.screen
+        bezel = placement.bezel
+        wordmark = placement.wordmark
+        select = placement.select
+        start = placement.start
+        blackBezel = true
+
+        // The shoulders reach in until they meet the screen's frame.
+        if hasShoulders {
+            let touch: CGFloat = 4
+            let lRight = max(l.maxX, bezel.minX - touch)
+            l = CGRect(x: l.minX, y: l.minY, width: lRight - l.minX, height: l.height)
+            let rLeft = min(r.minX, bezel.maxX + touch)
+            r = CGRect(x: rLeft, y: r.minY, width: r.maxX - rLeft, height: r.height)
+        }
+
+        // Console details in the side columns, only where they clear the screen and controls.
+        let keys = [a, b, start, select, dpad, l, r, menu.union(menuLabel).union(home).union(homeLabel)].filter { !$0.isEmpty }.map { $0.insetBy(dx: -8, dy: -8) }
+        let frame = bezel.insetBy(dx: -8, dy: -8)
+        let clear = { (rect: CGRect) in
+            !rect.intersects(frame) && !keys.contains { $0.intersects(rect) }
+                && rect.minX >= left && rect.maxX <= w - right && rect.minY >= controlTop
+        }
+        speaker = clear(speakerRect) ? speakerRect : .zero
+        led = clear(ledLens) ? ledRect : .zero
+        stripes = .zero
+        if !led.isEmpty {
+            let stripeEnd = min(bezel.minX - 14, dpad.maxX)
+            let stripeRect = CGRect(x: led.maxX + 10, y: led.minY - 1, width: stripeEnd - led.maxX - 10, height: 8)
+            stripes = stripeRect.width > 30 && clear(stripeRect) ? stripeRect : .zero
+        }
+    }
+
+    // MARK: Compact landscape (folded foldable on its side)
+
+    private mutating func layoutCompactLandscape(size: CGSize, insets: UIEdgeInsets, aspect: CGFloat) {
+        let w = size.width, h = size.height
+        let corner = Self.displayCornerRadius(size: size, insets: insets)
+        displaySize = size
+        displayCorner = corner
+        let inside = { (rect: CGRect) in Self.insideCorners(rect, size: size, radius: corner) }
+        // The d-pad and A/B hug their corners, the same distance in on both sides. The
+        // folded foldable's camera is a small hole in one corner (not the whole side iOS
+        // reports), so only that spot is kept clear.
+        let camera = Self.coverCamera(size: size, insets: insets)
+        let sideMargin = camera == nil ? max(insets.left, insets.right, 10) : 10
+        let left = sideMargin, right = w - sideMargin
+        // The screen's frame runs up to the top edge when nothing is cut out there.
+        let top = insets.top > 0 ? insets.top : 0, bottom = h - max(insets.bottom, 8)
+
+        // Compact controls along the bottom, leaving the height to the screen.
+        let dpadSide = min(h * 0.23, 110)
+        let button = min(h * 0.12, 56)
+        let band = max(dpadSide + 22, button * 1.6 + 24)
+        // A and B mirror the d-pad: same distance in from the side and up from the bottom.
+        let edge: CGFloat = 8, lift: CGFloat = 10
+        dpad = inside(Self.square(center: CGPoint(x: left + edge + dpadSide / 2, y: bottom - lift - dpadSide / 2), side: dpadSide))
+        let aCenter = CGPoint(x: right - edge - button / 2, y: bottom - lift - button)
+        a = inside(Self.square(center: aCenter, side: button))
+        b = Self.square(center: CGPoint(x: a.midX - button * 1.2, y: a.midY + button * 0.5), side: button)
+        // The d-pad's centre level with the middle of A and B.
+        var levelKeys = [a, b]
+        Self.levelDpad(&dpad, with: &levelKeys, maxBottom: bottom - 4)
+        (a, b) = (levelKeys[0], levelKeys[1])
+        if let camera {
+            // Lift a cluster that would sit over the camera until it's clear.
+            while [a, b].contains(where: { $0.intersects(camera) }) { a.origin.y -= 1; b.origin.y -= 1 }
+            while dpad.intersects(camera) { dpad.origin.y -= 1 }
+        }
+
+        // The screen, in a black frame, centred above them.
+        let border: CGFloat = 10
+        let maxHeight = bottom - band - top - 2 * border
+        var screenHeight = maxHeight, screenWidth = screenHeight * aspect
+        let maxWidth = right - left - 2 * border
+        if screenWidth > maxWidth {
+            screenWidth = maxWidth
+            screenHeight = screenWidth / aspect
+        }
+        // GBA: L just above the d-pad and R just above A and B, in the bottom corners
+        // under the game window.
+        let shoulderHeight: CGFloat = 30, shoulderWidth: CGFloat = 104
+        // Both at the same height, just above the taller of the two.
+        let shoulderY = min(dpad.minY, a.minY, b.minY) - 8 - shoulderHeight
+        let lShoulder = inside(CGRect(x: left, y: shoulderY, width: shoulderWidth, height: shoulderHeight))
+        let rShoulder = inside(CGRect(x: right - shoulderWidth, y: shoulderY, width: shoulderWidth, height: shoulderHeight))
+
+        // Then taller, down between the d-pad and the buttons, while it clears them,
+        // leaves room for the keys under it and (GBA) for L and R beside it.
+        // Menu in the top-right corner with Home under it, each labelled, as when open.
+        let menuHeight: CGFloat = 26
+        menu = inside(Self.pill(center: CGPoint(x: right - 14 - 26, y: max(top, 6) + 6 + menuHeight / 2), width: 52, height: menuHeight))
+        menuLabel = CGRect(x: menu.midX - 30, y: menu.maxY + 3, width: 60, height: 14)
+        home = Self.pill(center: CGPoint(x: menu.midX, y: menuLabel.maxY + 8 + menuHeight / 2), width: 52, height: menuHeight)
+        homeLabel = CGRect(x: home.midX - 30, y: home.maxY + 3, width: 60, height: 14)
+        let menuColumn = menu.union(menuLabel).union(home).union(homeLabel)
+
+        let clearOf = ([dpad, a, b, menuColumn] + (hasShoulders ? [lShoulder, rShoulder] : [])).map { $0.insetBy(dx: -8, dy: -8) }
+        func frame(height: CGFloat) -> CGRect {
+            let width = height * aspect
+            return CGRect(x: (w - width) / 2, y: top + border, width: width, height: height).insetBy(dx: -border, dy: -border)
+        }
+        func fits(_ height: CGFloat) -> Bool {
+            let candidate = frame(height: height)
+            // Clear of the camera.
+            return height * aspect <= maxWidth
+                && candidate.minX >= left && candidate.maxX <= right
+                && !(camera?.intersects(candidate) ?? false)
+                && candidate.maxY + 70 <= bottom
+                && !clearOf.contains { $0.intersects(candidate) }
+        }
+        while !fits(screenHeight), screenHeight > 60 {
+            screenHeight -= 1
+        }
+        while fits(screenHeight + 1) {
+            screenHeight += 1
+        }
+        screenWidth = screenHeight * aspect
+        screen = CGRect(x: (w - screenWidth) / 2, y: top + border, width: screenWidth, height: screenHeight)
+        bezel = screen.insetBy(dx: -border, dy: -border)
+        blackBezel = true
+
+        // Between the d-pad and the buttons: the wordmark, then Select and Start.
+        let midX = w / 2
+        wordmark = CGRect(x: midX - 59, y: bezel.maxY + 4, width: 118, height: 20)
+        let pillY = max(wordmark.maxY + 18, bottom - 27)
+        if roundStartSelect {
+            select = Self.square(center: CGPoint(x: midX - 30, y: pillY), side: 24)
+            start = Self.square(center: CGPoint(x: midX + 30, y: pillY), side: 24)
+        } else {
+            select = Self.pill(center: CGPoint(x: midX - 40, y: pillY), width: 56, height: 20)
+            start = Self.pill(center: CGPoint(x: midX + 40, y: pillY), width: 56, height: 20)
+        }
+
+        if hasShoulders { (l, r) = (lShoulder, rShoulder) }
+
+        // Power light beside the screen on the left, if there's room.
+        let ledStart = CGRect(x: left + 16, y: max(top, 6) + 14, width: 7, height: 7)
+        let lens = inside(ledStart.insetBy(dx: -4, dy: -4))
+        let keys = ([dpad, a, b, l, r, menu, home, select, start] + [camera ?? .zero]).filter { !$0.isEmpty }.map { $0.insetBy(dx: -6, dy: -6) }
+        let blocked = lens.intersects(bezel.insetBy(dx: -8, dy: -8)) || keys.contains { $0.intersects(lens) }
+        led = blocked ? .zero : lens.insetBy(dx: 4, dy: 4)
+    }
+
+    // MARK: Full-screen landscape
+
+    private mutating func layoutOverlay(size: CGSize, insets: UIEdgeInsets, aspect: CGFloat) {
+        let w = size.width, h = size.height
+        overlay = true
+        displaySize = size
+        let corner = Self.displayCornerRadius(size: size, insets: insets)
+        displayCorner = corner
+
+        // The game as large as fits clear of any side cut-outs, centred on the whole
+        // display (so an inset on one side only doesn't pull it off centre), black around it.
+        // The folded foldable's camera is only a small hole in a corner, not the whole side
+        // iOS reports, so there the game keeps just clear of the rounded corners and the
+        // camera sits over its corner, as on any punch-hole phone.
+        let camera = Self.coverCamera(size: size, insets: insets)
+        let side = camera == nil && !Self.isOpenFoldable(size: size) ? max(insets.left, insets.right) : 20
+        var screenWidth = w - 2 * side, screenHeight = screenWidth / aspect
+        if screenHeight > h {
+            screenHeight = h
+            screenWidth = screenHeight * aspect
+        }
+        screen = CGRect(x: (w - screenWidth) / 2, y: (h - screenHeight) / 2,
+                        width: screenWidth, height: screenHeight)
+
+        let sideMargin = (camera == nil && !Self.isOpenFoldable(size: size) ? max(insets.left, insets.right, 10) : 10) + 12
+        let left = sideMargin, right = w - sideMargin
+        let top = max(insets.top, 6) + 6, bottom = h - max(insets.bottom, 8) - 6
+        let inside = { (rect: CGRect) in Self.insideCorners(rect, size: size, radius: corner) }
+
+        // Bottom-right: A above and right, B below and left, and A+B in the corner under A.
+        let button = min(h * 0.16, 76)
+        let abSide = (button * 0.6).rounded()
+        ab = inside(Self.square(center: CGPoint(x: right - button / 2, y: bottom - abSide / 2), side: abSide))
+        a = Self.square(center: CGPoint(x: ab.midX, y: ab.minY - 10 - button / 2), side: button)
+        b = Self.square(center: CGPoint(x: a.midX - button * 1.2, y: a.midY + button * 0.5), side: button)
+        // Lifted (with the d-pad, so both stay level) if it would sit over the folded
+        // foldable's camera.
+        var lift: CGFloat = 0
+        if let camera {
+            while [ab, a, b].contains(where: { $0.offsetBy(dx: 0, dy: -lift).intersects(camera) }) { lift += 1 }
+            ab.origin.y -= lift; a.origin.y -= lift; b.origin.y -= lift
+        }
+
+        // L and R (GBA) level with each other, just above A; the d-pad fits under L.
+        let shoulder = CGSize(width: 120, height: 36)
+        var shoulderY = a.minY - 22 - shoulder.height
+        var dpadSide = min(h * 0.34, 170)
+        if hasShoulders { dpadSide = min(dpadSide, bottom - lift - (shoulderY + shoulder.height + 8)) }
+        dpad = inside(Self.square(center: CGPoint(x: left + dpadSide / 2, y: bottom - lift - dpadSide / 2), side: dpadSide))
+        // The d-pad's centre level with the middle of A, B and A+B.
+        var levelKeys = [a, b, ab]
+        Self.levelDpad(&dpad, with: &levelKeys, maxBottom: h - max(insets.bottom, 8) - 2)
+        (a, b, ab) = (levelKeys[0], levelKeys[1], levelKeys[2])
+        shoulderY = a.minY - 22 - shoulder.height
+        if hasShoulders {
+            l = inside(CGRect(x: left, y: shoulderY, width: shoulder.width, height: shoulder.height))
+            r = inside(CGRect(x: right - shoulder.width, y: shoulderY, width: shoulder.width, height: shoulder.height))
+        }
+
+        // Select and Start at the bottom centre, the menu at the top centre.
+        let pill = CGSize(width: 64, height: 24)
+        select = Self.pill(center: CGPoint(x: w / 2 - pill.width / 2 - 8, y: bottom - pill.height / 2), width: pill.width, height: pill.height)
+        start = Self.pill(center: CGPoint(x: w / 2 + pill.width / 2 + 8, y: bottom - pill.height / 2), width: pill.width, height: pill.height)
+        menu = Self.pill(center: CGPoint(x: w / 2 - 36, y: top + 12), width: 64, height: 24)
+        home = Self.pill(center: CGPoint(x: w / 2 + 36, y: top + 12), width: 64, height: 24)
+        blackBezel = true
+    }
+
+    /// Lines the d-pad's centre up with the middle of the A/B keys: the d-pad moves down
+    /// (its bottom no lower than `maxBottom`) and, if that isn't far enough, the keys move up.
+    static func levelDpad(_ dpad: inout CGRect, with keys: inout [CGRect], maxBottom: CGFloat) {
+        let cluster = keys.filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
+        guard !cluster.isNull, !dpad.isEmpty else { return }
+        let needed = cluster.midY - dpad.midY
+        guard needed > 0 else { return }
+        let down = max(min(needed, maxBottom - dpad.maxY), 0)
+        dpad.origin.y += down
+        let up = needed - down
+        for i in keys.indices where !keys[i].isEmpty { keys[i].origin.y -= up }
+    }
+
+    /// The unfolded foldable's big display. iOS reports an 84 pt inset down one side of it
+    /// (measured in a game, status bar hidden) though nothing is cut out there.
+    static func isOpenFoldable(size: CGSize) -> Bool {
+        let short = min(size.width, size.height), long = max(size.width, size.height)
+        return short >= 600 && short < 700 && short / long > 0.6
+    }
+
+    /// The folded foldable's front camera, with a few points of room around it, or nil on
+    /// other displays. iOS reports it only as an inset along one whole side (84 pt), but it is
+    /// a small hole in one corner: measured in the simulator, 36 pt across, its centre 48 pt
+    /// in from both edges. Upright it is top-right; on its side it is top-left when the inset
+    /// is on the left and bottom-right when it's on the right.
+    static func coverCamera(size: CGSize, insets: UIEdgeInsets) -> CGRect? {
+        let short = min(size.width, size.height), long = max(size.width, size.height)
+        guard short >= 440, short < 560, short / long > 0.6, insets.top == 0,
+              (insets.left > 0) != (insets.right > 0) else { return nil }
+        let fromEdge: CGFloat = 48, radius: CGFloat = 18 + 4
+        let onLeft = insets.left > 0
+        let center: CGPoint
+        if size.width > size.height {
+            center = onLeft ? CGPoint(x: fromEdge, y: fromEdge) : CGPoint(x: size.width - fromEdge, y: size.height - fromEdge)
+        } else {
+            center = onLeft ? CGPoint(x: fromEdge, y: size.height - fromEdge) : CGPoint(x: size.width - fromEdge, y: fromEdge)
+        }
+        return CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+    }
+
+    /// Roughly how rounded this display's corners are: measured on the foldable,
+    /// scaled from a 393 pt-wide iPhone on other Face ID iPhones, square on home-button ones.
+    static func displayCornerRadius(size: CGSize, insets: UIEdgeInsets) -> CGFloat {
+        let short = min(size.width, size.height), long = max(size.width, size.height)
+        if short >= 440 && short / long > 0.6 { return foldableDisplayCornerRadius }
+        let homeIndicator = insets.bottom > 0 || insets.left > 0 || insets.right > 0
+        return homeIndicator ? (55 * short / 393).rounded() : 0
+    }
+
+    /// Moves a rect in from any rounded display corner it pokes into, so it sits
+    /// at least `margin` inside the curve.
+    static func insideCorners(_ rect: CGRect, size: CGSize, radius: CGFloat, margin: CGFloat = 10) -> CGRect {
+        guard radius > 0 else { return rect }
+        var rect = rect
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: size.width, y: 0),
+                       CGPoint(x: 0, y: size.height), CGPoint(x: size.width, y: size.height)]
+        for display in corners {
+            let leftSide = display.x == 0, topSide = display.y == 0
+            // The arc's centre, and the rect's point nearest this corner.
+            let centre = CGPoint(x: leftSide ? radius : size.width - radius, y: topSide ? radius : size.height - radius)
+            let point = CGPoint(x: leftSide ? rect.minX : rect.maxX, y: topSide ? rect.minY : rect.maxY)
+            let inCornerBox = (leftSide ? point.x < centre.x : point.x > centre.x)
+                && (topSide ? point.y < centre.y : point.y > centre.y)
+            guard inCornerBox else { continue }
+            let dx = centre.x - point.x, dy = centre.y - point.y
+            let distance = (dx * dx + dy * dy).squareRoot()
+            let excess = distance - (radius - margin)
+            guard excess > 0, distance > 0 else { continue }
+            rect = rect.offsetBy(dx: dx / distance * excess, dy: dy / distance * excess)
+        }
+        return rect
+    }
+}
+
+// MARK: - SwiftUI wrapper
+
+struct ControllerSkin: UIViewRepresentable {
+    let layout: SkinLayout
+    let style: SkinStyle
+    let input: InputState
+    var onHome: () -> Void = {}
+    let onMenu: () -> Void
+
+    func makeUIView(context: Context) -> SkinView {
+        let view = SkinView(style: style)
+        view.input = input
+        view.onMenu = onMenu
+        view.onHome = onHome
+        view.layout = layout
+        return view
+    }
+
+    func updateUIView(_ view: SkinView, context: Context) {
+        view.input = input
+        view.onMenu = onMenu
+        view.onHome = onHome
+        view.style = style
+        view.layout = layout
+    }
+}
+
+// MARK: - Drawing and touch handling
+
+final class SkinView: UIView {
+    var input: InputState?
+    var onMenu: (() -> Void)?
+    var onHome: (() -> Void)?
+    var layout = SkinLayout() { didSet { setNeedsDisplay() } }
+    var style: SkinStyle { didSet { setNeedsDisplay() } }
+
+    /// What each finger is on. A finger that starts on the d-pad stays on it.
+    private var touchTargets: [UITouch: Set<GameButton>] = [:]
+    private var dpadTouches = Set<UITouch>()
+    private var pressed = Set<GameButton>()
+    private let haptics = UIImpactFeedbackGenerator(style: .light)
+
+    init(style: SkinStyle) {
+        self.style = style
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+        // Transparent where the game screen shows through.
+        isOpaque = false
+        haptics.prepare()
+        backgroundColor = .clear
+        contentMode = .redraw
+        isAccessibilityElement = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    // MARK: Touches
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let point = touch.location(in: self)
+            if hitRect(layout.menu, slack: 6).contains(point) {
+                onMenu?()
+                continue
+            }
+            if hitRect(layout.home, slack: 6).contains(point) {
+                onHome?()
+                continue
+            }
+            if hitRect(layout.dpad, slack: 16).contains(point) {
+                dpadTouches.insert(touch)
+            }
+            update(touch)
+        }
+        publish(newPress: true)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touches.forEach(update)
+        publish(newPress: true)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            touchTargets[touch] = nil
+            dpadTouches.remove(touch)
+        }
+        publish(newPress: false)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchesEnded(touches, with: event)
+    }
+
+    private func update(_ touch: UITouch) {
+        let point = touch.location(in: self)
+        if dpadTouches.contains(touch) {
+            touchTargets[touch] = directions(at: point)
+        } else {
+            touchTargets[touch] = buttons(at: point)
+        }
+    }
+
+    private func publish(newPress: Bool) {
+        var now = touchTargets.values.reduce(into: Set<GameButton>()) { $0.formUnion($1) }
+        // One d-pad direction at a time, even with two fingers on the pad.
+        let directions: [GameButton] = [.up, .down, .left, .right]
+        let held = directions.filter(now.contains)
+        if held.count > 1 {
+            let keep = held.first { pressed.contains($0) } ?? held[0]
+            now.subtract(held.filter { $0 != keep })
+        }
+        // Press feedback is a light tap, not a change in the drawing.
+        if newPress && !now.subtracting(pressed).isEmpty && HapticsSetting.isEnabled {
+            haptics.impactOccurred()
+            haptics.prepare()
+        }
+        pressed = now
+        input?.setAll(now, source: .touch)
+    }
+
+    private func hitRect(_ rect: CGRect, slack: CGFloat) -> CGRect {
+        rect.isEmpty ? .null : rect.insetBy(dx: -slack, dy: -slack)
+    }
+
+    private func buttons(at point: CGPoint) -> Set<GameButton> {
+        var result = Set<GameButton>()
+        // Between A and B, a thumb on the gap presses both, like on hardware.
+        if hitRect(layout.a, slack: 10).contains(point) { result.insert(.a) }
+        if hitRect(layout.b, slack: 10).contains(point) { result.insert(.b) }
+        if hitRect(layout.ab, slack: 6).contains(point) { result.formUnion([.a, .b]) }
+        if hitRect(layout.start, slack: 12).contains(point) { result.insert(.start) }
+        if hitRect(layout.select, slack: 12).contains(point) { result.insert(.select) }
+        if layout.hasShoulders {
+            if hitRect(layout.l, slack: 8).contains(point) { result.insert(.l) }
+            if hitRect(layout.r, slack: 8).contains(point) { result.insert(.r) }
+        }
+        return result
+    }
+
+    /// One direction only: four 90° sectors around the centre, with a small dead zone.
+    private func directions(at point: CGPoint) -> Set<GameButton> {
+        let center = CGPoint(x: layout.dpad.midX, y: layout.dpad.midY)
+        let dx = point.x - center.x, dy = point.y - center.y
+        guard hypot(dx, dy) > layout.dpad.width * 0.1 else { return [] }
+        let angle = atan2(-dy, dx) * 180 / .pi  // 0 = right, 90 = up
+        if angle >= -45 && angle < 45 { return [.right] }
+        if angle >= 45 && angle < 135 { return [.up] }
+        if angle >= -135 && angle < -45 { return [.down] }
+        return [.left]
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        if layout.overlay {
+            drawOverlay(ctx)
+            return
+        }
+        drawBody(ctx)
+        drawBezel(ctx)
+        drawWordmark()
+        drawSpeaker(ctx)
+        drawBodyDetails()
+        // Controls over the screen are drawn half see-through so the game stays visible.
+        overScreen(ctx, layout.dpad) { drawDPad(ctx) }
+        if style.kind == .classic && !layout.a.union(layout.b).insetBy(dx: -10, dy: -10).intersects(layout.screen) {
+            drawButtonWell(ctx)
+        }
+        overScreen(ctx, layout.a) { drawDomeKey(ctx, layout.a, letter: "A", isPressed: false) }
+        overScreen(ctx, layout.b) { drawDomeKey(ctx, layout.b, letter: "B", isPressed: false) }
+        overScreen(ctx, layout.select) { drawStartSelect(ctx, layout.select, label: "SELECT", isPressed: false) }
+        overScreen(ctx, layout.start) { drawStartSelect(ctx, layout.start, label: "START", isPressed: false) }
+        if layout.hasShoulders {
+            overScreen(ctx, layout.l) { drawShoulder(ctx, layout.l, label: "L", isPressed: false) }
+            overScreen(ctx, layout.r) { drawShoulder(ctx, layout.r, label: "R", isPressed: false) }
+        }
+        overScreen(ctx, layout.menu) { drawMenuKey(ctx) }
+        overScreen(ctx, layout.home) { drawHomeKey(ctx) }
+    }
+
+    // MARK: Full-screen landscape
+
+    /// Black around the game, and see-through controls in the skin's colour over it.
+    private func drawOverlay(_ ctx: CGContext) {
+        ctx.saveGState()
+        let outside = UIBezierPath(rect: bounds)
+        outside.append(UIBezierPath(rect: layout.screen))
+        outside.usesEvenOddFillRule = true
+        outside.addClip()
+        UIColor.black.setFill()
+        UIRectFill(bounds)
+        ctx.restoreGState()
+
+        // Dark enough to read over a white screen, light outline to read over a black one.
+        let fill = Self.shade(style.bodyBottom, 0.55).withAlphaComponent(0.5)
+        let line = UIColor.white.withAlphaComponent(0.55)
+        let glyph = UIColor.white.withAlphaComponent(0.9)
+        func shape(_ path: UIBezierPath) {
+            fill.setFill(); path.fill()
+            line.setStroke(); path.lineWidth = 1.5; path.stroke()
+        }
+
+        // D-pad: a plus with a chevron in each arm.
+        let pad = layout.dpad
+        let arm = pad.width / 3
+        let upright = UIBezierPath(roundedRect: CGRect(x: pad.minX + arm, y: pad.minY, width: arm, height: pad.height), cornerRadius: 8)
+        let across = UIBezierPath(roundedRect: CGRect(x: pad.minX, y: pad.minY + arm, width: pad.width, height: arm), cornerRadius: 8)
+        let outline = UIBezierPath(cgPath: upright.cgPath.union(across.cgPath))
+        shape(outline)
+        let c = CGPoint(x: pad.midX, y: pad.midY), reach = pad.width * 0.36, chevron = arm * 0.2
+        for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+            let tip = CGPoint(x: c.x + dx * reach, y: c.y + dy * reach)
+            let back = CGPoint(x: tip.x - dx * chevron, y: tip.y - dy * chevron)
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: back.x + dy * chevron, y: back.y + dx * chevron))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: back.x - dy * chevron, y: back.y - dx * chevron))
+            path.lineWidth = 2.5; path.lineCapStyle = .round; path.lineJoinStyle = .round
+            glyph.setStroke(); path.stroke()
+        }
+
+        func round(_ rect: CGRect, _ text: String, size: CGFloat) {
+            guard !rect.isEmpty else { return }
+            shape(UIBezierPath(ovalIn: rect))
+            drawText(text, in: rect, size: size, color: glyph, weight: .bold)
+        }
+        round(layout.a, "A", size: layout.a.height * 0.4)
+        round(layout.b, "B", size: layout.b.height * 0.4)
+        round(layout.ab, "AB", size: layout.ab.height * 0.32)
+
+        func pill(_ rect: CGRect, _ text: String, size: CGFloat) {
+            guard !rect.isEmpty else { return }
+            shape(UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2))
+            drawText(text, in: rect, size: size, color: glyph, weight: .bold, kern: 1)
+        }
+        if layout.hasShoulders {
+            pill(layout.l, "L", size: 16)
+            pill(layout.r, "R", size: 16)
+        }
+        pill(layout.select, "SELECT", size: 9)
+        pill(layout.start, "START", size: 9)
+        pill(layout.menu, "MENU", size: 9)
+        pill(layout.home, "HOME", size: 9)
+    }
+
+    private func overScreen(_ ctx: CGContext, _ rect: CGRect, _ body: () -> Void) {
+        let overlaps = rect.insetBy(dx: -4, dy: -4).intersects(layout.screen)
+        if overlaps {
+            ctx.saveGState()
+            ctx.setAlpha(0.7)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
+        body()
+        if overlaps {
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
+    }
+
+    private func drawBody(_ ctx: CGContext) {
+        let shape: UIBezierPath
+        if layout.landscape {
+            shape = UIBezierPath(rect: bounds)
+        } else {
+            switch style.kind {
+            case .classic: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 72, bl: 18)
+            case .color: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 40, bl: 40)
+            case .advance: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 30, bl: 30)
+            }
+        }
+        // Outside the body shape is black; the screen area is left clear.
+        ctx.saveGState()
+        let outside = UIBezierPath(rect: bounds)
+        outside.append(screenPath)
+        outside.usesEvenOddFillRule = true
+        outside.addClip()
+        UIColor.black.setFill()
+        UIRectFill(bounds)
+        shape.addClip()
+        let colors = [style.bodyTop.cgColor, style.bodyBottom.cgColor] as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+            ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: bounds.height), options: [])
+        }
+        ctx.restoreGState()
+    }
+
+    /// The opening the game shows through, with rounded top corners where the display curves.
+    private var screenPath: UIBezierPath {
+        let radius = layout.screenTopCornerRadius
+        if layout.followsTopRightCorner { return followingTopRight(UIBezierPath(rect: layout.screen), layout.screen) }
+        guard radius > 0 else { return UIBezierPath(rect: layout.screen) }
+        return Self.roundedPath(layout.screen, tl: radius, tr: radius, br: 0, bl: 0)
+    }
+
+    /// Trims a shape's top-right to a curve concentric with the display's rounded corner.
+    private func followingTopRight(_ path: UIBezierPath, _ rect: CGRect) -> UIBezierPath {
+        let size = layout.displaySize
+        let inset = max(size.width - rect.maxX, 0)
+        let radius = max(layout.displayCorner - inset, 0)
+        // Only the top and right edges matter; the rest reaches well past the shape.
+        let limit = CGRect(x: -size.width, y: inset, width: 2 * size.width - inset, height: 2 * size.height)
+        let curve = Self.roundedPath(limit, tl: 0, tr: radius, br: 0, bl: 0)
+        return UIBezierPath(cgPath: path.cgPath.intersection(curve.cgPath))
+    }
+
+    private func drawBezel(_ ctx: CGContext) {
+        let rect = layout.bezel
+        guard !rect.isEmpty else { return }
+        var path: UIBezierPath
+        if layout.mode == .widePortrait {
+            path = UIBezierPath(rect: rect)
+        } else if style.kind == .classic && !layout.landscape {
+            path = Self.roundedPath(rect, tl: 10, tr: 10, br: 10, bl: 10)
+        } else {
+            path = UIBezierPath(roundedRect: rect, cornerRadius: layout.landscape ? 12 : 14)
+        }
+        if layout.followsTopRightCorner { path = followingTopRight(path, rect) }
+        ctx.saveGState()
+        let hole = UIBezierPath(rect: bounds)
+        hole.append(screenPath)
+        hole.usesEvenOddFillRule = true
+        hole.addClip()
+        (layout.blackBezel ? UIColor.black : style.bezel).setFill()
+        path.fill()
+        ctx.restoreGState()
+        guard !layout.blackBezel else { return }
+
+        // Power light in the strip above the screen.
+        let ledRect = CGRect(x: rect.minX + 12, y: rect.minY + 6, width: 7, height: 7)
+        style.led.withAlphaComponent(0.25).setFill()
+        UIBezierPath(ovalIn: ledRect.insetBy(dx: -3, dy: -3)).fill()
+        style.led.setFill()
+        UIBezierPath(ovalIn: ledRect).fill()
+
+        if style.kind == .classic {
+            // Two thin coloured lines across the top of the bezel.
+            let x0 = rect.minX + 28, x1 = rect.maxX - 12
+            style.stripeTop.setFill()
+            UIBezierPath(rect: CGRect(x: x0, y: rect.minY + 6, width: x1 - x0, height: 2)).fill()
+            style.stripeBottom.setFill()
+            UIBezierPath(rect: CGRect(x: x0, y: rect.minY + 10, width: x1 - x0, height: 2)).fill()
+        }
+    }
+
+    /// Power light and stripes on the body (landscape, where the bezel is plain black).
+    private func drawBodyDetails() {
+        if !layout.stripes.isEmpty && style.kind == .classic {
+            let rect = layout.stripes
+            style.stripeTop.setFill()
+            UIBezierPath(rect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 2)).fill()
+            style.stripeBottom.setFill()
+            UIBezierPath(rect: CGRect(x: rect.minX, y: rect.minY + 4, width: rect.width, height: 2)).fill()
+        }
+        if !layout.led.isEmpty {
+            // A small recessed lens with the light in it.
+            UIColor.black.withAlphaComponent(0.25).setFill()
+            UIBezierPath(ovalIn: layout.led.insetBy(dx: -2, dy: -2)).fill()
+            style.led.withAlphaComponent(0.25).setFill()
+            UIBezierPath(ovalIn: layout.led.insetBy(dx: -3, dy: -3)).fill()
+            style.led.setFill()
+            UIBezierPath(ovalIn: layout.led).fill()
+        }
+    }
+
+    private func drawWordmark() {
+        let rect = layout.wordmark
+        guard !rect.isEmpty else { return }
+        switch style.kind {
+        case .classic:
+            let base = UIFont.systemFont(ofSize: 19, weight: .heavy)
+            let italic = base.fontDescriptor.withSymbolicTraits([.traitItalic, .traitBold]).map { UIFont(descriptor: $0, size: 19) } ?? base
+            drawText("PocketPlay", in: rect.insetBy(dx: layout.landscape ? 0 : 6, dy: 0), font: italic, color: style.label,
+                     align: layout.landscape ? .center : .left)
+        case .color:
+            drawText("POCKETPLAY", in: rect, size: 14, color: style.label, weight: .heavy, kern: 2)
+        case .advance:
+            drawText("POCKETPLAY", in: rect, size: 12, color: style.label, weight: .bold, kern: 3)
+        }
+    }
+
+    private func drawSpeaker(_ ctx: CGContext) {
+        let rect = layout.speaker
+        guard !rect.isEmpty else { return }
+        switch style.kind {
+        case .classic:
+            ctx.saveGState()
+            ctx.translateBy(x: rect.midX, y: rect.midY)
+            ctx.rotate(by: -0.5)
+            for i in 0..<6 {
+                let slot = CGRect(x: CGFloat(i) * 12 - 33, y: -24, width: 6, height: 48)
+                UIColor.white.withAlphaComponent(0.35).setFill()
+                UIBezierPath(roundedRect: slot.offsetBy(dx: 0.8, dy: 0.8), cornerRadius: 3).fill()
+                style.speaker.setFill()
+                UIBezierPath(roundedRect: slot, cornerRadius: 3).fill()
+            }
+            ctx.restoreGState()
+        case .color, .advance:
+            let rows = 4, cols = 5, dot: CGFloat = 6
+            let gapX = (rect.width - CGFloat(cols) * dot) / CGFloat(cols - 1)
+            let gapY = (rect.height - CGFloat(rows) * dot) / CGFloat(rows - 1)
+            for row in 0..<rows {
+                for col in 0..<cols where (row + col) % 2 == 0 {
+                    let hole = CGRect(x: rect.minX + CGFloat(col) * (dot + gapX),
+                                      y: rect.minY + CGFloat(row) * (dot + gapY), width: dot, height: dot)
+                    UIColor.white.withAlphaComponent(0.12).setFill()
+                    UIBezierPath(ovalIn: hole.offsetBy(dx: 0.6, dy: 0.8)).fill()
+                    style.speaker.setFill()
+                    UIBezierPath(ovalIn: hole).fill()
+                }
+            }
+        }
+    }
+
+    // MARK: 3D controls
+
+    /// A domed round key: drop shadow, dark rim and shading from base colour to darker edge.
+    private func drawDomeKey(_ ctx: CGContext, _ rect: CGRect, letter: String, isPressed: Bool) {
+        let face = isPressed ? rect.offsetBy(dx: 0, dy: 2) : rect
+        let base = isPressed ? Self.shade(style.key, 0.82) : style.key
+
+        // Socket in the body around the key.
+        UIColor.black.withAlphaComponent(0.18).setFill()
+        UIBezierPath(ovalIn: rect.insetBy(dx: -4, dy: -4).offsetBy(dx: 0, dy: 1)).fill()
+
+        // Drop shadow and rim.
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: isPressed ? 1 : 4), blur: isPressed ? 2 : 7,
+                      color: UIColor.black.withAlphaComponent(0.5).cgColor)
+        Self.shade(base, 0.6).setFill()
+        UIBezierPath(ovalIn: face).fill()
+        ctx.restoreGState()
+
+        // Dome: lighter top-left to darker bottom-right.
+        let dome = face.insetBy(dx: 1.5, dy: 1.5)
+        ctx.saveGState()
+        UIBezierPath(ovalIn: dome).addClip()
+        let light = Self.shade(base, 1.1)
+        let dark = Self.shade(base, 0.72)
+        Self.radial(ctx, colors: [light, base, dark],
+                    from: CGPoint(x: dome.minX + dome.width * 0.35, y: dome.minY + dome.height * 0.3), r0: 0,
+                    to: CGPoint(x: dome.midX, y: dome.midY), r1: dome.width * 0.62)
+        ctx.restoreGState()
+
+        // Embossed letter on the key.
+        let lightText = Self.luminance(style.key) < 0.5
+        drawText(letter, in: face, size: rect.width * 0.36, color: style.keyText, weight: .heavy,
+                 shadow: (lightText ? UIColor.black.withAlphaComponent(0.55) : UIColor.white.withAlphaComponent(0.6),
+                          CGSize(width: 0, height: lightText ? 1 : -1)))
+    }
+
+    /// The original model's angled, slightly darker strip that A and B sit in.
+    private func drawButtonWell(_ ctx: CGContext) {
+        let a = layout.a, b = layout.b
+        guard !a.isEmpty, !b.isEmpty else { return }
+        let dx = a.midX - b.midX, dy = a.midY - b.midY
+        let length = hypot(dx, dy) + a.width + 14
+        let height = a.width + 14
+        ctx.saveGState()
+        ctx.translateBy(x: (a.midX + b.midX) / 2, y: (a.midY + b.midY) / 2)
+        ctx.rotate(by: atan2(dy, dx))
+        UIColor.black.withAlphaComponent(0.09).setFill()
+        UIBezierPath(roundedRect: CGRect(x: -length / 2, y: -height / 2, width: length, height: height),
+                     cornerRadius: height / 2).fill()
+        ctx.restoreGState()
+    }
+
+    /// The cross: bevelled edges, shaded faces, a dimple in the middle.
+    private func drawDPad(_ ctx: CGContext) {
+        let rect = layout.dpad
+        guard !rect.isEmpty else { return }
+        let arm = rect.width / 3
+        let cross = Self.crossPath(rect, radius: 6)
+
+        // Drop shadow.
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 7, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+        style.dpad.setFill()
+        cross.fill()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        cross.addClip()
+        Self.linear(ctx, colors: [Self.shade(style.dpad, 1.1), style.dpad, Self.shade(style.dpad, 0.75)],
+                    from: CGPoint(x: rect.minX, y: rect.minY), to: CGPoint(x: rect.maxX, y: rect.maxY))
+
+        let arms: [(GameButton, CGRect, CGFloat)] = [
+            (.up, CGRect(x: rect.minX + arm, y: rect.minY, width: arm, height: arm), -.pi / 2),
+            (.down, CGRect(x: rect.minX + arm, y: rect.maxY - arm, width: arm, height: arm), .pi / 2),
+            (.left, CGRect(x: rect.minX, y: rect.minY + arm, width: arm, height: arm), .pi),
+            (.right, CGRect(x: rect.maxX - arm, y: rect.minY + arm, width: arm, height: arm), 0),
+        ]
+
+        // Bevel: shade along the bottom/right edges.
+        let shade = cross.copy() as! UIBezierPath
+        shade.apply(CGAffineTransform(translationX: -1.5, y: -1.5))
+        shade.lineWidth = 3
+        UIColor.black.withAlphaComponent(0.35).setStroke()
+        shade.stroke()
+
+        // Concave dimple in the centre.
+        let dimple = CGRect(x: rect.midX - arm * 0.32, y: rect.midY - arm * 0.32, width: arm * 0.64, height: arm * 0.64)
+        UIBezierPath(ovalIn: dimple).addClip()
+        Self.linear(ctx, colors: [Self.shade(style.dpad, 0.6), style.dpad],
+                    from: CGPoint(x: dimple.minX, y: dimple.minY), to: CGPoint(x: dimple.maxX, y: dimple.maxY))
+        ctx.restoreGState()
+
+        // Raised arrows, a little darker with a light edge underneath.
+        for (_, armRect, angle) in arms {
+            let c = CGPoint(x: armRect.midX + cos(angle) * arm * 0.08, y: armRect.midY + sin(angle) * arm * 0.08)
+            let r = arm * 0.15
+            let triangle = UIBezierPath()
+            for i in 0..<3 {
+                let a = angle + CGFloat(i) * 2 * .pi / 3
+                let p = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
+                if i == 0 { triangle.move(to: p) } else { triangle.addLine(to: p) }
+            }
+            triangle.close()
+            UIColor.black.withAlphaComponent(0.4).setFill()
+            triangle.fill()
+        }
+    }
+
+    private func drawStartSelect(_ ctx: CGContext, _ rect: CGRect, label: String, isPressed: Bool) {
+        guard !rect.isEmpty else { return }
+        let labelSize: CGFloat = 10
+        if layout.roundStartSelect {
+            drawRaised(ctx, UIBezierPath(ovalIn: isPressed ? rect.offsetBy(dx: 0, dy: 1) : rect),
+                       bounds: rect, color: style.pill, isPressed: isPressed)
+            drawText(label, in: CGRect(x: rect.midX - 40, y: rect.maxY + 3, width: 80, height: 14),
+                     size: labelSize, color: style.label, weight: .bold, kern: 1)
+            return
+        }
+        // Slanted on the classic body in portrait, level otherwise.
+        let angle: CGFloat = style.kind == .classic && !layout.landscape ? -0.45 : 0
+        ctx.saveGState()
+        ctx.translateBy(x: rect.midX, y: rect.midY)
+        ctx.rotate(by: angle)
+        let local = CGRect(x: -rect.width / 2, y: -rect.height / 2, width: rect.width, height: rect.height)
+        let face = isPressed ? local.offsetBy(dx: 0, dy: 1) : local
+        drawRaised(ctx, UIBezierPath(roundedRect: face, cornerRadius: face.height / 2),
+                   bounds: face, color: style.pill, isPressed: isPressed)
+        drawText(label, in: CGRect(x: -45, y: local.maxY + 3, width: 90, height: 14),
+                 size: labelSize, color: style.label, weight: .bold, kern: 1)
+        ctx.restoreGState()
+    }
+
+    private func drawShoulder(_ ctx: CGContext, _ rect: CGRect, label: String, isPressed: Bool) {
+        guard !rect.isEmpty else { return }
+        let face = isPressed ? rect.offsetBy(dx: 0, dy: 2) : rect
+        let path = UIBezierPath(roundedRect: face, cornerRadius: 12)
+        drawRaised(ctx, path, bounds: face, color: style.shoulder, isPressed: isPressed)
+        drawText(label, in: face, size: 15, color: UIColor.black.withAlphaComponent(0.5), weight: .heavy,
+                 shadow: (UIColor.white.withAlphaComponent(0.5), CGSize(width: 0, height: 1)))
+    }
+
+    private func drawHomeKey(_ ctx: CGContext) {
+        let rect = layout.home
+        guard !rect.isEmpty else { return }
+        drawRaised(ctx, UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2), bounds: rect,
+                   color: Self.shade(style.bodyBottom, 0.8), isPressed: false, subtle: true)
+        let symbol = UIImage(systemName: "house.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))?
+            .withTintColor(style.label.withAlphaComponent(0.85), renderingMode: .alwaysOriginal)
+        if let symbol {
+            symbol.draw(at: CGPoint(x: rect.midX - symbol.size.width / 2, y: rect.midY - symbol.size.height / 2))
+        }
+        if !layout.homeLabel.isEmpty {
+            drawText("HOME", in: layout.homeLabel, size: 10, color: style.label, weight: .bold, kern: 1)
+        }
+    }
+
+    private func drawMenuKey(_ ctx: CGContext) {
+        let rect = layout.menu
+        drawRaised(ctx, UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2), bounds: rect,
+                   color: Self.shade(style.bodyBottom, 0.8), isPressed: false, subtle: true)
+        drawText("≡", in: rect, size: 15, color: style.label.withAlphaComponent(0.85), weight: .bold)
+        if !layout.menuLabel.isEmpty {
+            drawText("MENU", in: layout.menuLabel, size: 10, color: style.label, weight: .bold, kern: 1)
+        }
+    }
+
+    /// Shared look for pills and shoulders: soft shadow and top-to-bottom shading.
+    private func drawRaised(_ ctx: CGContext, _ path: UIBezierPath, bounds rect: CGRect, color: UIColor,
+                            isPressed: Bool, subtle: Bool = false) {
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: isPressed ? 1 : (subtle ? 2 : 3)), blur: isPressed ? 1.5 : 4,
+                      color: UIColor.black.withAlphaComponent(subtle ? 0.3 : 0.45).cgColor)
+        Self.shade(color, 0.7).setFill()
+        path.fill()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        path.addClip()
+        let top = Self.shade(color, 1.1)
+        let bottom = Self.shade(color, 0.78)
+        Self.linear(ctx, colors: [top, bottom], from: CGPoint(x: rect.midX, y: rect.minY), to: CGPoint(x: rect.midX, y: rect.maxY))
+        ctx.restoreGState()
+    }
+
+    // MARK: Helpers
+
+    /// A plus-shaped outline in one piece (so bevel strokes don't show seams), corners rounded.
+    private static func crossPath(_ rect: CGRect, radius: CGFloat) -> UIBezierPath {
+        let a = rect.width / 3
+        let x0 = rect.minX, x1 = x0 + a, x2 = x0 + 2 * a, x3 = rect.maxX
+        let y0 = rect.minY, y1 = y0 + a, y2 = y0 + 2 * a, y3 = rect.maxY
+        let points = [CGPoint(x: x1, y: y0), CGPoint(x: x2, y: y0), CGPoint(x: x2, y: y1), CGPoint(x: x3, y: y1),
+                      CGPoint(x: x3, y: y2), CGPoint(x: x2, y: y2), CGPoint(x: x2, y: y3), CGPoint(x: x1, y: y3),
+                      CGPoint(x: x1, y: y2), CGPoint(x: x0, y: y2), CGPoint(x: x0, y: y1), CGPoint(x: x1, y: y1)]
+        let path = CGMutablePath()
+        let start = CGPoint(x: (points[0].x + points[1].x) / 2, y: points[0].y)
+        path.move(to: start)
+        for i in 1...points.count {
+            let corner = points[i % points.count]
+            let next = points[(i + 1) % points.count]
+            // Inner corners get a smaller radius so the arms meet cleanly.
+            let isInner = [2, 5, 8, 11].contains(i % points.count)
+            path.addArc(tangent1End: corner, tangent2End: next, radius: isInner ? radius * 0.5 : radius)
+        }
+        path.closeSubpath()
+        return UIBezierPath(cgPath: path)
+    }
+
+    private static func shade(_ color: UIColor, _ factor: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        if factor <= 1 {
+            return UIColor(red: r * factor, green: g * factor, blue: b * factor, alpha: a)
+        }
+        // Lighten towards white.
+        let t = min(factor - 1, 1)
+        return UIColor(red: r + (1 - r) * t, green: g + (1 - g) * t, blue: b + (1 - b) * t, alpha: a)
+    }
+
+    private static func luminance(_ color: UIColor) -> CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    }
+
+    private static func linear(_ ctx: CGContext, colors: [UIColor], from: CGPoint, to: CGPoint) {
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                        colors: colors.map(\.cgColor) as CFArray, locations: nil) else { return }
+        ctx.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+
+    private static func radial(_ ctx: CGContext, colors: [UIColor], from: CGPoint, r0: CGFloat, to: CGPoint, r1: CGFloat) {
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                        colors: colors.map(\.cgColor) as CFArray, locations: nil) else { return }
+        ctx.drawRadialGradient(gradient, startCenter: from, startRadius: r0, endCenter: to, endRadius: r1,
+                               options: [.drawsAfterEndLocation])
+    }
+
+    private static func roundedPath(_ rect: CGRect, tl: CGFloat, tr: CGFloat, br: CGFloat, bl: CGFloat) -> UIBezierPath {
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: rect.minX + tl, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY))
+        path.addArc(withCenter: CGPoint(x: rect.maxX - tr, y: rect.minY + tr), radius: tr,
+                    startAngle: -.pi / 2, endAngle: 0, clockwise: true)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br))
+        path.addArc(withCenter: CGPoint(x: rect.maxX - br, y: rect.maxY - br), radius: br,
+                    startAngle: 0, endAngle: .pi / 2, clockwise: true)
+        path.addLine(to: CGPoint(x: rect.minX + bl, y: rect.maxY))
+        path.addArc(withCenter: CGPoint(x: rect.minX + bl, y: rect.maxY - bl), radius: bl,
+                    startAngle: .pi / 2, endAngle: .pi, clockwise: true)
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + tl))
+        path.addArc(withCenter: CGPoint(x: rect.minX + tl, y: rect.minY + tl), radius: tl,
+                    startAngle: .pi, endAngle: 3 * .pi / 2, clockwise: true)
+        path.close()
+        return path
+    }
+
+    private func drawText(_ text: String, in rect: CGRect, size: CGFloat, color: UIColor,
+                          align: NSTextAlignment = .center, weight: UIFont.Weight = .semibold, kern: CGFloat = 0,
+                          shadow: (UIColor, CGSize)? = nil) {
+        drawText(text, in: rect, font: UIFont.systemFont(ofSize: size, weight: weight), color: color,
+                 align: align, kern: kern, shadow: shadow)
+    }
+
+    private func drawText(_ text: String, in rect: CGRect, font: UIFont, color: UIColor,
+                          align: NSTextAlignment = .center, kern: CGFloat = 0, shadow: (UIColor, CGSize)? = nil) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = align
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color,
+                                                         .paragraphStyle: style, .kern: kern]
+        if let (shadowColor, offset) = shadow {
+            let s = NSShadow()
+            s.shadowColor = shadowColor
+            s.shadowOffset = offset
+            s.shadowBlurRadius = 0
+            attributes[.shadow] = s
+        }
+        let textHeight = font.lineHeight
+        let textRect = CGRect(x: rect.minX, y: rect.midY - textHeight / 2, width: rect.width, height: textHeight)
+        (text as NSString).draw(in: textRect, withAttributes: attributes)
+    }
+}
+
+/// The "Haptic Feedback" setting. Read on every press, so changes apply immediately.
+/// Landscape as the whole display for the game, with see-through controls over it.
+enum FullScreenSetting {
+    static let key = "fullScreenLandscape"
+}
+
+enum HapticsSetting {
+    static let key = "hapticsEnabled"
+    static var isEnabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+}

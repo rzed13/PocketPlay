@@ -1,0 +1,67 @@
+# XcodeGen spec. Generate the Xcode project with:  xcodegen generate
+# The .xcodeproj is not committed; this file is the source of truth.
+name: PocketPlay
+options:
+  bundleIdPrefix: com.pocketplayw5k99ft74j
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: W5K99FT74J
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  PocketPlay:
+    type: application
+    platform: iOS
+    sources:
+      - path: PocketPlay
+      - path: EmuCore
+        excludes: ["include/module.modulemap"]
+    dependencies:
+      - framework: Vendor/mGBA.xcframework
+        embed: false
+      - sdk: GameController.framework
+      - sdk: AVFoundation.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/EmuCore/include
+        HEADER_SEARCH_PATHS: $(SRCROOT)/EmuCore/include
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        # Silence mGBA header warnings in our wrapper only.
+        WARNING_CFLAGS: "-Wno-documentation"
+        INFOPLIST_FILE: PocketPlay/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      # TEMPORARY: Settings › Developer (DevTools.swift). Remove SHOW_DEV_TOOLS
+      # from Release before App Store submission (TestFlight ships the same build).
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG SHOW_DEV_TOOLS"
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "SHOW_DEV_TOOLS"
+    scheme:
+      testTargets:
+        - PocketPlayTests
+
+  # Layout regression checks: xcodebuild test -scheme PocketPlay -destination 'platform=iOS Simulator,name=iPhone Duo'
+  PocketPlayTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PocketPlayTests
+    dependencies:
+      - target: PocketPlay
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app.tests
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/EmuCore/include
+        HEADER_SEARCH_PATHS: $(SRCROOT)/EmuCore/include

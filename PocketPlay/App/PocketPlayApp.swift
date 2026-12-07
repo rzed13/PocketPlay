@@ -1,0 +1,62 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import SwiftUI
+
+@main
+struct PocketPlayApp: App {
+    @StateObject private var library = GameLibrary()
+    @StateObject private var running = RunningGame()
+    @StateObject private var sync = SaveSyncManager()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            LibraryView()
+                .syncConflictPrompt()
+                .environmentObject(library)
+                .environmentObject(running)
+                .environmentObject(sync)
+                // Games opened from the Files app or shared from other apps.
+                .onOpenURL { url in if url.isFileURL { library.importFiles([url]) } }
+                .onAppear {
+                    // Leaving a game (Home or close) sends what was just saved.
+                    running.onLeftGame = { [weak library, weak running, weak sync] in
+                        guard let library, let running, let sync else { return }
+                        Task { await sync.sync(library: library, running: running) }
+                    }
+                }
+        }
+        .onChange(of: scenePhase) { phase in
+            switch phase {
+            case .active:
+                // Pick up games added or removed in the Files app while we were away.
+                library.scanForNewGames()
+                // Bring saves up to date with the chosen sync service, if any.
+                Task { await sync.sync(library: library, running: running) }
+            case .background:
+                syncInBackground()
+            default:
+                break
+            }
+        }
+    }
+
+    /// Going to the background: ask iOS for time to finish uploading. Conflicts
+    /// found now are asked about when the app is next opened.
+    private func syncInBackground() {
+        guard sync.service != .off else { return }
+        var task = UIBackgroundTaskIdentifier.invalid
+        let finish = {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(withName: "Save Sync") { finish() }
+        Task {
+            await sync.sync(library: library, running: running)
+            await MainActor.run { finish() }
+        }
+    }
+}

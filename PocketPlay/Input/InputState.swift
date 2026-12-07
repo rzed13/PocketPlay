@@ -1,0 +1,68 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import EmuCore
+import os
+
+/// The buttons the app knows about. Raw values match EmuCore's key bits.
+enum GameButton: CaseIterable, Hashable {
+    case a, b, select, start, up, down, left, right, l, r
+
+    var mask: UInt32 {
+        switch self {
+        case .a: return EmuKeyA.rawValue
+        case .b: return EmuKeyB.rawValue
+        case .select: return EmuKeySelect.rawValue
+        case .start: return EmuKeyStart.rawValue
+        case .up: return EmuKeyUp.rawValue
+        case .down: return EmuKeyDown.rawValue
+        case .left: return EmuKeyLeft.rawValue
+        case .right: return EmuKeyRight.rawValue
+        case .l: return EmuKeyL.rawValue
+        case .r: return EmuKeyR.rawValue
+        }
+    }
+}
+
+/// Thread-safe pressed-button state. Touch controls and game controllers
+/// each write their own source; the emulation thread reads the union.
+final class InputState {
+    enum Source: Int, CaseIterable { case touch, controller, keyboard }
+
+    private var masks = [UInt32](repeating: 0, count: Source.allCases.count)
+    private var lock = os_unfair_lock()
+
+    func set(_ button: GameButton, pressed: Bool, source: Source) {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        if pressed {
+            masks[source.rawValue] |= button.mask
+        } else {
+            masks[source.rawValue] &= ~button.mask
+        }
+    }
+
+    func setAll(_ buttons: Set<GameButton>, source: Source) {
+        let mask = buttons.reduce(UInt32(0)) { $0 | $1.mask }
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        masks[source.rawValue] = mask
+    }
+
+    func clear() {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        for i in masks.indices { masks[i] = 0 }
+    }
+
+    var currentMask: UInt32 {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        var mask = masks.reduce(0, |)
+        // Real hardware can't press opposite directions at once; some games crash if you do.
+        if mask & GameButton.left.mask != 0 && mask & GameButton.right.mask != 0 {
+            mask &= ~(GameButton.left.mask | GameButton.right.mask)
+        }
+        if mask & GameButton.up.mask != 0 && mask & GameButton.down.mask != 0 {
+            mask &= ~(GameButton.up.mask | GameButton.down.mask)
+        }
+        return mask
+    }
+}

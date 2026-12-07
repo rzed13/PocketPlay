@@ -1,0 +1,38 @@
+.DS_Store
+*.xcodeproj/
+build/
+DerivedData/
+xcuserdata/
+
+# Third-party source and build output (fetched/built by scripts/)
+Vendor/build/
+Vendor/mgba/
+Vendor/mGBA.xcframework/
+Vendor/SameBoy/
+Vendor/SameBoy.xcframework/
+
+# Games, saves and states are never committed
+*.gb
+*.gbc
+*.gba
+*.sgb
+*.zip
+*.7z
+*.sav
+*.srm
+*.rtc
+*.ss[0-9]
+*.state
+*.pocketstate
+
+# Signing material and secrets
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.keychain
+*.keychain-db
+.env
+.env.*
+AuthKey_*.p8
