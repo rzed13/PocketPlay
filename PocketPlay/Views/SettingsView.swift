@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage(HapticsSetting.key) private var haptics = true
     @AppStorage(ResumeSetting.key) private var resume = true
     @AppStorage(BackgroundSetting.key) private var pauseInBackground = true
+    @AppStorage(ScreenFilter.key) private var screenFilter = ScreenFilter.none.rawValue
 
     var body: some View {
         NavigationStack {
@@ -36,6 +37,11 @@ struct SettingsView: View {
                         SkinsView()
                     } label: {
                         LabeledContent("Skins", value: (SkinColor(rawValue: skinColor) ?? .classic).title)
+                    }
+                    NavigationLink {
+                        DisplaySettingsView()
+                    } label: {
+                        LabeledContent("Display", value: (ScreenFilter(rawValue: screenFilter) ?? .none).title)
                     }
                     NavigationLink("Audio") { AudioSettingsView() }
                     NavigationLink("Cores") { CoresView() }
@@ -119,6 +125,29 @@ struct AudioSettingsView: View {
             AudioSettings.apply()
         }
         .onChange(of: followSilent) { _ in AudioSettings.apply() }
+    }
+}
+
+// MARK: - Display
+
+struct DisplaySettingsView: View {
+    @AppStorage(ScreenFilter.key) private var filter = ScreenFilter.none.rawValue
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Screen Effect", selection: $filter) {
+                    ForEach(ScreenFilter.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } header: {
+                Text("Screen Effect")
+            } footer: {
+                Text("LCD Grid draws the gaps between pixels and a little of the slow fade of a handheld screen. Colour Correction shows colours closer to how the colour and advance handhelds' screens looked (original Game Boy games are left as they are). Screenshots and save-state pictures always use the plain image.")
+            }
+        }
+        .navigationTitle("Display")
     }
 }
 

@@ -52,7 +52,7 @@ final class EmulatorSession: ObservableObject {
     }
 
     /// Receives each finished frame on the main thread.
-    var onFrame: ((CGImage) -> Void)?
+    var onFrame: ((VideoFrame) -> Void)?
 
     private let core: OpaquePointer
     private let fps: Double
@@ -248,12 +248,12 @@ final class EmulatorSession: ObservableObject {
     }
 
     private func publishFrame() {
-        guard let image = makeImage() else { return }
-        DispatchQueue.main.async { [weak self] in self?.onFrame?(image) }
+        guard let frame = makeFrame() else { return }
+        DispatchQueue.main.async { [weak self] in self?.onFrame?(frame) }
     }
 
-    /// Captures the current screen. Call only on the emulation thread (inside `perform`).
-    func makeImage() -> CGImage? {
+    /// Copies the core's current screen. Call only on the emulation thread (inside `perform`).
+    func makeFrame() -> VideoFrame? {
         var width: UInt32 = 0, height: UInt32 = 0
         emu_video_size(core, &width, &height)
         guard width > 0, height > 0, let pixels = emu_framebuffer(core) else { return nil }
@@ -266,12 +266,13 @@ final class EmulatorSession: ObservableObject {
                 (dest.baseAddress! + row * rowBytes).copyMemory(from: src, byteCount: rowBytes)
             }
         }
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
-        // mGBA's 32-bit pixels are R,G,B,X in memory.
-        return CGImage(width: Int(width), height: Int(height), bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        return VideoFrame(width: Int(width), height: Int(height), pixels: data)
+    }
+
+    /// The raw screen, without display shaders, for screenshots and state
+    /// thumbnails. Call only on the emulation thread (inside `perform`).
+    func makeImage() -> CGImage? {
+        makeFrame()?.cgImage
     }
 }
 

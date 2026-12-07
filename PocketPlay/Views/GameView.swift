@@ -58,7 +58,7 @@ struct GameView: View {
                 if let session {
                     // The game screen sits under the skin, which leaves a hole for it
                     // and may lay controls over its corners in landscape.
-                    ScreenView(session: session)
+                    ScreenView(session: session, platform: detectedPlatform ?? game.platform)
                         .frame(width: layout.screen.width, height: layout.screen.height)
                         .offset(x: layout.screen.minX, y: layout.screen.minY)
                         .allowsHitTesting(false)

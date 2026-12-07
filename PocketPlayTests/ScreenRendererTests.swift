@@ -1,0 +1,69 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import Metal
+import XCTest
+@testable import PocketPlay
+
+/// Draws a tiny frame through the screen shaders and reads the pixels back.
+final class ScreenRendererTests: XCTestCase {
+    private func frame(_ rgb: [(UInt8, UInt8, UInt8)], width: Int, height: Int) -> VideoFrame {
+        var bytes: [UInt8] = []
+        for (r, g, b) in rgb { bytes += [r, g, b, 0] }
+        return VideoFrame(width: width, height: height, pixels: Data(bytes))
+    }
+
+    /// Renders at 10 output pixels per game pixel and returns BGRA bytes.
+    private func render(_ renderer: ScreenRenderer, _ filter: ScreenFilter, _ platform: GamePlatform,
+                        width: Int, height: Int) throws -> [UInt8] {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: renderer.pixelFormat, width: width * 10, height: height * 10, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .shared
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: descriptor))
+        renderer.render(into: target, filter: filter, platform: platform)
+        var out = [UInt8](repeating: 0, count: target.width * target.height * 4)
+        target.getBytes(&out, bytesPerRow: target.width * 4,
+                        from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0)
+        return out
+    }
+
+    private func pixel(_ data: [UInt8], x: Int, y: Int, width: Int) -> (r: Int, g: Int, b: Int) {
+        let i = (y * width + x) * 4
+        return (Int(data[i + 2]), Int(data[i + 1]), Int(data[i]))
+    }
+
+    func testPlainScalingIsNearestNeighbourAndExact() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        renderer.upload(frame([(255, 0, 0), (0, 0, 255)], width: 2, height: 1))
+        let out = try render(renderer, .none, .gbc, width: 2, height: 1)
+        for x in [0, 5, 9] { XCTAssertTrue(pixel(out, x: x, y: 5, width: 20) == (255, 0, 0)) }
+        for x in [10, 15, 19] { XCTAssertTrue(pixel(out, x: x, y: 5, width: 20) == (0, 0, 255)) }
+    }
+
+    func testLCDGridDarkensPixelEdgesOnly() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        let white = frame([(200, 200, 200)], width: 1, height: 1)
+        renderer.upload(white)
+        renderer.upload(white)   // same picture twice, so the fade doesn't matter
+        let out = try render(renderer, .lcdGrid, .gb, width: 1, height: 1)
+        let centre = pixel(out, x: 5, y: 5, width: 10)
+        let edge = pixel(out, x: 0, y: 0, width: 10)
+        XCTAssertGreaterThan(centre.g, 180)
+        XCTAssertLessThan(edge.g, centre.g - 30)
+    }
+
+    func testColourCorrectionMutesColourHandheldsButNotTheOriginal() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        renderer.upload(frame([(255, 0, 0)], width: 1, height: 1))
+        let gb = pixel(try render(renderer, .colorCorrection, .gb, width: 1, height: 1), x: 5, y: 5, width: 10)
+        XCTAssertTrue(gb == (255, 0, 0))
+        for platform in [GamePlatform.gbc, .gba] {
+            let c = pixel(try render(renderer, .colorCorrection, platform, width: 1, height: 1), x: 5, y: 5, width: 10)
+            XCTAssertLessThan(c.r, 255, "\(platform)")
+            XCTAssertGreaterThan(c.g, 0, "\(platform)")   // red bleeds into green on the real screens
+            XCTAssertGreaterThan(c.r, c.g * 2, "\(platform)")
+        }
+    }
+}
