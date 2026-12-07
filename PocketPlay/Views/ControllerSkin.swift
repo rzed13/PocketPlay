@@ -887,6 +887,19 @@ final class SkinView: UIView {
         drawSpeaker(ctx)
         drawBodyDetails()
         // Controls over the screen are drawn half see-through so the game stays visible.
+        if hasShellDetail {
+            overScreen(ctx, layout.dpad) { drawWell(ctx, Self.crossPath(layout.dpad.insetBy(dx: -5, dy: -5), radius: 9)) }
+            for key in [layout.a, layout.b] where !key.isEmpty {
+                overScreen(ctx, key) { drawWell(ctx, UIBezierPath(ovalIn: key.insetBy(dx: -5, dy: -5))) }
+            }
+            for pill in [layout.select, layout.start] where !pill.isEmpty {
+                let well = pill.insetBy(dx: -4, dy: -4)
+                overScreen(ctx, pill) {
+                    drawWell(ctx, layout.roundStartSelect ? UIBezierPath(ovalIn: well)
+                                                          : UIBezierPath(roundedRect: well, cornerRadius: well.height / 2))
+                }
+            }
+        }
         overScreen(ctx, layout.dpad) { drawDPad(ctx) }
         if style.kind == .classic && !layout.a.union(layout.b).insetBy(dx: -10, dy: -10).intersects(layout.screen) {
             drawButtonWell(ctx)
@@ -1006,6 +1019,91 @@ final class SkinView: UIView {
         if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
             ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: bounds.height), options: [])
         }
+        if hasShellDetail { drawShell(ctx, shape) }
+        ctx.restoreGState()
+    }
+
+    /// Colour and Advance bodies get moulded-plastic detail; the original keeps its flat look.
+    private var hasShellDetail: Bool { style.kind != .classic }
+
+    /// Moulded-shell detail, drawn clipped to the body: a soft sheen across the
+    /// plastic, a lit edge along the outline, and the seam where front and back
+    /// halves meet.
+    private func drawShell(_ ctx: CGContext, _ shape: UIBezierPath) {
+        // Sheen: slightly lighter towards the top left, falling off across the body.
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.07), UIColor.white.withAlphaComponent(0)],
+                    from: .zero, to: CGPoint(x: bounds.width * 0.6, y: bounds.height * 0.55))
+        // Lower part curves away from the light.
+        Self.linear(ctx, colors: [UIColor.black.withAlphaComponent(0), UIColor.black.withAlphaComponent(0.10)],
+                    from: CGPoint(x: 0, y: bounds.height * 0.7), to: CGPoint(x: 0, y: bounds.height))
+
+        // Seam: a dark groove with a lit lip just inside it, following the outline.
+        let inset: CGFloat = 7
+        let seamRect = bounds.insetBy(dx: inset, dy: inset)
+        let seam: UIBezierPath
+        if layout.landscape {
+            // Only top and bottom: the sides run off the display.
+            seam = UIBezierPath()
+            for y in [seamRect.minY, seamRect.maxY] {
+                seam.move(to: CGPoint(x: bounds.minX, y: y))
+                seam.addLine(to: CGPoint(x: bounds.maxX, y: y))
+            }
+        } else {
+            // Sides and the rounded bottom; the top runs under the status area.
+            let corner = style.kind == .color ? 40 - inset : 30 - inset
+            seam = UIBezierPath()
+            seam.move(to: CGPoint(x: seamRect.minX, y: bounds.minY))
+            seam.addLine(to: CGPoint(x: seamRect.minX, y: seamRect.maxY - corner))
+            seam.addArc(withCenter: CGPoint(x: seamRect.minX + corner, y: seamRect.maxY - corner), radius: corner,
+                        startAngle: .pi, endAngle: .pi / 2, clockwise: false)
+            seam.addLine(to: CGPoint(x: seamRect.maxX - corner, y: seamRect.maxY))
+            seam.addArc(withCenter: CGPoint(x: seamRect.maxX - corner, y: seamRect.maxY - corner), radius: corner,
+                        startAngle: .pi / 2, endAngle: 0, clockwise: false)
+            seam.addLine(to: CGPoint(x: seamRect.maxX, y: bounds.minY))
+        }
+        seam.lineWidth = 1
+        let lip = seam.copy() as! UIBezierPath
+        lip.apply(CGAffineTransform(translationX: 0, y: 1))
+        UIColor.white.withAlphaComponent(0.09).setStroke()
+        lip.stroke()
+        UIColor.black.withAlphaComponent(0.22).setStroke()
+        seam.stroke()
+
+        // Edge: light catches the outer rim.
+        let rim = shape.copy() as! UIBezierPath
+        rim.lineWidth = 3
+        UIColor.white.withAlphaComponent(0.10).setStroke()
+        rim.stroke()
+    }
+
+    /// A recess moulded into the body for a control to sit in: darker inside,
+    /// shadowed under its upper edge, with a lit lip along its lower edge.
+    private func drawWell(_ ctx: CGContext, _ path: UIBezierPath) {
+        let tint = Self.shade(style.bodyBottom, 0.62)
+        ctx.saveGState()
+        path.addClip()
+        tint.withAlphaComponent(0.55).setFill()
+        path.fill()
+        // Inner shadow: fill everything outside the well with a shadow falling inwards.
+        let surround = UIBezierPath(rect: path.bounds.insetBy(dx: -20, dy: -20))
+        surround.append(path)
+        surround.usesEvenOddFillRule = true
+        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.55).cgColor)
+        UIColor.black.setFill()
+        surround.fill()
+        ctx.restoreGState()
+
+        // Lit lip below the recess.
+        ctx.saveGState()
+        let outside = UIBezierPath(rect: path.bounds.insetBy(dx: -4, dy: -4))
+        outside.append(path)
+        outside.usesEvenOddFillRule = true
+        outside.addClip()
+        let lip = path.copy() as! UIBezierPath
+        lip.apply(CGAffineTransform(translationX: 0, y: 1))
+        lip.lineWidth = 1.5
+        UIColor.white.withAlphaComponent(0.14).setStroke()
+        lip.stroke()
         ctx.restoreGState()
     }
 
@@ -1045,17 +1143,25 @@ final class SkinView: UIView {
         hole.append(screenPath)
         hole.usesEvenOddFillRule = true
         hole.addClip()
-        (layout.blackBezel ? UIColor.black : style.bezel).setFill()
-        path.fill()
+        if hasShellDetail && !layout.blackBezel {
+            drawSurround(ctx, path, rect)
+        } else {
+            (layout.blackBezel ? UIColor.black : style.bezel).setFill()
+            path.fill()
+        }
         ctx.restoreGState()
         guard !layout.blackBezel else { return }
 
         // Power light in the strip above the screen.
         let ledRect = CGRect(x: rect.minX + 12, y: rect.minY + 6, width: 7, height: 7)
-        style.led.withAlphaComponent(0.25).setFill()
-        UIBezierPath(ovalIn: ledRect.insetBy(dx: -3, dy: -3)).fill()
-        style.led.setFill()
-        UIBezierPath(ovalIn: ledRect).fill()
+        if hasShellDetail {
+            drawLED(ledRect)
+        } else {
+            style.led.withAlphaComponent(0.25).setFill()
+            UIBezierPath(ovalIn: ledRect.insetBy(dx: -3, dy: -3)).fill()
+            style.led.setFill()
+            UIBezierPath(ovalIn: ledRect).fill()
+        }
 
         if style.kind == .classic {
             // Two thin coloured lines across the top of the bezel.
@@ -1067,6 +1173,50 @@ final class SkinView: UIView {
         }
     }
 
+    /// The dark glass around the screen on Colour and Advance shells: sunk into the
+    /// body, a touch lighter at the top, bevelled inwards to the screen.
+    private func drawSurround(_ ctx: CGContext, _ path: UIBezierPath, _ rect: CGRect) {
+        // Sunk into the body: lit lip below, shadow above.
+        let lip = path.copy() as! UIBezierPath
+        lip.apply(CGAffineTransform(translationX: 0, y: 1.5))
+        UIColor.white.withAlphaComponent(0.13).setFill()
+        lip.fill()
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 3, color: UIColor.black.withAlphaComponent(0.45).cgColor)
+        UIColor.black.setFill()
+        path.fill()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        path.addClip()
+        Self.linear(ctx, colors: [Self.shade(style.bezel, 0.9), Self.shade(style.bezel, 0.45)],
+                    from: CGPoint(x: rect.midX, y: rect.minY), to: CGPoint(x: rect.midX, y: rect.maxY))
+        // Bevel: a faint light edge round the outside, falling to shadow at the screen.
+        let edge = path.copy() as! UIBezierPath
+        edge.lineWidth = 2
+        UIColor.white.withAlphaComponent(0.08).setStroke()
+        edge.stroke()
+        ctx.restoreGState()
+
+        // Inner bevel: the glass steps down to the screen.
+        let screenEdge = screenPath
+        screenEdge.lineWidth = 5
+        UIColor.black.withAlphaComponent(0.6).setStroke()
+        screenEdge.stroke()
+    }
+
+    /// A small recessed lens with the light glowing in it (no highlight dot).
+    private func drawLED(_ rect: CGRect) {
+        UIColor.black.withAlphaComponent(0.55).setFill()
+        UIBezierPath(ovalIn: rect.insetBy(dx: -1.5, dy: -1.5)).fill()
+        style.led.withAlphaComponent(0.22).setFill()
+        UIBezierPath(ovalIn: rect.insetBy(dx: -4, dy: -4)).fill()
+        Self.shade(style.led, 0.7).setFill()
+        UIBezierPath(ovalIn: rect).fill()
+        style.led.setFill()
+        UIBezierPath(ovalIn: rect.insetBy(dx: 1.2, dy: 1.2)).fill()
+    }
+
     /// Power light and stripes on the body (landscape, where the bezel is plain black).
     private func drawBodyDetails() {
         if !layout.stripes.isEmpty && style.kind == .classic {
@@ -1076,7 +1226,9 @@ final class SkinView: UIView {
             style.stripeBottom.setFill()
             UIBezierPath(rect: CGRect(x: rect.minX, y: rect.minY + 4, width: rect.width, height: 2)).fill()
         }
-        if !layout.led.isEmpty {
+        if !layout.led.isEmpty && hasShellDetail {
+            drawLED(layout.led)
+        } else if !layout.led.isEmpty {
             // A small recessed lens with the light in it.
             UIColor.black.withAlphaComponent(0.25).setFill()
             UIBezierPath(ovalIn: layout.led.insetBy(dx: -2, dy: -2)).fill()
@@ -1143,9 +1295,11 @@ final class SkinView: UIView {
         let face = isPressed ? rect.offsetBy(dx: 0, dy: 2) : rect
         let base = isPressed ? Self.shade(style.key, 0.82) : style.key
 
-        // Socket in the body around the key.
-        UIColor.black.withAlphaComponent(0.18).setFill()
-        UIBezierPath(ovalIn: rect.insetBy(dx: -4, dy: -4).offsetBy(dx: 0, dy: 1)).fill()
+        // Socket in the body around the key (Colour and Advance shells draw a full well instead).
+        if !hasShellDetail {
+            UIColor.black.withAlphaComponent(0.18).setFill()
+            UIBezierPath(ovalIn: rect.insetBy(dx: -4, dy: -4).offsetBy(dx: 0, dy: 1)).fill()
+        }
 
         // Drop shadow and rim.
         ctx.saveGState()
@@ -1274,6 +1428,23 @@ final class SkinView: UIView {
         let face = isPressed ? rect.offsetBy(dx: 0, dy: 2) : rect
         let path = UIBezierPath(roundedRect: face, cornerRadius: 12)
         drawRaised(ctx, path, bounds: face, color: style.shoulder, isPressed: isPressed)
+        if style.kind == .advance {
+            // Grip ridges towards the outer end, as moulded into the shoulder buttons.
+            ctx.saveGState()
+            path.addClip()
+            let outerLeft = label == "L"
+            let spacing: CGFloat = 4, count = 4
+            for i in 0..<count {
+                let offset = 12 + CGFloat(i) * spacing
+                let x = outerLeft ? face.minX + offset : face.maxX - offset
+                let groove = CGRect(x: x - 0.75, y: face.minY + face.height * 0.22, width: 1.5, height: face.height * 0.56)
+                UIColor.black.withAlphaComponent(0.20).setFill()
+                UIBezierPath(roundedRect: groove, cornerRadius: 0.75).fill()
+                UIColor.white.withAlphaComponent(0.35).setFill()
+                UIBezierPath(rect: groove.offsetBy(dx: 1.5, dy: 0).insetBy(dx: 0.25, dy: 0)).fill()
+            }
+            ctx.restoreGState()
+        }
         drawText(label, in: face, size: 15, color: UIColor.black.withAlphaComponent(0.5), weight: .heavy,
                  shadow: (UIColor.white.withAlphaComponent(0.5), CGSize(width: 0, height: 1)))
     }
