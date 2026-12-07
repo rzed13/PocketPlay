@@ -7,6 +7,7 @@
 // GBA core uses its built-in high-level BIOS, so no BIOS file is needed.
 
 #include "EmuCore.h"
+#include "EmuCoreSameBoy.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 
 #include <mgba/core/core.h>
 #include <mgba/core/serialize.h>
+#include <mgba/core/version.h>
 #include <mgba-util/vfs.h>
 
 // Audio resampling is our own code (BandlimitedSynth.c), not mGBA's blip_buf.
@@ -30,6 +32,7 @@ int blip_read_samples(struct blip_t *, short out[], int count, int stereo);
 #define AUDIO_BUFFER_SAMPLES 2048
 
 struct EmuCore {
+    SBCore *sb;        // set when SameBoy runs the game; every call goes there
     struct mCore *core;
     color_t *video;
     unsigned width;
@@ -56,6 +59,40 @@ EmuPlatform emu_detect_platform(const char *rom_path) {
     case mPLATFORM_GB:  return EmuPlatformGB;
     default:            return EmuPlatformUnknown;
     }
+}
+
+const char *emu_core_name(EmuCoreKind kind) {
+    return kind == EmuCoreSameBoy ? "SameBoy" : "mGBA";
+}
+
+const char *emu_core_version(EmuCoreKind kind) {
+    return kind == EmuCoreSameBoy ? sb_version() : projectVersion;
+}
+
+EmuCoreKind emu_core_kind(const EmuCore *emu) {
+    return emu->sb ? EmuCoreSameBoy : EmuCoreMGBA;
+}
+
+EmuCore *emu_create_with_core(EmuCoreKind kind,
+                              const char *rom_path, const char *save_path,
+                              const char *boot_rom_dir,
+                              unsigned audio_sample_rate,
+                              char *error, size_t error_len) {
+    if (kind == EmuCoreSameBoy && emu_detect_platform(rom_path) == EmuPlatformGB) {
+        SBCore *sb = sb_create(rom_path, save_path, boot_rom_dir, audio_sample_rate, error, error_len);
+        if (!sb) {
+            return NULL;
+        }
+        EmuCore *emu = calloc(1, sizeof(EmuCore));
+        if (!emu) {
+            sb_destroy(sb);
+            set_error(error, error_len, "Out of memory.");
+            return NULL;
+        }
+        emu->sb = sb;
+        return emu;
+    }
+    return emu_create(rom_path, save_path, audio_sample_rate, error, error_len);
 }
 
 EmuCore *emu_create(const char *rom_path, const char *save_path,
@@ -141,6 +178,11 @@ void emu_destroy(EmuCore *emu) {
     if (!emu) {
         return;
     }
+    if (emu->sb) {
+        sb_destroy(emu->sb);
+        free(emu);
+        return;
+    }
     // unloadROM closes the save VFile, which syncs it to disk.
     emu->core->unloadROM(emu->core);
     mCoreConfigDeinit(&emu->core->config);
@@ -151,6 +193,9 @@ void emu_destroy(EmuCore *emu) {
 }
 
 bool emu_flush_save(EmuCore *emu) {
+    if (emu && emu->sb) {
+        return sb_flush_save(emu->sb);
+    }
     if (!emu || !emu->save_path) {
         return false;
     }
@@ -175,6 +220,7 @@ bool emu_flush_save(EmuCore *emu) {
 }
 
 EmuPlatform emu_platform(const EmuCore *emu) {
+    if (emu->sb) return EmuPlatformGB;
     switch (emu->core->platform(emu->core)) {
     case mPLATFORM_GBA: return EmuPlatformGBA;
     case mPLATFORM_GB:  return EmuPlatformGB;
@@ -183,40 +229,47 @@ EmuPlatform emu_platform(const EmuCore *emu) {
 }
 
 void emu_game_title(const EmuCore *emu, char *out, size_t out_len) {
+    if (emu->sb) { sb_game_title(emu->sb, out, out_len); return; }
     char title[17] = { 0 }; // cores copy up to 16 bytes, not NUL-terminated
     emu->core->getGameTitle(emu->core, title);
     snprintf(out, out_len, "%s", title);
 }
 
 void emu_video_size(const EmuCore *emu, unsigned *width, unsigned *height) {
+    if (emu->sb) { sb_video_size(emu->sb, width, height); return; }
     *width = emu->width;
     *height = emu->height;
 }
 
 const uint32_t *emu_framebuffer(const EmuCore *emu) {
+    if (emu->sb) return sb_framebuffer(emu->sb);
     return (const uint32_t *) emu->video;
 }
 
 size_t emu_video_stride(const EmuCore *emu) {
-    (void) emu;
+    if (emu->sb) return sb_video_stride(emu->sb);
     return MAX_WIDTH;
 }
 
 double emu_frames_per_second(const EmuCore *emu) {
+    if (emu->sb) return sb_frames_per_second(emu->sb);
     return (double) emu->core->frequency(emu->core) / (double) emu->core->frameCycles(emu->core);
 }
 
 void emu_set_keys(EmuCore *emu, uint32_t keys) {
+    if (emu->sb) { sb_set_keys(emu->sb, keys); return; }
     emu->core->setKeys(emu->core, keys);
 }
 
 void emu_run_frame(EmuCore *emu) {
+    if (emu->sb) { sb_run_frame(emu->sb); return; }
     emu->core->runFrame(emu->core);
     // Game Boy games can switch to a Super Game Boy border mid-game.
     emu->core->desiredVideoDimensions(emu->core, &emu->width, &emu->height);
 }
 
 void emu_set_speed(EmuCore *emu, unsigned multiplier) {
+    if (emu->sb) { sb_set_speed(emu->sb, multiplier); return; }
     // Running N frames per real frame makes N times the audio. Resample to
     // 1/N of the output rate so the sound stays continuous (and pitched up)
     // instead of overflowing the buffer and being dropped.
@@ -229,10 +282,12 @@ void emu_set_speed(EmuCore *emu, unsigned multiplier) {
 }
 
 void emu_reset(EmuCore *emu) {
+    if (emu->sb) { sb_reset(emu->sb); return; }
     emu->core->reset(emu->core);
 }
 
 size_t emu_read_audio(EmuCore *emu, int16_t *out, size_t max_frames) {
+    if (emu->sb) return sb_read_audio(emu->sb, out, max_frames);
     struct blip_t *left = emu->core->getAudioChannel(emu->core, 0);
     struct blip_t *right = emu->core->getAudioChannel(emu->core, 1);
     int available = blip_samples_avail(left);
@@ -248,6 +303,7 @@ size_t emu_read_audio(EmuCore *emu, int16_t *out, size_t max_frames) {
 }
 
 bool emu_save_state(EmuCore *emu, const char *path) {
+    if (emu->sb) return sb_save_state(emu->sb, path);
     struct VFile *vf = VFileOpen(path, O_CREAT | O_TRUNC | O_RDWR);
     if (!vf) {
         return false;
@@ -258,6 +314,7 @@ bool emu_save_state(EmuCore *emu, const char *path) {
 }
 
 bool emu_load_state(EmuCore *emu, const char *path) {
+    if (emu->sb) return sb_load_state(emu->sb, path);
     struct VFile *vf = VFileOpen(path, O_RDONLY);
     if (!vf) {
         return false;

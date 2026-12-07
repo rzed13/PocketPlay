@@ -21,10 +21,17 @@ targets:
     platform: iOS
     sources:
       - path: PocketPlay
+        excludes: ["Resources/BootROMs"]
+      # SameBoy's open-source boot ROMs, built by scripts/build-sameboy.sh.
+      - path: PocketPlay/Resources/BootROMs
+        type: folder
+        buildPhase: resources
       - path: EmuCore
         excludes: ["include/module.modulemap"]
     dependencies:
       - framework: Vendor/mGBA.xcframework
+        embed: false
+      - framework: Vendor/SameBoy.xcframework
         embed: false
       - sdk: GameController.framework
       - sdk: AVFoundation.framework

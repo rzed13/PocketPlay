@@ -6,19 +6,22 @@ import SwiftUI
 
 /// Who made PocketPlay, and the open-source software it includes.
 struct CreditsView: View {
-    enum Entry: Hashable { case emulationCore }
+    enum Entry: Hashable { case emulationCore, sameBoy }
     /// A section to scroll to when the screen opens, e.g. from a core's details.
     var focus: Entry?
 
     /// The app's copyright owner, as in LICENSE.
     static let copyrightHolder = "rzed13"
     static let copyrightYear = "2026"
-    /// PocketPlay's own source code (GPL-2.0-or-later). Set once the public repository exists.
-    static let appSourceURL: URL? = nil
+    /// PocketPlay's own source code (GPL-2.0-or-later).
+    static let appSourceURL: URL? = URL(string: "https://github.com/rzed13/PocketPlay")
 
     // Keep in sync with MGBA_TAG in scripts/setup.sh.
     static let coreVersion = "0.10.5"
     static let coreSourceURL = URL(string: "https://github.com/mgba-emu/mgba/tree/0.10.5")!
+    static var sameBoySourceURL: URL {
+        URL(string: "https://github.com/LIJI32/SameBoy/tree/v\(EmulationCore.sameboy.version)")!
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -52,6 +55,20 @@ struct CreditsView: View {
                 }
             }
             .id(Entry.emulationCore)
+            Section("Optional Game Boy Core") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("SameBoy \(EmulationCore.sameboy.version)").font(.headline)
+                    Text("Copyright © 2015-2026 Lior Halphon. Licensed under the Expat (MIT) License. PocketPlay uses SameBoy's emulation core only.")
+                        .font(.subheadline)
+                }
+                Link("Source code for this version", destination: Self.sameBoySourceURL)
+                NavigationLink("Expat License") {
+                    LicenseTextView(title: "SameBoy", file: "SameBoy-LICENSE")
+                }
+                Text("Boot ROMs: SameBoy's own open-source boot ROMs by Lior Halphon, assembled from its source under the same Expat License. They are not Nintendo's boot ROMs.")
+                    .font(.subheadline)
+            }
+            .id(Entry.sameBoy)
             Section("Components Included With mGBA") {
                 NavigationLink("inih, by Ben Hoyt (BSD 3-Clause)") {
                     LicenseTextView(title: "inih", file: "inih-LICENSE")

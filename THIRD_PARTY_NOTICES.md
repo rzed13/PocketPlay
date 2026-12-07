@@ -18,6 +18,18 @@ terms. Every licence below is compatible with GPL-2.0-or-later.
 - PocketPlay removes mGBA's bundled `blip_buf` (LGPL 2.1) from the built library
   and supplies its own resampler (`EmuCore/BandlimitedSynth.c`).
 
+### SameBoy 1.0.5 (optional Game Boy / Game Boy Color core)
+- Copyright © 2015-2026 Lior Halphon
+- Licence: Expat (MIT), full text in `PocketPlay/Resources/SameBoy-LICENSE.txt`
+  and in the app under Settings > Credits
+- Source: https://github.com/LIJI32/SameBoy/tree/v1.0.5
+- Only `Core/` and `BootROMs/` are used, built unmodified by
+  `scripts/build-sameboy.sh`. SameBoy's `iOS/` and `HexFiend/` folders are under
+  different terms and are never downloaded or used.
+- Boot ROMs: SameBoy's own open-source boot ROMs (`dmg_boot`, `cgb_boot` and
+  others), assembled from `BootROMs/` with rgbds and bundled in
+  `PocketPlay/Resources/BootROMs`. They are not Nintendo's boot ROMs.
+
 ### Components built in as part of mGBA
 - **inih**, Copyright © 2009 Ben Hoyt. BSD 3-Clause licence, full text in
   `PocketPlay/Resources/inih-LICENSE.txt`.

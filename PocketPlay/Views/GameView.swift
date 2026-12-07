@@ -20,10 +20,13 @@ struct GameView: View {
     @AppStorage(SkinColor.storageKey) private var skinColor = SkinColor.classic.rawValue
     /// A slot waiting for the "made with another core version" confirmation.
     @State private var versionWarningSlot: Int?
+    /// A quick save made with the other core, which this one can't load.
+    @State private var otherCoreMessage: String?
 
     private var versionWarningText: String {
-        let core = versionWarningSlot.flatMap { states?.differentCore(in: $0) } ?? "another version"
-        return "Slot \(versionWarningSlot ?? 0) was saved with \(core); this app uses \(SaveStateStore.coreIdentifier). It may not load correctly. Your in-game save isn't affected."
+        guard let slot = versionWarningSlot, let states, let session else { return "" }
+        let running = session.emulationCore.stamp
+        return "Slot \(slot): " + (SaveStateStore.warning(for: states.compatibility(of: slot, with: running), running: running) ?? "")
     }
     @State private var loadError: String?
     @State private var showingMenu = false
@@ -143,6 +146,12 @@ struct GameView: View {
         } message: {
             Text(versionWarningText)
         }
+        .alert("Made with another core", isPresented: Binding(get: { otherCoreMessage != nil },
+                                                             set: { if !$0 { otherCoreMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(otherCoreMessage ?? "")
+        }
         // The menu stays up (and the game paused) after the list closes, unless a state was loaded.
         .sheet(isPresented: $showingStates) {
             if let session, let states {
@@ -199,7 +208,8 @@ struct GameView: View {
         do {
             let session = try EmulatorSession(game: game,
                                               romURL: library.romURL(for: game),
-                                              saveURL: library.saveURL(for: game))
+                                              saveURL: library.saveURL(for: game),
+                                              core: CoreSetting.core(for: platform ?? game.platform))
             let states = SaveStateStore(folder: library.statesFolder(for: game))
             controllers.retarget(to: session.input)
             controllers.onMenuPressed = { openMenu() }
@@ -209,11 +219,18 @@ struct GameView: View {
             running.adopt(.init(game: game, session: session, states: states, platform: platform ?? game.platform))
             session.start()
             // The resume slot is always written on exit; this setting only decides whether to load it.
-            // A resume point from a different core version may not load cleanly: start fresh instead.
-            if ResumeSetting.isEnabled && states.hasState(SaveStateStore.autoSlot)
-                && states.differentCore(in: SaveStateStore.autoSlot) == nil {
-                states.load(slot: SaveStateStore.autoSlot, session: session) { ok in
-                    if ok { showToast("Resumed where you left off") }
+            // A resume point from another core (or core version) may not load cleanly:
+            // start fresh instead. The core has already loaded the battery save.
+            if ResumeSetting.isEnabled && states.hasState(SaveStateStore.autoSlot) {
+                switch states.compatibility(of: SaveStateStore.autoSlot, with: session.emulationCore.stamp) {
+                case .compatible:
+                    states.load(slot: SaveStateStore.autoSlot, session: session) { ok in
+                        if ok { showToast("Resumed where you left off") }
+                    }
+                case .otherCore(let saved):
+                    showToast("Started from your in-game save (resume point is from \(saved.name))")
+                case .otherVersion:
+                    break
                 }
             }
         } catch {
@@ -247,10 +264,13 @@ struct GameView: View {
     private func quickLoad() {
         guard let states else { return }
         guard let slot = states.latestQuickSaveSlot else { return showToast("No quick save yet") }
-        if states.differentCore(in: slot) != nil {
-            versionWarningSlot = slot
-        } else {
-            load(slot)
+        guard let session else { return }
+        let running = session.emulationCore.stamp
+        switch states.compatibility(of: slot, with: running) {
+        case .compatible: load(slot)
+        case .otherVersion: versionWarningSlot = slot
+        case .otherCore(let saved):
+            otherCoreMessage = SaveStateStore.warning(for: .otherCore(saved), running: running)
         }
     }
 

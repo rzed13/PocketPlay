@@ -124,66 +124,97 @@ struct AudioSettingsView: View {
 
 // MARK: - Cores
 
-/// The emulation core behind each supported system.
+/// What Settings › Cores says about each emulation core.
 struct CoreInfo {
-    let name: String
+    let core: EmulationCore
     let developer: String
-    let version: String
     let license: String
+    let website: URL
     let notes: String
+    let creditsEntry: CreditsView.Entry
 
-    static let mgba = CoreInfo(
-        name: "mGBA",
-        developer: "Jeffrey Pfau and contributors",
-        version: CreditsView.coreVersion,
-        license: "Mozilla Public License 2.0",
-        notes: "Built unmodified from the official \(CreditsView.coreVersion) source. PocketPlay replaces mGBA's audio resampler (blip_buf) with its own, and talks to the core through its own small C wrapper.")
+    var name: String { core.name }
+    var version: String { core.version }
+
+    static func of(_ core: EmulationCore) -> CoreInfo {
+        switch core {
+        case .mgba:
+            return CoreInfo(
+                core: .mgba,
+                developer: "Jeffrey Pfau and contributors",
+                license: "Mozilla Public License 2.0",
+                website: URL(string: "https://mgba.io")!,
+                notes: "Built unmodified from the official \(core.version) source. PocketPlay replaces mGBA's audio resampler (blip_buf) with its own, and talks to the core through its own small C wrapper.",
+                creditsEntry: .emulationCore)
+        case .sameboy:
+            return CoreInfo(
+                core: .sameboy,
+                developer: "Lior Halphon",
+                license: "Expat (MIT) License",
+                website: URL(string: "https://sameboy.github.io")!,
+                notes: "A highly accurate Game Boy and Game Boy Color core. Built unmodified from the official \(core.version) source (its emulation core only), with its own open-source boot ROMs. Battery saves are shared with mGBA, so you can switch back and forth; save states are not.",
+                creditsEntry: .sameBoy)
+        }
+    }
 }
 
 struct CoresView: View {
-    /// Supported systems, named only to describe compatibility.
-    private let systems = ["Game Boy", "Game Boy Color", "Game Boy Advance"]
+    @AppStorage(CoreSetting.key(for: .gb)) private var gbCore = EmulationCore.mgba.rawValue
+    @AppStorage(CoreSetting.key(for: .gbc)) private var gbcCore = EmulationCore.mgba.rawValue
 
     var body: some View {
         List {
             Section {
-                ForEach(systems, id: \.self) { system in
+                picker("Game Boy", selection: $gbCore)
+                picker("Game Boy Color", selection: $gbcCore)
+                LabeledContent("Game Boy Advance", value: EmulationCore.mgba.name)
+            } footer: {
+                Text("The core is the part of the app that runs the games. A change applies the next time you start a game. Save states only load in the core that made them; battery saves work in both.")
+            }
+            Section("About the Cores") {
+                ForEach(EmulationCore.allCases) { core in
                     NavigationLink {
-                        CoreDetailView(system: system, core: .mgba)
+                        CoreDetailView(info: .of(core))
                     } label: {
-                        LabeledContent(system, value: CoreInfo.mgba.name)
+                        LabeledContent(core.name, value: core.version)
                     }
                 }
-            } footer: {
-                Text("The core is the part of the app that runs the games.")
             }
         }
         .navigationTitle("Cores")
     }
+
+    private func picker(_ system: String, selection: Binding<String>) -> some View {
+        Picker(system, selection: selection) {
+            ForEach(EmulationCore.allCases) { core in
+                Text(core == .mgba ? "\(core.name) (Default)" : core.name).tag(core.rawValue)
+            }
+        }
+    }
 }
 
 struct CoreDetailView: View {
-    let system: String
-    let core: CoreInfo
+    let info: CoreInfo
 
     var body: some View {
         List {
             Section {
-                LabeledContent("Core", value: core.name)
-                LabeledContent("System", value: system)
-                LabeledContent("Developer", value: core.developer)
-                LabeledContent("Version", value: core.version)
-                LabeledContent("License", value: core.license)
+                LabeledContent("Core", value: info.name)
+                LabeledContent("Systems", value: info.core.platforms.map(\.displayName).joined(separator: ", "))
+                LabeledContent("Developer", value: info.developer)
+                LabeledContent("Version", value: info.version)
+                LabeledContent("License", value: info.license)
             }
             Section {
-                // Full licence text and source link live in Credits only.
-                NavigationLink("View License") { CreditsView(focus: .emulationCore) }
+                Link("Website", destination: info.website)
+                // Full licence text and source link live in Credits.
+                NavigationLink("View License") { CreditsView(focus: info.creditsEntry) }
             }
             Section("About This Build") {
-                Text(core.notes).font(.subheadline)
+                Text(info.notes).font(.subheadline)
             }
         }
-        .navigationTitle(core.name)
+        .navigationTitle(info.name)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

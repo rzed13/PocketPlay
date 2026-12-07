@@ -1,0 +1,96 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import EmuCore
+import Foundation
+
+/// An emulation core the app can run games with.
+enum EmulationCore: String, CaseIterable, Identifiable {
+    case mgba
+    case sameboy
+
+    var id: String { rawValue }
+
+    var kind: EmuCoreKind {
+        switch self {
+        case .mgba: return EmuCoreMGBA
+        case .sameboy: return EmuCoreSameBoy
+        }
+    }
+
+    init(kind: EmuCoreKind) {
+        self = kind == EmuCoreSameBoy ? .sameboy : .mgba
+    }
+
+    var name: String { String(cString: emu_core_name(kind)) }
+    var version: String { String(cString: emu_core_version(kind)) }
+
+    /// What save states record, e.g. "mGBA 0.10.5".
+    var stamp: CoreStamp { CoreStamp(name: name, version: version) }
+
+    /// Systems this core can run.
+    var platforms: [GamePlatform] {
+        switch self {
+        case .mgba: return [.gb, .gbc, .gba]
+        case .sameboy: return [.gb, .gbc]
+        }
+    }
+
+    /// Folder of SameBoy's boot ROMs inside the app.
+    static var bootROMFolder: URL? {
+        Bundle.main.url(forResource: "BootROMs", withExtension: nil)
+    }
+}
+
+/// The core and version a save state was made with.
+struct CoreStamp: Equatable {
+    let name: String
+    let version: String
+
+    var description: String { "\(name) \(version)" }
+
+    /// Reads a state's sidecar: {"coreName", "coreVersion"}, or the older
+    /// {"core": "mGBA 0.10.5"} written before cores could be switched.
+    init?(sidecar data: Data) {
+        guard let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let name = info["coreName"] as? String, let version = info["coreVersion"] as? String {
+            self.init(name: name, version: version)
+        } else if let core = info["core"] as? String {
+            let parts = core.split(separator: " ")
+            guard parts.count >= 2 else { return nil }
+            self.init(name: parts.dropLast().joined(separator: " "), version: String(parts.last!))
+        } else {
+            return nil
+        }
+    }
+
+    init(name: String, version: String) {
+        self.name = name
+        self.version = version
+    }
+
+    var sidecar: Data? {
+        try? JSONSerialization.data(withJSONObject: ["core": description, "coreName": name, "coreVersion": version],
+                                    options: [.sortedKeys])
+    }
+}
+
+/// Settings › Cores: which core runs Game Boy and Game Boy Color games.
+/// Game Boy Advance always uses mGBA.
+enum CoreSetting {
+    static func key(for platform: GamePlatform) -> String { "core.\(platform.rawValue)" }
+
+    static func core(for platform: GamePlatform, defaults: UserDefaults = .standard) -> EmulationCore {
+        guard platform != .gba,
+              let raw = defaults.string(forKey: key(for: platform)),
+              let core = EmulationCore(rawValue: raw),
+              core.platforms.contains(platform) else { return .mgba }
+        return core
+    }
+
+    static func set(_ core: EmulationCore, for platform: GamePlatform, defaults: UserDefaults = .standard) {
+        guard core.platforms.contains(platform) else { return }
+        defaults.set(core.rawValue, forKey: key(for: platform))
+    }
+}

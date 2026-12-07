@@ -14,6 +14,7 @@ struct SaveStatesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var slots: [SaveStateSlot] = []
     @State private var versionWarningSlot: Int?
+    @State private var otherCoreMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -29,6 +30,10 @@ struct SaveStatesView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             } else {
                                 Text("Empty").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !slot.isEmpty, let made = store.stamp(in: slot.index),
+                               made.name != session.emulationCore.name {
+                                Text("Made with \(made.name)").font(.caption).foregroundStyle(.orange)
                             }
                         }
                         Spacer()
@@ -60,8 +65,16 @@ struct SaveStatesView: View {
                 Button("Load Anyway") { if let slot = versionWarningSlot { load(slot, confirmed: true) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                let core = versionWarningSlot.flatMap { store.differentCore(in: $0) } ?? "another version"
-                Text("This state was saved with \(core); this app uses \(SaveStateStore.coreIdentifier). It may not load correctly. Your in-game save isn't affected.")
+                let running = session.emulationCore.stamp
+                Text(versionWarningSlot.flatMap {
+                    SaveStateStore.warning(for: store.compatibility(of: $0, with: running), running: running)
+                } ?? "")
+            }
+            .alert("Made with another core", isPresented: Binding(get: { otherCoreMessage != nil },
+                                                                 set: { if !$0 { otherCoreMessage = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(otherCoreMessage ?? "")
             }
         }
     }
@@ -89,9 +102,17 @@ struct SaveStatesView: View {
     }
 
     private func load(_ index: Int, confirmed: Bool = false) {
-        if !confirmed && store.differentCore(in: index) != nil {
-            versionWarningSlot = index
+        let running = session.emulationCore.stamp
+        switch store.compatibility(of: index, with: running) {
+        case .compatible: break
+        case .otherCore(let saved):
+            otherCoreMessage = SaveStateStore.warning(for: .otherCore(saved), running: running)
             return
+        case .otherVersion:
+            if !confirmed {
+                versionWarningSlot = index
+                return
+            }
         }
         store.load(slot: index, session: session) { ok in
             if ok {

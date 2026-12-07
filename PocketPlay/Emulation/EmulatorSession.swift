@@ -75,16 +75,22 @@ final class EmulatorSession: ObservableObject {
     /// The battery save file the core has open.
     let saveURL: URL
 
-    init(game: Game, romURL: URL, saveURL: URL) throws {
+    /// The core running this game (mGBA if SameBoy was asked for a GBA game).
+    let emulationCore: EmulationCore
+
+    init(game: Game, romURL: URL, saveURL: URL, core requested: EmulationCore = .mgba) throws {
         self.saveURL = saveURL
         self.game = game
         let messageLength = 256
         var message = [CChar](repeating: 0, count: messageLength)
-        guard let core = emu_create(romURL.path, saveURL.path, UInt32(AudioOutput.defaultSampleRate),
-                                    &message, messageLength) else {
+        guard let core = emu_create_with_core(requested.kind, romURL.path, saveURL.path,
+                                              EmulationCore.bootROMFolder?.path,
+                                              UInt32(AudioOutput.defaultSampleRate),
+                                              &message, messageLength) else {
             throw SessionError.failedToLoad(String(cString: message))
         }
         self.core = core
+        self.emulationCore = EmulationCore(kind: emu_core_kind(core))
         self.fps = emu_frames_per_second(core)
     }
 

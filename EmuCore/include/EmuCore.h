@@ -2,9 +2,9 @@
 // Copyright (C) 2026 rzed13
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// EmuCore: a small C API over mGBA (MPL 2.0) that the Swift app talks to.
-// Keeping mGBA behind this boundary means Swift never touches mGBA structs,
-// and the core could be swapped later without touching the UI.
+// EmuCore: a small C API over the emulation cores that the Swift app talks
+// to: mGBA (MPL 2.0) for every system, and optionally SameBoy (Expat) for
+// Game Boy and Game Boy Color. Swift never touches either core's structs.
 
 #ifndef EMUCORE_H
 #define EMUCORE_H
@@ -39,6 +39,17 @@ typedef enum {
     EmuKeyL      = 1 << 9,
 } EmuKey;
 
+/// Which emulation core runs a game.
+typedef enum {
+    EmuCoreMGBA = 0,
+    EmuCoreSameBoy = 1,   // Game Boy and Game Boy Color only
+} EmuCoreKind;
+
+/// The core's display name and version, e.g. "mGBA" and "0.10.5".
+/// Save states record these so a state is only loaded by the core that made it.
+const char *emu_core_name(EmuCoreKind kind);
+const char *emu_core_version(EmuCoreKind kind);
+
 /// Detects the platform of a ROM file without starting a core.
 EmuPlatform emu_detect_platform(const char *rom_path);
 
@@ -47,7 +58,18 @@ EmuPlatform emu_detect_platform(const char *rom_path);
 EmuCore *emu_create(const char *rom_path, const char *save_path,
                     unsigned audio_sample_rate,
                     char *error, size_t error_len);
+/// Like emu_create, with a choice of core. SameBoy is only used for Game Boy
+/// and Game Boy Color games (it falls back to mGBA for anything else) and
+/// reads its boot ROMs (dmg_boot.bin, cgb_boot.bin, ...) from `boot_rom_dir`.
+EmuCore *emu_create_with_core(EmuCoreKind kind,
+                              const char *rom_path, const char *save_path,
+                              const char *boot_rom_dir,
+                              unsigned audio_sample_rate,
+                              char *error, size_t error_len);
 void emu_destroy(EmuCore *core);
+
+/// The core actually running this game.
+EmuCoreKind emu_core_kind(const EmuCore *core);
 
 EmuPlatform emu_platform(const EmuCore *core);
 void emu_game_title(const EmuCore *core, char *out, size_t out_len);

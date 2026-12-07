@@ -4,17 +4,19 @@ An iOS and iPadOS app that plays Game Boy, Game Boy Color and Game Boy Advance
 games that the user imports. "PocketPlay" is a working name.
 
 The emulation core is [mGBA](https://mgba.io) 0.10.5 (Mozilla Public License 2.0),
-behind a small C wrapper in `EmuCore/`. The app is SwiftUI.
+with [SameBoy](https://sameboy.github.io) 1.0.5 (Expat) as an optional core for
+Game Boy and Game Boy Color, both behind a small C wrapper in `EmuCore/`. The app is SwiftUI.
 
 ## Getting it running
 
-You need a Mac with Xcode, plus Homebrew for two tools:
+You need a Mac with Xcode, plus Homebrew for three tools:
 
 ```sh
-brew install cmake xcodegen
+brew install cmake xcodegen rgbds
 cd ~/Documents/PocketPlay
-./scripts/setup.sh        # downloads mGBA 0.10.5 into Vendor/mgba
-./scripts/build-mgba.sh   # builds Vendor/mGBA.xcframework (a few minutes)
+./scripts/setup.sh           # downloads mGBA 0.10.5 and SameBoy 1.0.5 into Vendor/
+./scripts/build-mgba.sh      # builds Vendor/mGBA.xcframework (a few minutes)
+./scripts/build-sameboy.sh   # builds Vendor/SameBoy.xcframework and its boot ROMs
 xcodegen generate         # creates PocketPlay.xcodeproj from project.yml
 open PocketPlay.xcodeproj
 ```
@@ -37,6 +39,7 @@ Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
 | `PocketPlay/Input/` | Pressed-button state, game controllers and keyboards |
 | `PocketPlay/Views/` | Library, game screen, touch controls, save states, acknowledgements |
 | `Vendor/mgba/` | Unmodified mGBA source (fetched by `setup.sh`, not committed) |
+| `Vendor/SameBoy/` | Unmodified SameBoy `Core/` and `BootROMs/` (fetched by `setup.sh`, not committed) |
 
 ## What works in this first version
 

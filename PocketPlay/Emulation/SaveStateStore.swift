@@ -30,19 +30,42 @@ final class SaveStateStore {
 
     func stateURL(_ slot: Int) -> URL { folder.appendingPathComponent("slot-\(slot).ss") }
     func thumbnailURL(_ slot: Int) -> URL { folder.appendingPathComponent("slot-\(slot).png") }
-    /// A small note of which emulator core made the state, since states don't carry over between core versions.
+    /// A small note of which core (name and version) made the state, since
+    /// states don't carry over between cores or always between versions.
     func infoURL(_ slot: Int) -> URL { folder.appendingPathComponent("slot-\(slot).json") }
 
-    /// The core that writes states in this build.
-    static var coreIdentifier: String { "mGBA \(CreditsView.coreVersion)" }
+    /// Whether a slot can be loaded by the core that's running.
+    enum Compatibility: Equatable {
+        case compatible
+        /// Same core, another version: it may load, so the player can choose.
+        case otherVersion(CoreStamp)
+        /// Another core entirely: its states can't be read by this one.
+        case otherCore(CoreStamp)
+    }
 
-    /// The core a slot was saved with, when it isn't this build's (so loading it may fail or misbehave).
-    /// Nil when it matches or wasn't recorded (states from before the note existed were all this core).
-    func differentCore(in slot: Int) -> String? {
-        guard let data = try? Data(contentsOf: infoURL(slot)),
-              let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let core = info["core"] as? String, core != Self.coreIdentifier else { return nil }
-        return core
+    /// The core a slot was saved with, if recorded.
+    func stamp(in slot: Int) -> CoreStamp? {
+        (try? Data(contentsOf: infoURL(slot))).flatMap(CoreStamp.init(sidecar:))
+    }
+
+    /// States from before the note existed were all made by mGBA, the only core then.
+    func compatibility(of slot: Int, with core: CoreStamp) -> Compatibility {
+        let saved = stamp(in: slot) ?? EmulationCore.mgba.stamp
+        if saved.name != core.name { return .otherCore(saved) }
+        if saved.version != core.version { return .otherVersion(saved) }
+        return .compatible
+    }
+
+    /// What to tell the player when a slot can't simply be loaded, or nil when it can.
+    static func warning(for compatibility: Compatibility, running core: CoreStamp) -> String? {
+        switch compatibility {
+        case .compatible:
+            return nil
+        case .otherCore(let saved):
+            return "This state was made with \(saved.name); switch cores to load it. Settings › Cores chooses the core. Your in-game save isn't affected."
+        case .otherVersion(let saved):
+            return "This state was saved with \(saved.description); this app uses \(core.description). It may not load correctly. Your in-game save isn't affected."
+        }
     }
 
     func slots() -> [SaveStateSlot] {
@@ -93,13 +116,14 @@ final class SaveStateStore {
     /// Saves on the emulation thread and calls back on the main thread.
     func save(slot: Int, session: EmulatorSession, completion: @escaping (Bool) -> Void) {
         let stateURL = self.stateURL(slot), thumbURL = self.thumbnailURL(slot), infoURL = self.infoURL(slot)
+        let sidecar = session.emulationCore.stamp.sidecar
         session.perform { [weak session] core in
             let ok = emu_save_state(core, stateURL.path)
             if ok, let image = session?.makeImage() {
                 Self.writePNG(image, to: thumbURL)
             }
-            if ok, let info = try? JSONSerialization.data(withJSONObject: ["core": Self.coreIdentifier]) {
-                try? info.write(to: infoURL, options: .atomic)
+            if ok, let sidecar {
+                try? sidecar.write(to: infoURL, options: .atomic)
             }
             DispatchQueue.main.async { completion(ok) }
         }
