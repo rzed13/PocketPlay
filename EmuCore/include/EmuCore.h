@@ -98,6 +98,17 @@ size_t emu_read_audio(EmuCore *core, int16_t *out, size_t max_frames);
 /// delayed write. Call on the emulation thread. False if the game has none.
 bool emu_flush_save(EmuCore *core);
 
+/// Colours for original Game Boy games (not Game Boy Color games, which bring
+/// their own): four 0xRRGGBB values from lightest to darkest, or NULL for the
+/// core's own grey. Takes effect on the next frame, in both cores.
+void emu_set_dmg_palette(EmuCore *core, const uint32_t *colors);
+
+/// Games made for the Super Game Boy normally run as one in mGBA, which colours
+/// them itself. When true, cores created afterwards run them as an original
+/// Game Boy instead, so `emu_set_dmg_palette` colours them too. (SameBoy always
+/// runs them as an original Game Boy.)
+void emu_set_sgb_games_as_dmg(bool enabled);
+
 /// Save states, stored as files the app manages.
 bool emu_save_state(EmuCore *core, const char *path);
 bool emu_load_state(EmuCore *core, const char *path);

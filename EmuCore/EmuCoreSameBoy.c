@@ -38,6 +38,7 @@ struct SBCore {
     char *save_path;
     char *boot_rom_dir;
     int save_countdown;   // frames until a pending battery write; -1 = none
+    GB_palette_t palette; // the chosen original Game Boy colours (SameBoy keeps a pointer)
 
     int16_t audio[SB_AUDIO_FRAMES * 2];
     size_t audio_read;    // ring positions, in stereo frames
@@ -300,6 +301,21 @@ void sb_run_frame(SBCore *sb) {
 
 void sb_reset(SBCore *sb) {
     GB_reset(sb->gb);
+}
+
+void sb_set_dmg_palette(SBCore *sb, const uint32_t *colors) {
+    if (!colors) {
+        GB_set_palette(sb->gb, &GB_PALETTE_GREY);
+        return;
+    }
+    // SameBoy lists colours darkest first; ours come lightest first.
+    for (int i = 0; i < 4; i++) {
+        uint32_t c = colors[3 - i];
+        sb->palette.colors[i] = (struct GB_color_s) { (uint8_t) (c >> 16), (uint8_t) (c >> 8), (uint8_t) c };
+    }
+    // The fifth colour is the blank screen while the LCD is off: the lightest one.
+    sb->palette.colors[4] = sb->palette.colors[3];
+    GB_set_palette(sb->gb, &sb->palette);
 }
 
 void sb_set_speed(SBCore *sb, unsigned multiplier) {

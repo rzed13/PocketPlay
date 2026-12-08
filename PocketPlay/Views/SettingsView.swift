@@ -122,6 +122,7 @@ struct AudioSettingsView: View {
 
 struct DisplaySettingsView: View {
     @AppStorage(ScreenFilter.key) private var filter = ScreenFilter.none.rawValue
+    @AppStorage(GBPalette.key) private var palette = GBPalette.auto.rawValue
 
     var body: some View {
         Form {
@@ -136,8 +137,104 @@ struct DisplaySettingsView: View {
             } footer: {
                 Text("LCD Grid draws the gaps between pixels and a little of the slow fade of a handheld screen. Colour Correction shows colours closer to how the colour and advance handhelds' screens looked (original Game Boy games are left as they are). Screenshots and save-state pictures always use the plain image.")
             }
+            Section {
+                PalettePreview(palette: GBPalette(rawValue: palette) ?? .auto)
+                    .frame(maxWidth: .infinity)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                ForEach(GBPalette.allCases) { option in
+                    Button {
+                        palette = option.rawValue
+                    } label: {
+                        HStack(spacing: 12) {
+                            PaletteSwatches(palette: option)
+                            Text(option.title).foregroundStyle(Color.primary)
+                            Spacer()
+                            if palette == option.rawValue {
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(palette == option.rawValue ? .isSelected : [])
+                }
+            } header: {
+                Text("GB Palette")
+            } footer: {
+                Text("Colours for original Game Boy games, with either core. Auto uses each core's own colours (games made for the Super Game Boy colour themselves in mGBA). Game Boy Color games keep their own colours. A paused game picks up the new colours when you resume it.")
+            }
         }
         .navigationTitle("Display")
+    }
+}
+
+/// The four colours of a palette, lightest first.
+struct PaletteSwatches: View {
+    let palette: GBPalette
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(palette.colors.enumerated()), id: \.offset) { _, rgb in
+                Color(rgb: rgb).frame(width: 14, height: 22)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.15)))
+        .accessibilityHidden(true)
+    }
+}
+
+/// A small made-up scene in the four shades, drawn in the chosen palette.
+struct PalettePreview: View {
+    let palette: GBPalette
+
+    /// 0 lightest … 3 darkest, one character per pixel block.
+    private static let scene: [String] = [
+        "00000000000000000000",
+        "00011000000000110000",
+        "00111100000001111000",
+        "00000000000000000000",
+        "00000000001100000000",
+        "00000000012210000000",
+        "00000001122221100000",
+        "00000112222222211000",
+        "00011222222222222110",
+        "01122222223322222221",
+        "12222222233332222222",
+        "22222222233332222222",
+        "33333333333333333333",
+        "31313131313131313131",
+        "11111111111111111111",
+        "00000000000000000000",
+        "02020000000000002020",
+        "00000000000000000000",
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            let rows = Self.scene.count, columns = Self.scene[0].count
+            let cell = min(size.width / CGFloat(columns), size.height / CGFloat(rows))
+            let origin = CGPoint(x: (size.width - cell * CGFloat(columns)) / 2, y: (size.height - cell * CGFloat(rows)) / 2)
+            for (y, row) in Self.scene.enumerated() {
+                for (x, character) in row.enumerated() {
+                    let shade = Int(String(character)) ?? 0
+                    let rect = CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell,
+                                      width: cell + 0.5, height: cell + 0.5)
+                    context.fill(Path(rect), with: .color(Color(rgb: palette.colors[shade])))
+                }
+            }
+        }
+        .aspectRatio(10.0 / 9.0, contentMode: .fit)
+        .frame(maxHeight: 180)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .accessibilityLabel("Preview of the \(palette.title) palette")
+    }
+}
+
+extension Color {
+    /// A colour from 0xRRGGBB.
+    init(rgb: UInt32) {
+        self.init(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255,
+                  blue: Double(rgb & 0xFF) / 255)
     }
 }
 

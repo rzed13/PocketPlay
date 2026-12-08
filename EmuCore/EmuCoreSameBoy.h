@@ -24,6 +24,7 @@ void sb_set_keys(SBCore *sb, uint32_t keys);
 void sb_run_frame(SBCore *sb);
 void sb_reset(SBCore *sb);
 void sb_set_speed(SBCore *sb, unsigned multiplier);
+void sb_set_dmg_palette(SBCore *sb, const uint32_t *colors);
 size_t sb_read_audio(SBCore *sb, int16_t *out, size_t max_frames);
 bool sb_flush_save(SBCore *sb);
 bool sb_save_state(SBCore *sb, const char *path);

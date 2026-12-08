@@ -54,6 +54,51 @@ final class CoreTests: XCTestCase {
         return try XCTUnwrap(emu, String(cString: message))
     }
 
+    // MARK: Palettes
+
+    /// The middle pixel of the frame as (r, g, b), whichever byte order the core uses.
+    private func middlePixel(_ emu: OpaquePointer) -> [Int] {
+        var width: UInt32 = 0, height: UInt32 = 0
+        emu_video_size(emu, &width, &height)
+        let pixel = emu_framebuffer(emu)[Int(height / 2) * emu_video_stride(emu) + Int(width / 2)]
+        return [Int(pixel & 0xFF), Int((pixel >> 8) & 0xFF), Int((pixel >> 16) & 0xFF)]
+    }
+
+    private func matches(_ pixel: [Int], _ rgb: UInt32) -> Bool {
+        let want = [Int((rgb >> 16) & 0xFF), Int((rgb >> 8) & 0xFF), Int(rgb & 0xFF)]
+        let close = { (a: [Int]) in zip(a, want).allSatisfy { abs($0 - $1) <= 12 } }
+        return close(pixel) || close(pixel.reversed())
+    }
+
+    /// The blank test screen is the lightest shade: it takes the palette's first colour
+    /// in both cores, straight away while running, and goes back to grey for Auto.
+    func testPaletteColoursOriginalGameBoyGamesInBothCores() throws {
+        let rom = try makeROM()
+        for core in [EmulationCore.mgba, .sameboy] {
+            let emu = try create(core, rom: rom, save: folder.appendingPathComponent("\(core).sav"))
+            defer { emu_destroy(emu) }
+            for _ in 0..<400 { emu_run_frame(emu) }   // past any startup logo
+            GBPalette.peaSoup.apply(to: emu)
+            for _ in 0..<2 { emu_run_frame(emu) }
+            XCTAssertTrue(matches(middlePixel(emu), GBPalette.peaSoup.colors[0]), "\(core): \(middlePixel(emu))")
+            GBPalette.auto.apply(to: emu)
+            for _ in 0..<2 { emu_run_frame(emu) }
+            XCTAssertTrue(matches(middlePixel(emu), 0xFFFFFF), "\(core) auto: \(middlePixel(emu))")
+        }
+    }
+
+    func testPaletteList() {
+        XCTAssertEqual(GBPalette.allCases.first, .auto)
+        for palette in GBPalette.allCases {
+            XCTAssertEqual(palette.colors.count, 4, palette.title)
+            XCTAssertFalse(palette.title.isEmpty)
+        }
+        XCTAssertEqual(GBPalette.ocean.color(forShade: 255), GBPalette.ocean.colors[0])
+        XCTAssertEqual(GBPalette.ocean.color(forShade: 0), GBPalette.ocean.colors[3])
+        XCTAssertEqual(GBPalette.ocean.color(forShade: 100), GBPalette.ocean.colors[2])
+        XCTAssertEqual(Set(GBPalette.allCases.map(\.title)).count, GBPalette.allCases.count)
+    }
+
     // MARK: Core choice
 
     func testCoreSettingDefaultsToMGBAAndGBAStaysMGBA() throws {

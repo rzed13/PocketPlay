@@ -18,6 +18,9 @@
 #include <mgba/core/core.h>
 #include <mgba/core/serialize.h>
 #include <mgba/core/version.h>
+#include <mgba/internal/gb/gb.h>
+#include <mgba/internal/gb/io.h>
+#include <mgba/internal/gb/video.h>
 #include <mgba-util/vfs.h>
 
 // Audio resampling is our own code (BandlimitedSynth.c), not mGBA's blip_buf.
@@ -40,6 +43,12 @@ struct EmuCore {
     double sample_rate;
     char *save_path;   // battery save file, for emu_flush_save
 };
+
+static bool sgb_games_as_dmg = false;
+
+void emu_set_sgb_games_as_dmg(bool enabled) {
+    sgb_games_as_dmg = enabled;
+}
 
 static void set_error(char *error, size_t len, const char *message) {
     if (error && len > 0) {
@@ -139,6 +148,9 @@ EmuCore *emu_create(const char *rom_path, const char *save_path,
     // Game Boy games that support the Super Game Boy would otherwise draw its
     // big decorative border around the picture; show just the game screen.
     mCoreConfigSetDefaultIntValue(&core->config, "sgb.borders", 0);
+    if (sgb_games_as_dmg) {
+        mCoreConfigSetDefaultValue(&core->config, "sgb.model", "DMG");
+    }
     mCoreLoadConfig(core);
 
     core->setVideoBuffer(core, video, MAX_WIDTH);
@@ -266,6 +278,34 @@ void emu_run_frame(EmuCore *emu) {
     emu->core->runFrame(emu->core);
     // Game Boy games can switch to a Super Game Boy border mid-game.
     emu->core->desiredVideoDimensions(emu->core, &emu->width, &emu->height);
+}
+
+void emu_set_dmg_palette(EmuCore *emu, const uint32_t *colors) {
+    if (!emu) {
+        return;
+    }
+    if (emu->sb) { sb_set_dmg_palette(emu->sb, colors); return; }
+    if (emu->core->platform(emu->core) != mPLATFORM_GB) {
+        return;
+    }
+    // mGBA's own default: white, light grey, dark grey, black.
+    static const uint32_t grey[4] = { 0xFFFFFF, 0xADADAD, 0x525252, 0x000000 };
+    const uint32_t *use = colors ? colors : grey;
+    // The same four colours for the background and both sprite palettes.
+    char key[16];
+    for (int i = 0; i < 12; i++) {
+        snprintf(key, sizeof(key), "gb.pal[%d]", i);
+        mCoreConfigSetIntValue(&emu->core->config, key, (int) use[i % 4]);
+    }
+    emu->core->reloadConfigOption(emu->core, "gb.pal", NULL);
+    // A game's colours are worked out when it writes its palette registers, so
+    // write them again with their current values: a paused game changes now too.
+    struct GB *gb = emu->core->board;
+    if (gb->model < GB_MODEL_CGB && !(gb->model & GB_MODEL_SGB)) {
+        GBVideoWritePalette(&gb->video, GB_REG_BGP, gb->memory.io[GB_REG_BGP]);
+        GBVideoWritePalette(&gb->video, GB_REG_OBP0, gb->memory.io[GB_REG_OBP0]);
+        GBVideoWritePalette(&gb->video, GB_REG_OBP1, gb->memory.io[GB_REG_OBP1]);
+    }
 }
 
 void emu_set_speed(EmuCore *emu, unsigned multiplier) {
