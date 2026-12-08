@@ -260,3 +260,57 @@ final class PadLayoutTests: XCTestCase {
         }
     }
 }
+
+/// Regular iPhones: a home-button phone, a notch, a Dynamic Island and the biggest Pro Max,
+/// with the safe areas iOS gives a game (status bar hidden).
+final class PhoneLayoutTests: XCTestCase {
+    struct Phone { let name: String; let size: CGSize; let portrait: UIEdgeInsets; let landscape: UIEdgeInsets; let cutout: CGSize }
+    static let phones = [
+        Phone(name: "SE", size: CGSize(width: 375, height: 667), portrait: .zero, landscape: .zero, cutout: .zero),
+        Phone(name: "mini", size: CGSize(width: 375, height: 812), portrait: UIEdgeInsets(top: 50, left: 0, bottom: 34, right: 0),
+              landscape: UIEdgeInsets(top: 0, left: 50, bottom: 21, right: 50), cutout: CGSize(width: 210, height: 32)),
+        Phone(name: "17", size: CGSize(width: 402, height: 874), portrait: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0),
+              landscape: UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62), cutout: CGSize(width: 126, height: 37)),
+        Phone(name: "Pro Max", size: CGSize(width: 440, height: 956), portrait: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0),
+              landscape: UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62), cutout: CGSize(width: 126, height: 37)),
+    ]
+
+    func testControlsClearTheCutoutHomeIndicatorAndEachOther() {
+        for phone in Self.phones {
+            let landscapeSize = CGSize(width: phone.size.height, height: phone.size.width)
+            let shapes: [(String, CGSize, UIEdgeInsets, Bool)] = [
+                ("portrait", phone.size, phone.portrait, false),
+                ("landscape", landscapeSize, phone.landscape, false),
+                ("full screen", landscapeSize, phone.landscape, true),
+            ]
+            for (orientation, size, insets, full) in shapes {
+                // The notch or island: top centre upright, the left side turned.
+                let cutout = phone.cutout == .zero ? CGRect.null : orientation == "portrait"
+                    ? CGRect(x: (size.width - phone.cutout.width) / 2, y: 0, width: phone.cutout.width, height: phone.cutout.height + 11)
+                    : CGRect(x: 0, y: (size.height - phone.cutout.width) / 2, width: phone.cutout.height + 11, height: phone.cutout.width)
+                for platform in GamePlatform.allCases {
+                    let name = "\(phone.name) \(orientation) \(platform)"
+                    let l = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: full)
+                    let named: [(String, CGRect)] = [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("x", l.x), ("y", l.y), ("ab", l.ab),
+                                                     ("l", l.l), ("r", l.r), ("select", l.select), ("start", l.start),
+                                                     ("menu", l.menu), ("home", l.home)].filter { !$0.1.isEmpty }
+                    XCTAssertFalse(l.screen.intersects(cutout) && !full, "\(name): game under the cutout")
+                    for (i, (first, a)) in named.enumerated() {
+                        XCTAssertTrue(l.bounds.contains(a), "\(name): \(first) off the display")
+                        XCTAssertFalse(a.intersects(cutout), "\(name): \(first) under the cutout")
+                        XCTAssertLessThanOrEqual(a.maxY, size.height - insets.bottom + 0.5, "\(name): \(first) on the home indicator")
+                        for (second, b) in named[(i + 1)...] {
+                            let round = Set(["a", "b", "x", "y"])
+                            if round.contains(first) && round.contains(second) { continue }
+                            XCTAssertFalse(a.intersects(b), "\(name): \(first) overlaps \(second)")
+                        }
+                    }
+                    // The original's tilted speaker slots reach ~9 pt past their box: still on the display.
+                    if !l.speaker.isEmpty {
+                        XCTAssertTrue(l.bounds.insetBy(dx: 0, dy: 10).contains(l.speaker), "\(name): speaker off the edge")
+                    }
+                }
+            }
+        }
+    }
+}

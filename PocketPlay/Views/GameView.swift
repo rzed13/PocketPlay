@@ -146,6 +146,8 @@ struct GameView: View {
         .background(Color.black.ignoresSafeArea())
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        // A thumb on a key by the bottom edge mustn't swipe home (a second swipe still does).
+        .defersSystemGestures(on: .all)
         .onAppear(perform: start)
         .onChange(of: scenePhase) { phase in
             guard let session else { return }

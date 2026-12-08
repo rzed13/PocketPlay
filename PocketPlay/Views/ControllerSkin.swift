@@ -321,7 +321,8 @@ struct SkinLayout {
         }
 
         // Speaker in the bottom-right corner, only if it doesn't run into a key.
-        let speakerRect = CGRect(x: w - margin - 92, y: area.maxY - 64, width: 84, height: 58)
+        // (The original's slots are drawn tilted, reaching ~9 pt past this box, so it sits clear of the edge.)
+        let speakerRect = CGRect(x: w - margin - 92, y: area.maxY - 74, width: 84, height: 58)
         let keys = [a, b, x, y, start, select].map { $0.insetBy(dx: -6, dy: -6) }
         speaker = hasFaceDiamond || keys.contains { $0.intersects(speakerRect) } ? .zero : speakerRect
     }
@@ -446,8 +447,9 @@ struct SkinLayout {
             let parts = [p.bezel, p.wordmark, p.select.union(p.start).insetBy(dx: -24, dy: 0)
                             .union(CGRect(x: p.select.minX, y: p.select.maxY, width: 1, height: 17))]
                 .filter { !$0.isEmpty }
+            // The keys stay above the home indicator (their labels may run into its strip).
             return p.bezel.minX >= left && p.bezel.maxX <= w - right
-                && p.select.maxY + 17 <= h - 2
+                && p.select.maxY + 17 <= h - 2 && p.select.maxY <= h - insets.bottom
                 && (!lowShoulders || p.screen.maxY <= shoulderTop)
                 && !parts.contains { part in obstacles.contains { $0.intersects(part) } }
         }
@@ -1136,8 +1138,10 @@ final class SkinView: UIView {
         let pad = layout.dpad
         guard !pad.isEmpty, layout.hasFaceDiamond else { return }
         let keys = [layout.a, layout.b, layout.x, layout.y].reduce(CGRect.null) { $0.union($1) }
-        let radius = max(pad.width, keys.width) * 0.78
         let left = CGPoint(x: pad.midX, y: pad.midY), right = CGPoint(x: keys.midX, y: keys.midY)
+        // As big as on the pad, but whole: kept inside the display's sides and bottom.
+        let radius = max(min(max(pad.width, keys.width) * 0.78, left.x - 4, bounds.width - right.x - 4,
+                             bounds.height - max(left.y, right.y) - 4), max(pad.width, keys.width) * 0.6)
         let lobes = CGMutablePath()
         lobes.addEllipse(in: CGRect(x: left.x - radius, y: left.y - radius, width: 2 * radius, height: 2 * radius))
         lobes.addEllipse(in: CGRect(x: right.x - radius, y: right.y - radius, width: 2 * radius, height: 2 * radius))

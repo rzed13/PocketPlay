@@ -25,7 +25,8 @@ struct LibraryView: View {
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var artworkMessage: String?
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
+    // Top-aligned, so a one-line title doesn't push its cover below the one beside it.
+    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 16, alignment: .top)]
 
     private var pages: [LibraryPage] { LibraryPage.pages(for: library.games) }
 
