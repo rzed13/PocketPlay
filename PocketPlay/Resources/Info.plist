@@ -102,6 +102,7 @@
 				<string>com.pocketplayw5k99ft74j.gbc-rom</string>
 				<string>com.pocketplayw5k99ft74j.gba-rom</string>
 				<string>com.pocketplayw5k99ft74j.snes-rom</string>
+				<string>com.pocketplayw5k99ft74j.nds-rom</string>
 			</array>
 		</dict>
 	</array>
@@ -157,6 +158,19 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<array><string>sfc</string><string>smc</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.pocketplayw5k99ft74j.nds-rom</string>
+			<key>UTTypeDescription</key>
+			<string>DS game file</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>nds</string></array>
 			</dict>
 		</dict>
 	</array>

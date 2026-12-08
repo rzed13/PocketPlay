@@ -167,7 +167,8 @@ final class SkinLayoutTests: XCTestCase {
     /// display's own frame as its bezel, with its top corners following the display's curve.
     func testOpenPortraitScreenIsEdgeToEdge() {
         let size = CGSize(width: 669, height: 951)
-        for platform in GamePlatform.allCases {
+        // The DS's two stacked screens are too tall to span the width; DSLayoutTests covers them.
+        for platform in GamePlatform.allCases where !platform.hasTouchScreen {
             let layout = SkinLayout(size: size, insets: UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0), platform: platform)
             XCTAssertEqual(layout.screen.minY, 0, "\(platform)")
             XCTAssertEqual(layout.screen.width, size.width, "\(platform)")

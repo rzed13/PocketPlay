@@ -50,9 +50,18 @@ final class InputState {
         masks[source.rawValue] = mask
     }
 
+    /// Where the DS's touch screen is being touched, in its pixels (0-255, 0-191).
+    private var touch: (x: Int, y: Int)?
+
+    var touchPoint: (x: Int, y: Int)? {
+        get { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return touch }
+        set { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; touch = newValue }
+    }
+
     func clear() {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
         for i in masks.indices { masks[i] = 0 }
+        touch = nil
     }
 
     var currentMask: UInt32 {

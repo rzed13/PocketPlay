@@ -176,7 +176,7 @@ struct LibraryView: View {
                 .font(.system(size: 56))
                 .foregroundStyle(.secondary)
             Text("No games yet").font(.title2.bold())
-            Text("Import game files you own (.gb, .gbc, .gba, .sfc, .smc) from the Files app.")
+            Text("Import game files you own (.gb, .gbc, .gba, .sfc, .smc, .nds) from the Files app.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Button("Import Games") { showingImporter = true }
@@ -295,6 +295,7 @@ private struct GameTile: View {
         case .gbc: return .teal
         case .gba: return .indigo
         case .snes: return .purple
+        case .nds: return .blue
         }
     }
 }

@@ -34,7 +34,7 @@ final class GameLibrary: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .unsupportedFile(let name): return "\(name) isn't a .gb, .gbc, .gba, .sfc or .smc file."
+            case .unsupportedFile(let name): return "\(name) isn't a .gb, .gbc, .gba, .sfc, .smc or .nds file."
             case .notAGame(let name): return "\(name) doesn't look like a playable game."
             }
         }

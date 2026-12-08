@@ -36,8 +36,9 @@ targets:
         type: folder
         buildPhase: resources
       - path: EmuCore
-        # EmuCore/snes is built into Vendor/bsnes.xcframework by scripts/build-bsnes.sh.
-        excludes: ["include/module.modulemap", "snes/**"]
+        # EmuCore/snes and EmuCore/nds are built into Vendor/bsnes.xcframework and
+        # Vendor/melonDS.xcframework by scripts/build-bsnes.sh and build-melonds.sh.
+        excludes: ["include/module.modulemap", "snes/**", "nds/**"]
     dependencies:
       - framework: Vendor/mGBA.xcframework
         embed: false
@@ -45,6 +46,10 @@ targets:
         embed: false
       - framework: Vendor/bsnes.xcframework
         embed: false
+      - framework: Vendor/melonDS.xcframework
+        embed: false
+      # libslirp (DS Wi-Fi) reads the device's DNS servers.
+      - sdk: libresolv.tbd
       - sdk: libc++.tbd
       - sdk: GameController.framework
       - sdk: AVFoundation.framework

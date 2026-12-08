@@ -25,6 +25,7 @@ typedef enum {
     EmuPlatformGB = 1,   // Game Boy and Game Boy Color
     EmuPlatformGBA = 2,
     EmuPlatformSNES = 3,
+    EmuPlatformNDS = 4,
 } EmuPlatform;
 
 // Button bitmask. The first ten match mGBA's key order, which GB and GBA
@@ -49,6 +50,7 @@ typedef enum {
     EmuCoreMGBA = 0,
     EmuCoreSameBoy = 1,   // Game Boy and Game Boy Color only
     EmuCoreBSNES = 2,     // SNES only
+    EmuCoreMelonDS = 3,   // DS only
 } EmuCoreKind;
 
 /// The core's display name and version, e.g. "mGBA" and "0.10.5".
@@ -67,13 +69,24 @@ EmuCore *emu_create(const char *rom_path, const char *save_path,
 /// Like emu_create, with a choice of core. SameBoy is only used for Game Boy
 /// and Game Boy Color games (it falls back to mGBA for anything else) and
 /// reads its boot ROMs (dmg_boot.bin, cgb_boot.bin, ...) from `boot_rom_dir`.
-/// SNES games always run on bsnes, whichever core is asked for.
+/// SNES games always run on bsnes and DS games on melonDS, whichever core is asked for.
 EmuCore *emu_create_with_core(EmuCoreKind kind,
                               const char *rom_path, const char *save_path,
                               const char *boot_rom_dir,
                               unsigned audio_sample_rate,
                               char *error, size_t error_len);
 void emu_destroy(EmuCore *core);
+
+/// DS settings, used by the next emu_create: where the console's built
+/// firmware is kept, the DNS server its Wi-Fi uses (a.b.c.d as four bytes,
+/// 0 for the access point's own), and whether Wi-Fi reaches the internet.
+void emu_set_ds_options(const char *firmware_path, uint32_t dns_server, bool wifi);
+/// DS: a touch on the bottom screen, in its pixels (0-255, 0-191), and its release.
+void emu_touch(EmuCore *core, int x, int y);
+void emu_release_touch(EmuCore *core);
+/// DS firmware housekeeping, used without a game running.
+bool emu_ds_prepare_firmware(const char *firmware_path);
+bool emu_ds_reset_online_settings(const char *firmware_path);
 
 /// The core actually running this game.
 EmuCoreKind emu_core_kind(const EmuCore *core);

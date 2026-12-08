@@ -52,6 +52,27 @@ terms. Every licence below is compatible with GPL-3.0-or-later.
   `SameBoy-LICENSE.txt`). Its symbols are kept private so they don't clash
   with the separate SameBoy core above.
 
+### melonDS 1.1 (DS core)
+- Copyright © 2016-2025 the melonDS team
+- Licence: GNU General Public License v3 or later, full text in
+  `PocketPlay/Resources/GPL-3.0.txt`. The notices of everything built into it
+  are in `PocketPlay/Resources/melonDS-NOTICES.txt`, shown under Settings > Credits.
+- Source: https://github.com/melonDS-emu/melonDS/tree/1.1
+- Downloaded by `scripts/setup.sh` without its frontend, JIT, OpenGL and
+  debugger, and built unmodified by `scripts/build-melonds.sh`: interpreter and
+  software renderer only. PocketPlay's frontend for it is `EmuCore/nds/EmuCoreNDS.cpp`.
+- No DS BIOS or firmware is downloaded or bundled: melonDS's own FreeBIOS runs,
+  and PocketPlay generates the firmware settings on the device.
+- Built in as part of melonDS (texts in `melonDS-NOTICES.txt`):
+  **FreeBIOS**, © 2013 Gilead Kutnick, BSD 2-Clause;
+  **Teakra**, © 2018 Weiyi Wang, MIT;
+  **libslirp**, © 1995-1996 Danny Gasparovski and others, BSD 3-Clause and MIT;
+  **FatFs**, © ChaN, its own BSD-style licence;
+  **xxHash**, © Yann Collet, BSD 2-Clause;
+  **SHA-1** by Steve Reid, public domain;
+  **tiny-AES-c**, The Unlicense;
+  **blip_buf**, © 2003-2009 Shay Green, LGPL 2.1 or later.
+
 ### Components built in as part of mGBA
 - **inih**, Copyright © 2009 Ben Hoyt. BSD 3-Clause licence, full text in
   `PocketPlay/Resources/inih-LICENSE.txt`.

@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Who made PocketPlay, and the open-source software it includes.
 struct CreditsView: View {
-    enum Entry: Hashable { case emulationCore, sameBoy, bsnes }
+    enum Entry: Hashable { case emulationCore, sameBoy, bsnes, melonDS }
     /// A section to scroll to when the screen opens, e.g. from a core's details.
     var focus: Entry?
 
@@ -25,6 +25,9 @@ struct CreditsView: View {
 
     // Keep in sync with BSNES_COMMIT in scripts/setup.sh.
     static let bsnesSourceURL = URL(string: "https://github.com/bsnes-emu/bsnes/tree/4412031b8afb4f6b5d983ba1b72822dd9cdd3962")!
+    static var melonDSSourceURL: URL {
+        URL(string: "https://github.com/melonDS-emu/melonDS/tree/\(EmulationCore.melonDS.version)")!
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -86,6 +89,20 @@ struct CreditsView: View {
                     .font(.subheadline)
             }
             .id(Entry.bsnes)
+            Section("DS Core") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("melonDS \(EmulationCore.melonDS.version)").font(.headline)
+                    Text("Copyright © 2016-2025 the melonDS team. Licensed under the GNU General Public License v3 or later. Includes its BIOS replacement (BSD 2-Clause, Gilead Kutnick), Teakra (MIT), libslirp (BSD 3-Clause and MIT), FatFs (ChaN), xxHash (BSD 2-Clause), tiny-AES-c (Unlicense), a public-domain SHA-1 and blip_buf (LGPL 2.1 or later, Shay Green).")
+                        .font(.subheadline)
+                }
+                Link("Source code for this version", destination: Self.melonDSSourceURL)
+                NavigationLink("melonDS license notes") {
+                    LicenseTextView(title: "melonDS", file: "melonDS-NOTICES")
+                }
+                Text("No console BIOS or firmware is included. DS games start directly, and the console's settings memory is built by the app.")
+                    .font(.subheadline)
+            }
+            .id(Entry.melonDS)
             Section("Components Included With mGBA") {
                 NavigationLink("inih, by Ben Hoyt (BSD 3-Clause)") {
                     LicenseTextView(title: "inih", file: "inih-LICENSE")

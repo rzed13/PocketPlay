@@ -91,6 +91,7 @@ final class EmulatorSession: ObservableObject {
         self.game = game
         let messageLength = 256
         var message = [CChar](repeating: 0, count: messageLength)
+        if game.platform == .nds { DSOnline.applyToNextGame() }
         guard let core = emu_create_with_core(requested.kind, romURL.path, saveURL.path,
                                               EmulationCore.bootROMFolder?.path,
                                               UInt32(AudioOutput.defaultSampleRate),
@@ -199,6 +200,11 @@ final class EmulatorSession: ObservableObject {
             let multiplier = speedLock.locked { speedMultiplier }
             let keys = input.currentMask
             emu_set_keys(core, keys)
+            if let touch = input.touchPoint {
+                emu_touch(core, Int32(touch.x), Int32(touch.y))
+            } else {
+                emu_release_touch(core)
+            }
             statKeys |= keys
             statFrames += multiplier
             let withSound = multiplier <= Self.fastestWithSound

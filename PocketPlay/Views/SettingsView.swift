@@ -181,6 +181,14 @@ struct CoreInfo {
                 website: URL(string: "https://github.com/bsnes-emu/bsnes")!,
                 notes: "Runs SNES games, using its fast scanline renderer. Built from the official source with PocketPlay's own frontend; the sound chip's boot program is PocketPlay's own replacement, so no console system software is included. Games with extra chips whose firmware isn't in the game file won't start.",
                 creditsEntry: .bsnes)
+        case .melonDS:
+            return CoreInfo(
+                core: .melonDS,
+                developer: "the melonDS team",
+                license: "GNU General Public License v3 or later",
+                website: URL(string: "https://melonds.kuribo64.net")!,
+                notes: "Runs DS games with its interpreter and software renderer (no JIT), and its own free replacement for the console's BIOS. The console's settings memory is built by the app, so no system files are needed. Built unmodified from the official \(core.version) source with PocketPlay's own frontend.",
+                creditsEntry: .melonDS)
         }
     }
 }
@@ -196,6 +204,7 @@ struct CoresView: View {
                 picker("GBC", selection: $gbcCore)
                 LabeledContent("GBA", value: EmulationCore.mgba.name)
                 LabeledContent("SNES", value: EmulationCore.bsnes.name)
+                LabeledContent("DS", value: EmulationCore.melonDS.name)
             } footer: {
                 Text("The core is the part of the app that runs the games. A change applies the next time you start a game. Save states only load in the core that made them; GB and GBC battery saves work in both.")
             }

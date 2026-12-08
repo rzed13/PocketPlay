@@ -40,3 +40,6 @@ Vendor/bsnes.xcframework/
 .env
 .env.*
 AuthKey_*.p8
+Vendor/melonDS/
+Vendor/melonDS.xcframework/
+*.nds

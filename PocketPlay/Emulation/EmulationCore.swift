@@ -10,6 +10,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
     case mgba
     case sameboy
     case bsnes
+    case melonDS
 
     var id: String { rawValue }
 
@@ -18,6 +19,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         case .mgba: return EmuCoreMGBA
         case .sameboy: return EmuCoreSameBoy
         case .bsnes: return EmuCoreBSNES
+        case .melonDS: return EmuCoreMelonDS
         }
     }
 
@@ -25,6 +27,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         switch kind {
         case EmuCoreSameBoy: self = .sameboy
         case EmuCoreBSNES: self = .bsnes
+        case EmuCoreMelonDS: self = .melonDS
         default: self = .mgba
         }
     }
@@ -41,6 +44,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         case .mgba: return [.gb, .gbc, .gba]
         case .sameboy: return [.gb, .gbc]
         case .bsnes: return [.snes]
+        case .melonDS: return [.nds]
         }
     }
 
@@ -84,12 +88,13 @@ struct CoreStamp: Equatable {
 }
 
 /// Settings › Cores: which core runs Game Boy and Game Boy Color games.
-/// Game Boy Advance always uses mGBA, and SNES bsnes.
+/// Game Boy Advance always uses mGBA, SNES bsnes and DS melonDS.
 enum CoreSetting {
     static func key(for platform: GamePlatform) -> String { "core.\(platform.rawValue)" }
 
     static func core(for platform: GamePlatform, defaults: UserDefaults = .standard) -> EmulationCore {
         if platform == .snes { return .bsnes }
+        if platform == .nds { return .melonDS }
         guard platform != .gba,
               let raw = defaults.string(forKey: key(for: platform)),
               let core = EmulationCore(rawValue: raw),

@@ -68,7 +68,7 @@ struct ScreenView: UIViewRepresentable {
 /// instead of freezing touches and animations.
 final class ScreenUIView: UIView {
     var platform: GamePlatform = .gb {
-        didSet { if oldValue != platform { pipe.set(filter: filter, platform: platform) } }
+        didSet { if oldValue != platform { pipe.set(filter: filter, platform: platform); setNeedsLayout() } }
     }
     private var imageSize = CGSize(width: 240, height: 160)
     private let metalLayer = CAMetalLayer()
@@ -153,11 +153,13 @@ final class ScreenUIView: UIView {
         // Fill the screen window. When each game pixel is under 4 device pixels,
         // snap to a whole number so pixels stay even; above that the difference
         // can't be seen, and snapping would leave a black border.
+        // A touch screen always fills its window, so a finger lands where the skin expects.
         let displayScale = window?.screen.scale ?? traitCollection.displayScale
         let fitScale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
         let devicePixels = fitScale * displayScale
         let integerScale = floor(devicePixels) / displayScale
-        let scale = devicePixels < 4 && integerScale >= 1 && integerScale / fitScale > 0.85 ? integerScale : fitScale
+        let snap = !platform.hasTouchScreen && devicePixels < 4 && integerScale >= 1 && integerScale / fitScale > 0.85
+        let scale = snap ? integerScale : fitScale
         let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         let rect = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                           width: size.width, height: size.height)
@@ -376,6 +378,7 @@ final class ScreenRenderer {
         case .gbc: correction = 1
         case .gba: correction = 2
         case .snes: correction = 0    // a TV picture: nothing to correct
+        case .nds: correction = 0     // backlit screens: shown as the game draws them
         }
         var params = Params(
             sourceSize: SIMD2(Float(current.width), Float(current.height)),

@@ -12,6 +12,8 @@ import UIKit
 //   advance: indigo body, L/R shoulders, lavender A/B (Game Boy Advance games)
 //   pad:     a two-handled home-console pad in pale grey, the d-pad and a
 //            diamond of four coloured keys in round lobes (SNES games)
+//   clamshell: a graphite folding handheld with two stacked screens, the
+//            lower one touch-sensitive, a diamond of four keys and L/R (DS games)
 // They echo the shapes and colours of the era's handhelds but use our own
 // name and no console maker's logos or wording.
 //
@@ -24,7 +26,7 @@ import UIKit
 // MARK: - Style
 
 struct SkinStyle {
-    enum Kind { case classic, color, advance, pad }
+    enum Kind { case classic, color, advance, pad, clamshell }
 
     var kind: Kind
     var bodyTop: UIColor
@@ -54,6 +56,7 @@ struct SkinStyle {
         case .color: return UIColor(red: 0.58, green: 0.40, blue: 0.86, alpha: 1)
         case .advance: return UIColor(red: 0.45, green: 0.42, blue: 0.88, alpha: 1)
         case .pad: return UIColor(red: 0.40, green: 0.36, blue: 0.70, alpha: 1)
+        case .clamshell: return UIColor(red: 0.36, green: 0.52, blue: 0.80, alpha: 1)
         }
     }
 
@@ -109,6 +112,18 @@ struct SkinStyle {
             // bottom, cool on the top and left.
             faceKeys = [.a: rgb(0.82, 0.16, 0.20), .b: rgb(0.95, 0.75, 0.10),
                         .x: rgb(0.16, 0.36, 0.80), .y: rgb(0.10, 0.58, 0.30)]
+        case .nds:
+            // Matte graphite shell, pale grey keys with dark lettering, like the
+            // folding handhelds of that time.
+            kind = .clamshell
+            bodyTop = rgb(0.33, 0.34, 0.37); bodyBottom = rgb(0.24, 0.25, 0.28)
+            bezel = rgb(0.08, 0.08, 0.10)
+            dpad = rgb(0.16, 0.16, 0.18)
+            key = rgb(0.80, 0.81, 0.83); keyText = rgb(0.20, 0.20, 0.24, 0.9)
+            pill = rgb(0.16, 0.16, 0.18); shoulder = rgb(0.56, 0.57, 0.60)
+            label = rgb(1, 1, 1, 0.7)
+            led = rgb(0.30, 0.85, 0.40)
+            speaker = rgb(0.12, 0.12, 0.14)
         }
     }
 }
@@ -154,6 +169,8 @@ struct SkinLayout {
     var led: CGRect = .zero
     var stripes: CGRect = .zero
     var hasShoulders = false
+    /// Two stacked screens (DS), the lower one taking touches.
+    var hasTouchScreen = false
     /// Full-screen landscape: the game fills the display and see-through controls float over it.
     var overlay = false
     /// Presses A and B together (full-screen landscape).
@@ -176,12 +193,28 @@ struct SkinLayout {
 
     var landscape: Bool { mode == .landscape }
 
+    /// The lower of the two stacked screens (DS), which takes touches; empty otherwise.
+    var touchScreen: CGRect {
+        guard hasTouchScreen, !screen.isEmpty else { return .zero }
+        return CGRect(x: screen.minX, y: screen.midY, width: screen.width, height: screen.height / 2)
+    }
+
+    /// Where a point on the touch screen lands in its 256 x 192 pixels, or nil off it.
+    func touchScreenPixel(at point: CGPoint) -> (x: Int, y: Int)? {
+        let rect = touchScreen
+        guard !rect.isEmpty, rect.contains(point) else { return nil }
+        let x = Int((point.x - rect.minX) / rect.width * 256)
+        let y = Int((point.y - rect.minY) / rect.height * 192)
+        return (min(max(x, 0), 255), min(max(y, 0), 191))
+    }
+
     init() {}
 
     init(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, fullScreen: Bool = false) {
         let aspect = platform.screenAspect
         self.size = size
-        hasShoulders = platform == .gba || platform == .snes
+        hasShoulders = platform.hasShoulders
+        hasTouchScreen = platform.hasTouchScreen
         hasFaceDiamond = platform.hasFourFaceButtons
         roundStartSelect = platform == .gba
         if size.width > size.height {
@@ -223,7 +256,7 @@ struct SkinLayout {
             let edge: CGFloat = 4
             var screenWidth = w
             var screenHeight = screenWidth / aspect
-            let maxHeight = h * 0.64
+            let maxHeight = h * (hasTouchScreen ? 0.72 : 0.64)
             if screenHeight > maxHeight {
                 screenHeight = maxHeight
                 screenWidth = screenHeight * aspect
@@ -240,7 +273,7 @@ struct SkinLayout {
             // Screen and its bezel take about half the display.
             let margin: CGFloat = 8, side: CGFloat = 10, bottomStrip: CGFloat = 10
             let topStrip: CGFloat = 18
-            let blockMax = h * 0.5 - top
+            let blockMax = h * (hasTouchScreen ? 0.6 : 0.5) - top
             var screenWidth = w - 2 * margin - 2 * side
             var screenHeight = screenWidth / aspect
             if screenHeight + topStrip + bottomStrip > blockMax {
@@ -834,6 +867,8 @@ final class SkinView: UIView {
     /// What each finger is on. A finger that starts on the d-pad stays on it.
     private var touchTargets: [UITouch: Set<GameButton>] = [:]
     private var dpadTouches = Set<UITouch>()
+    /// The finger on the DS touch screen, if any: it acts as the stylus.
+    private var stylus: UITouch?
     private var pressed = Set<GameButton>()
     private let haptics = UIImpactFeedbackGenerator(style: .light)
 
@@ -866,6 +901,11 @@ final class SkinView: UIView {
             }
             if hitRect(layout.dpad, slack: 16).contains(point) {
                 dpadTouches.insert(touch)
+            } else if stylus == nil, layout.touchScreenPixel(at: point) != nil, buttons(at: point).isEmpty {
+                // On the touch screen and not on a key drawn over it: a stylus tap.
+                stylus = touch
+                moveStylus(to: point)
+                continue
             }
             update(touch)
         }
@@ -873,7 +913,13 @@ final class SkinView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touches.forEach(update)
+        for touch in touches {
+            if touch === stylus {
+                moveStylus(to: touch.location(in: self))
+            } else {
+                update(touch)
+            }
+        }
         publish(newPress: true)
     }
 
@@ -881,8 +927,23 @@ final class SkinView: UIView {
         for touch in touches {
             touchTargets[touch] = nil
             dpadTouches.remove(touch)
+            if touch === stylus {
+                stylus = nil
+                input?.touchPoint = nil
+            }
         }
         publish(newPress: false)
+    }
+
+    /// The stylus stays down while the finger slides, held at the screen's edge if it leaves it.
+    private func moveStylus(to point: CGPoint) {
+        let rect = layout.touchScreen
+        guard !rect.isEmpty else { return }
+        let clamped = CGPoint(x: min(max(point.x, rect.minX), rect.maxX - 0.01),
+                              y: min(max(point.y, rect.minY), rect.maxY - 0.01))
+        if let pixel = layout.touchScreenPixel(at: clamped) {
+            input?.touchPoint = pixel
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1110,7 +1171,7 @@ final class SkinView: UIView {
             // corners: fill them square and let the display's own curve shape them.
             case .classic: shape = UIBezierPath(rect: bounds)
             case .color: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 40, bl: 40)
-            case .advance, .pad: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 30, bl: 30)
+            case .advance, .pad, .clamshell: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 30, bl: 30)
             }
         }
         // Outside the body shape is black; the screen area is left clear.
@@ -1365,6 +1426,8 @@ final class SkinView: UIView {
             drawText("POCKETPLAY", in: rect, size: 12, color: style.label, weight: .bold, kern: 3)
         case .pad:
             drawText("POCKETPLAY", in: rect, size: 13, color: style.label, weight: .heavy, kern: 2.5)
+        case .clamshell:
+            drawText("POCKETPLAY", in: rect, size: 12, color: style.label, weight: .semibold, kern: 3.5)
         }
     }
 
@@ -1384,7 +1447,7 @@ final class SkinView: UIView {
                 UIBezierPath(roundedRect: slot, cornerRadius: 3).fill()
             }
             ctx.restoreGState()
-        case .pad:
+        case .pad, .clamshell:
             break
         case .color, .advance:
             let rows = 4, cols = 5, dot: CGFloat = 6

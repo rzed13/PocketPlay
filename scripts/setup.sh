@@ -3,7 +3,7 @@
 # Copyright (C) 2026 rzed13
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# One-time setup: fetches the pinned mGBA, SameBoy and bsnes sources and
+# One-time setup: fetches the pinned mGBA, SameBoy, bsnes and melonDS sources and
 # checks for build tools.
 set -euo pipefail
 
@@ -12,6 +12,7 @@ MGBA_TAG="0.10.5"   # Keep in sync with CreditsView.swift
 SAMEBOY_TAG="v1.0.5"
 # bsnes has no recent release tags; this is master on 2026-12-02.
 BSNES_COMMIT="4412031b8afb4f6b5d983ba1b72822dd9cdd3962"
+MELONDS_TAG="1.1"    # Keep in sync with CreditsView.swift
 
 for tool in cmake xcodegen git; do
     if ! command -v "$tool" >/dev/null; then
@@ -62,4 +63,24 @@ if [ ! -f "$ROOT/Vendor/bsnes/bsnes/sfc/sfc.hpp" ]; then
     rm -rf "$tmp"
 fi
 
-echo "Setup done. Next: ./scripts/build-mgba.sh, ./scripts/build-sameboy.sh and ./scripts/build-bsnes.sh"
+# melonDS (GPL-3.0-or-later): the emulator in src/, with the libraries it
+# bundles (teakra, fatfs, libslirp and others, each under its own licence).
+# Its desktop frontend, its JIT recompilers and its OpenGL renderers are never
+# extracted (only the JIT's headers, whose stubs the core includes): PocketPlay runs the interpreter and the software renderer only.
+if [ ! -f "$ROOT/Vendor/melonDS/src/NDS.cpp" ]; then
+    echo "==> Fetching melonDS $MELONDS_TAG"
+    tmp="$(mktemp -d)"
+    curl -fL --retry 3 -o "$tmp/melonds.tar.gz" \
+        "https://codeload.github.com/melonDS-emu/melonDS/tar.gz/refs/tags/$MELONDS_TAG"
+    mkdir -p "$ROOT/Vendor/melonDS"
+    top="melonDS-$MELONDS_TAG"
+    tar -xzf "$tmp/melonds.tar.gz" -C "$ROOT/Vendor/melonDS" --strip-components 1 \
+        --exclude "$top/src/frontend" --exclude "$top/src/ARMJIT*.cpp" --exclude "$top/src/ARMJIT_A64" --exclude "$top/src/ARMJIT_x64" --exclude "$top/src/dolphin" \
+        --exclude "$top/src/debug" --exclude "$top/src/*OpenGL*" --exclude "$top/src/GPU3D_Compute*" \
+        --exclude "$top/src/net/pcap" --exclude "$top/src/teakra/externals" \
+        "$top/LICENSE" "$top/README.md" "$top/src"
+    echo "$MELONDS_TAG" > "$ROOT/Vendor/melonDS/VERSION"
+    rm -rf "$tmp"
+fi
+
+echo "Setup done. Next: ./scripts/build-mgba.sh, ./scripts/build-sameboy.sh, ./scripts/build-bsnes.sh and ./scripts/build-melonds.sh"
