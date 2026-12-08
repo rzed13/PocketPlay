@@ -39,10 +39,13 @@ enum ScreenFilter: String, CaseIterable, Identifiable {
 struct ScreenView: UIViewRepresentable {
     let session: EmulatorSession
     var platform: GamePlatform
+    /// The DS skins show the two screens apart; empty shows the picture whole.
+    var parts: [ScreenPart] = []
 
     func makeUIView(context: Context) -> ScreenUIView {
         let view = ScreenUIView()
         view.platform = platform
+        view.parts = parts
         view.followsTV = true
         // Each frame is drawn once: on the TV while one shows the game, otherwise here.
         session.onFrame = { [weak view] frame in
@@ -54,12 +57,20 @@ struct ScreenView: UIViewRepresentable {
 
     func updateUIView(_ uiView: ScreenUIView, context: Context) {
         uiView.platform = platform
+        uiView.parts = parts
         TVOutput.shared.beginGame(platform: platform)
     }
 
     static func dismantleUIView(_ uiView: ScreenUIView, coordinator: ()) {
         TVOutput.shared.endGame()
     }
+}
+
+/// One piece of the picture and where it goes: `source` in fractions of the
+/// frame (top-left origin), `frame` in the screen view's points.
+struct ScreenPart: Equatable {
+    var source: CGRect
+    var frame: CGRect
 }
 
 /// The game screen. Everything Metal does (building the shaders, uploading
@@ -82,6 +93,12 @@ final class ScreenUIView: UIView {
     private var tvObserver: NSObjectProtocol?
     /// The phone's game screen: when the TV lets go of the game, it shows the newest frame.
     var followsTV = false
+    /// Pieces of the picture drawn apart (the DS's two screens); empty draws it whole.
+    var parts: [ScreenPart] = [] {
+        didSet { if parts != oldValue { setNeedsLayout() } }
+    }
+    /// The fallback's pieces, when `parts` is set.
+    private var partLayers: [CALayer] = []
 
     override init(frame: CGRect) {
         pipe = ScreenPipe(layer: metalLayer)
@@ -134,7 +151,9 @@ final class ScreenUIView: UIView {
             setNeedsLayout()
         }
         if usingFallback {
-            fallbackLayer.contents = frame.cgImage
+            let image = frame.cgImage
+            fallbackLayer.contents = image
+            for layer in partLayers { layer.contents = image }
         } else {
             pipe.submit(frame)
         }
@@ -146,15 +165,23 @@ final class ScreenUIView: UIView {
         usingFallback = true
         metalLayer.isHidden = true
         fallbackLayer.contents = lastFrame?.cgImage
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let displayScale = window?.screen.scale ?? traitCollection.displayScale
+        if !parts.isEmpty {
+            layoutParts(scale: displayScale)
+            return
+        }
+        pipe.set(parts: [])
+        for layer in partLayers { layer.isHidden = true }
+        fallbackLayer.isHidden = false
         // Fill the screen window. When each game pixel is under 4 device pixels,
         // snap to a whole number so pixels stay even; above that the difference
         // can't be seen, and snapping would leave a black border.
         // A touch screen always fills its window, so a finger lands where the skin expects.
-        let displayScale = window?.screen.scale ?? traitCollection.displayScale
         let fitScale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
         let devicePixels = fitScale * displayScale
         let integerScale = floor(devicePixels) / displayScale
@@ -170,6 +197,38 @@ final class ScreenUIView: UIView {
         fallbackLayer.frame = rect
         CATransaction.commit()
         let pixels = CGSize(width: (rect.width * displayScale).rounded(), height: (rect.height * displayScale).rounded())
+        if pixels.width > 0, pixels.height > 0 {
+            pipe.resize(to: pixels)
+        }
+    }
+
+    /// Each piece fills its own frame; the drawable covers the whole view.
+    private func layoutParts(scale: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.frame = bounds
+        metalLayer.contentsScale = scale
+        fallbackLayer.isHidden = true
+        while partLayers.count < parts.count {
+            let layer = CALayer()
+            layer.magnificationFilter = .nearest
+            layer.contentsGravity = .resize
+            layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "contentsRect": NSNull()]
+            self.layer.addSublayer(layer)
+            partLayers.append(layer)
+        }
+        for (i, layer) in partLayers.enumerated() {
+            layer.isHidden = !usingFallback || i >= parts.count
+            guard i < parts.count else { continue }
+            layer.frame = parts[i].frame
+            layer.contentsRect = parts[i].source
+            layer.contents = lastFrame?.cgImage
+        }
+        CATransaction.commit()
+        let pixels = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        pipe.set(parts: parts.map { ScreenPart(source: $0.source,
+                                               frame: CGRect(x: $0.frame.minX * scale, y: $0.frame.minY * scale,
+                                                             width: $0.frame.width * scale, height: $0.frame.height * scale)) })
         if pixels.width > 0, pixels.height > 0 {
             pipe.resize(to: pixels)
         }
@@ -191,6 +250,8 @@ final class ScreenPipe {
     private var filter = ScreenFilter.none
     private var platform = GamePlatform.gb
     private var drawableSize = CGSize.zero
+    /// In drawable pixels; empty draws the frame over the whole drawable.
+    private var parts: [ScreenPart] = []
     private var scheduled = false
 
     // Queue only.
@@ -213,6 +274,14 @@ final class ScreenPipe {
         schedule()
     }
 
+    func set(parts: [ScreenPart]) {
+        lock.lock()
+        let changed = parts != self.parts
+        self.parts = parts
+        lock.unlock()
+        if changed { schedule() }
+    }
+
     func resize(to size: CGSize) {
         lock.lock(); drawableSize = size; lock.unlock()
         schedule()
@@ -232,7 +301,7 @@ final class ScreenPipe {
         scheduled = false
         let frame = pendingFrame
         pendingFrame = nil
-        let filter = self.filter, platform = self.platform, size = drawableSize
+        let filter = self.filter, platform = self.platform, size = drawableSize, parts = self.parts
         lock.unlock()
 
         guard !failed else { return }
@@ -248,7 +317,7 @@ final class ScreenPipe {
         if layer.drawableSize != size { layer.drawableSize = size }
         guard let drawable = layer.nextDrawable() else { return }
         inFlight += 1
-        renderer.draw(to: drawable, filter: filter, platform: platform) { [weak self] ok in
+        renderer.draw(to: drawable, filter: filter, platform: platform, parts: parts) { [weak self] ok in
             self?.queue.async {
                 guard let self else { return }
                 self.inFlight -= 1
@@ -296,6 +365,7 @@ final class ScreenRenderer {
         var correction: Int32
         var ghosting: Float
         var padding: Float = 0
+        var uvRect = SIMD4<Float>(0, 0, 1, 1)
     }
 
     init?() {
@@ -340,7 +410,7 @@ final class ScreenRenderer {
     }
 
     /// Draws into a layer's drawable and presents it. `completion` gets false on a GPU error.
-    func draw(to drawable: CAMetalDrawable, filter: ScreenFilter, platform: GamePlatform,
+    func draw(to drawable: CAMetalDrawable, filter: ScreenFilter, platform: GamePlatform, parts: [ScreenPart] = [],
               completion: @escaping (Bool) -> Void) {
         guard let commands = queue.makeCommandBuffer() else { return completion(true) }
         let pass = MTLRenderPassDescriptor()
@@ -350,27 +420,27 @@ final class ScreenRenderer {
         pass.colorAttachments[0].storeAction = .store
         encode(into: commands, pass: pass,
                outputSize: CGSize(width: drawable.texture.width, height: drawable.texture.height),
-               filter: filter, platform: platform)
+               filter: filter, platform: platform, parts: parts)
         commands.present(drawable)
         commands.addCompletedHandler { buffer in completion(buffer.status != .error) }
         commands.commit()
     }
 
     /// Draws the latest frame into any texture (used by the tests).
-    func render(into target: MTLTexture, filter: ScreenFilter, platform: GamePlatform) {
+    func render(into target: MTLTexture, filter: ScreenFilter, platform: GamePlatform, parts: [ScreenPart] = []) {
         guard let commands = queue.makeCommandBuffer() else { return }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         encode(into: commands, pass: pass, outputSize: CGSize(width: target.width, height: target.height),
-               filter: filter, platform: platform)
+               filter: filter, platform: platform, parts: parts)
         commands.commit()
         commands.waitUntilCompleted()
     }
 
     private func encode(into commands: MTLCommandBuffer, pass: MTLRenderPassDescriptor, outputSize: CGSize,
-                        filter: ScreenFilter, platform: GamePlatform) {
+                        filter: ScreenFilter, platform: GamePlatform, parts: [ScreenPart] = []) {
         guard let current, let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         let correction: Int32
         switch platform {
@@ -403,8 +473,26 @@ final class ScreenRenderer {
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(current, index: 0)
         encoder.setFragmentTexture(previous ?? current, index: 1)
-        encoder.setFragmentBytes(&params, length: MemoryLayout<Params>.stride, index: 0)
-        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        if parts.isEmpty {
+            encoder.setFragmentBytes(&params, length: MemoryLayout<Params>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        // Each piece of the picture in its own place: the viewport puts it there, and
+        // the grid is worked out as if the whole frame were drawn at that scale.
+        let target = CGRect(origin: .zero, size: outputSize)
+        for part in parts {
+            let frame = part.frame.intersection(target)
+            guard !frame.isNull, frame.width >= 1, frame.height >= 1,
+                  part.source.width > 0, part.source.height > 0 else { continue }
+            encoder.setViewport(MTLViewport(originX: Double(frame.minX), originY: Double(frame.minY),
+                                            width: Double(frame.width), height: Double(frame.height), znear: 0, zfar: 1))
+            var piece = params
+            piece.outputSize = SIMD2(Float(part.frame.width / part.source.width), Float(part.frame.height / part.source.height))
+            piece.uvRect = SIMD4(Float(part.source.minX), Float(part.source.minY),
+                                 Float(part.source.width), Float(part.source.height))
+            encoder.setFragmentBytes(&piece, length: MemoryLayout<Params>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
         encoder.endEncoding()
     }
 }

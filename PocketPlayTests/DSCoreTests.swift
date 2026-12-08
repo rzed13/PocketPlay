@@ -276,42 +276,153 @@ final class DSLayoutTests: XCTestCase {
     func testScreensAreLargeAndControlsStayOffThem() {
         for (name, size, insets, full) in shapes {
             let l = SkinLayout(size: size, insets: insets, platform: .nds, fullScreen: full)
-            XCTAssertEqual(l.screen.width / l.screen.height, 2.0 / 3.0, accuracy: 0.01, name)
             XCTAssertTrue(l.hasFaceDiamond && l.hasShoulders && l.hasTouchScreen, name)
             XCTAssertTrue(l.bounds.contains(l.screen.insetBy(dx: 0.5, dy: 0.5)), "\(name): screen off the display")
-            // At least as tall as the SNES picture: two screens need the room.
-            let snes = SkinLayout(size: size, insets: insets, platform: .snes, fullScreen: full)
-            XCTAssertGreaterThanOrEqual(l.screen.height, snes.screen.height, name)
-            let named: [(String, CGRect)] = [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("x", l.x), ("y", l.y),
-                                             ("l", l.l), ("r", l.r), ("select", l.select), ("start", l.start),
-                                             ("menu", l.menu), ("home", l.home)]
+            var named: [(String, CGRect)] = [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("x", l.x), ("y", l.y),
+                                             ("l", l.l), ("r", l.r), ("select", l.select), ("start", l.start), ("menu", l.menu)]
+            if full {
+                // Full screen: the picture whole, both screens stacked, see-through keys over it.
+                XCTAssertEqual(l.screen.width / l.screen.height, 2.0 / 3.0, accuracy: 0.01, name)
+                XCTAssertTrue(l.screenParts.isEmpty, name)
+                let snes = SkinLayout(size: size, insets: insets, platform: .snes, fullScreen: full)
+                XCTAssertGreaterThanOrEqual(l.screen.height, snes.screen.height, name)
+                named.append(("home", l.home))
+            } else {
+                // Skinned: two 4:3 screens apart, stacked upright and side by side on its side.
+                XCTAssertNotEqual(l.dsLook, .none, name)
+                for screen in [l.upperScreen, l.lowerScreen] {
+                    XCTAssertEqual(screen.width / screen.height, 4.0 / 3.0, accuracy: 0.01, name)
+                    XCTAssertTrue(l.bounds.contains(screen), "\(name): a screen off the display")
+                }
+                if size.width > size.height {
+                    XCTAssertGreaterThan(l.lowerScreen.minX, l.upperScreen.maxX, "\(name): side by side")
+                    XCTAssertEqual(l.lowerScreen.minY, l.upperScreen.minY, accuracy: 0.5, name)
+                    XCTAssertEqual(l.lowerScreen.size, l.upperScreen.size, name)
+                    XCTAssertGreaterThanOrEqual(l.upperScreen.height, size.height * 0.4, "\(name): screens large")
+                } else {
+                    XCTAssertGreaterThan(l.lowerScreen.minY, l.upperScreen.maxY, "\(name): top screen above")
+                    XCTAssertEqual(l.lowerScreen.midX, l.upperScreen.midX, accuracy: 0.5, name)
+                    XCTAssertGreaterThanOrEqual(l.upperScreen.width, size.width * 0.5, "\(name): screens large")
+                }
+                XCTAssertTrue(l.home.isEmpty, "\(name): Home is in the pause menu")
+                XCTAssertEqual(l.touchScreen, l.lowerScreen, name)
+                XCTAssertEqual(l.screen, l.upperScreen.union(l.lowerScreen), name)
+            }
             for (i, (first, a)) in named.enumerated() {
                 XCTAssertFalse(a.isEmpty, "\(name): no \(first)")
                 XCTAssertTrue(l.bounds.contains(a), "\(name): \(first) off the display")
+                XCTAssertLessThanOrEqual(a.maxY, size.height - insets.bottom + 0.5, "\(name): \(first) on the home indicator")
                 for (second, b) in named[(i + 1)...] where !(Set(["a", "b", "x", "y"]).isSuperset(of: [first, second])) {
                     XCTAssertFalse(a.intersects(b), "\(name): \(first) overlaps \(second)")
                 }
-                // Off the touch screen unless in full screen, so touches there reach the game.
+                // Off both screens unless in full screen, so touches there reach the game.
                 if !full {
-                    XCTAssertFalse(a.intersects(l.touchScreen), "\(name): \(first) over the touch screen")
+                    XCTAssertFalse(a.intersects(l.upperScreen) || a.intersects(l.lowerScreen), "\(name): \(first) over a screen")
                 }
             }
         }
     }
 
-    func testTouchScreenIsTheLowerHalfAndMapsToItsPixels() {
+    /// Open foldable or tablet: the clamshell. Phones and the folded foldable: the compact pad.
+    func testClamshellWhereThereIsRoomCompactElsewhere() {
+        for (name, size, insets, full) in shapes where !full {
+            let l = SkinLayout(size: size, insets: insets, platform: .nds)
+            let roomy = min(size.width, size.height) >= 560
+            XCTAssertEqual(l.dsLook, roomy ? .clamshell : .compact, name)
+            XCTAssertEqual(l.l.minY, l.r.minY, accuracy: 0.5, "\(name): L and R level")
+            XCTAssertEqual(l.l.width, l.r.width, accuracy: 0.5, name)
+            if l.dsLook == .compact {
+                // L and R hang from the panel's bottom corners; Menu, Start, Select in a row.
+                XCTAssertEqual(l.l.minY, l.panel.maxY, accuracy: 0.5, name)
+                XCTAssertEqual(l.l.minX, l.panel.minX, accuracy: 0.5, name)
+                XCTAssertEqual(l.r.maxX, l.panel.maxX, accuracy: 0.5, name)
+                XCTAssertTrue(l.panel.contains(l.upperScreen) && l.panel.contains(l.lowerScreen), name)
+                XCTAssertEqual(l.menu.midY, l.start.midY, accuracy: 0.5, name)
+                XCTAssertEqual(l.start.midY, l.select.midY, accuracy: 0.5, name)
+                XCTAssertTrue(l.menu.midX < l.start.midX && l.start.midX < l.select.midX, "\(name): Menu, Start, Select")
+                if size.width < size.height {
+                    XCTAssertGreaterThan(l.menu.minY, max(l.dpad.maxY, l.b.maxY) - 1, "\(name): the row along the bottom")
+                } else {
+                    XCTAssertTrue(l.menu.minX > l.dpad.maxX && l.select.maxX < l.y.minX, "\(name): the row between the d-pad and keys")
+                    XCTAssertEqual(l.start.midX, size.width / 2, accuracy: 0.5, "\(name): the row centred")
+                }
+            } else if size.width < size.height {
+                // Lid, hinge, lower half; the touch screen between L/d-pad and R/keys.
+                XCTAssertTrue(l.lid.contains(l.upperBezel), name)
+                XCTAssertTrue(l.base.contains(l.lowerBezel), name)
+                XCTAssertEqual(l.hinge.minY, l.lid.maxY, accuracy: 0.5, name)
+                XCTAssertEqual(l.base.minY, l.hinge.maxY, accuracy: 0.5, name)
+                XCTAssertEqual(l.speakers.count, 2, name)
+                XCTAssertLessThan(l.dpad.maxX, l.lowerBezel.minX, name)
+                XCTAssertGreaterThan(l.a.minX, l.lowerBezel.maxX, name)
+                XCTAssertLessThan(l.l.maxY, l.dpad.minY, "\(name): L above the d-pad")
+                XCTAssertTrue(l.hinge.contains(l.wordmark), "\(name): the wordmark on the hinge")
+            } else {
+                // On its side: L/R under the screens, the d-pad and keys below them.
+                XCTAssertGreaterThan(l.l.minY, l.panel.maxY, name)
+                XCTAssertLessThan(l.l.maxY, l.dpad.minY, name)
+                XCTAssertLessThan(l.wordmark.maxY, l.panel.minY, "\(name): wordmark top centre")
+                XCTAssertEqual(l.wordmark.midX, size.width / 2, accuracy: 0.5, name)
+            }
+        }
+    }
+
+    func testTouchScreenIsTheLowerScreenAndMapsToItsPixels() {
         let l = SkinLayout(size: CGSize(width: 466, height: 678), insets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
                            platform: .nds)
         let t = l.touchScreen
-        XCTAssertEqual(t.minY, l.screen.midY, accuracy: 0.01)
-        XCTAssertEqual(t.maxY, l.screen.maxY, accuracy: 0.01)
+        XCTAssertEqual(t, l.lowerScreen)
         XCTAssertTrue(l.touchScreenPixel(at: CGPoint(x: t.minX, y: t.minY))! == (0, 0))
         XCTAssertTrue(l.touchScreenPixel(at: CGPoint(x: t.maxX - 0.01, y: t.maxY - 0.01))! == (255, 191))
         let middle = l.touchScreenPixel(at: CGPoint(x: t.midX, y: t.midY))!
         XCTAssertTrue((127...128).contains(middle.x) && (95...96).contains(middle.y))
-        XCTAssertNil(l.touchScreenPixel(at: CGPoint(x: t.midX, y: t.minY - 1)), "the top screen isn't touch-sensitive")
+        XCTAssertNil(l.touchScreenPixel(at: CGPoint(x: t.midX, y: t.minY - 1)), "the gap isn't touch-sensitive")
+        XCTAssertNil(l.touchScreenPixel(at: CGPoint(x: l.upperScreen.midX, y: l.upperScreen.midY)), "nor the top screen")
         let snes = SkinLayout(size: CGSize(width: 466, height: 678), insets: .zero, platform: .snes)
         XCTAssertTrue(snes.touchScreen.isEmpty)
         XCTAssertNil(snes.touchScreenPixel(at: CGPoint(x: snes.screen.midX, y: snes.screen.midY)))
     }
+
+    /// The picture's top half goes to the top screen, its bottom half to the touch screen,
+    /// placed relative to the screen view (which covers both).
+    func testScreenPartsSplitThePicture() {
+        for (name, size, insets, full) in shapes {
+            let l = SkinLayout(size: size, insets: insets, platform: .nds, fullScreen: full)
+            guard !full else { continue }
+            let parts = l.screenParts
+            XCTAssertEqual(parts.count, 2, name)
+            XCTAssertEqual(parts[0].source, CGRect(x: 0, y: 0, width: 1, height: 0.5), name)
+            XCTAssertEqual(parts[1].source, CGRect(x: 0, y: 0.5, width: 1, height: 0.5), name)
+            XCTAssertEqual(parts[0].frame, l.upperScreen.offsetBy(dx: -l.screen.minX, dy: -l.screen.minY), name)
+            XCTAssertEqual(parts[1].frame, l.lowerScreen.offsetBy(dx: -l.screen.minX, dy: -l.screen.minY), name)
+        }
+        XCTAssertTrue(SkinLayout(size: CGSize(width: 402, height: 874), insets: .zero, platform: .snes).screenParts.isEmpty)
+        XCTAssertTrue(SkinLayout(size: CGSize(width: 402, height: 874), insets: .zero, platform: .n3ds).screenParts.isEmpty)
+    }
+
+    /// Every iPhone shape, upright and on its side: the compact pad, both screens clear of the
+    /// notch or island, nothing over them, everything above the home indicator.
+    func testCompactPadOnEveryPhone() {
+        for phone in PhoneLayoutTests.phones {
+            let landscape = CGSize(width: phone.size.height, height: phone.size.width)
+            for (orientation, size, insets) in [("portrait", phone.size, phone.portrait), ("landscape", landscape, phone.landscape)] {
+                let name = "\(phone.name) \(orientation)"
+                let l = SkinLayout(size: size, insets: insets, platform: .nds)
+                XCTAssertEqual(l.dsLook, .compact, name)
+                let safe = CGRect(x: insets.left, y: insets.top, width: size.width - insets.left - insets.right,
+                                  height: size.height - insets.top - insets.bottom)
+                XCTAssertTrue(safe.contains(l.panel), "\(name): the panel inside the safe area")
+                for screen in [l.upperScreen, l.lowerScreen] {
+                    XCTAssertEqual(screen.width / screen.height, 4.0 / 3.0, accuracy: 0.01, name)
+                }
+                for control in [l.dpad, l.a, l.b, l.x, l.y, l.l, l.r, l.menu, l.start, l.select] {
+                    XCTAssertTrue(safe.contains(control), "\(name): \(control) outside the safe area")
+                    XCTAssertFalse(control.intersects(l.upperScreen) || control.intersects(l.lowerScreen), "\(name): over a screen")
+                }
+                // Labels under the round keys stay on the display too.
+                XCTAssertLessThanOrEqual(l.menu.maxY + SkinLayout.dsKeyLabel, size.height - insets.bottom + 0.5, name)
+            }
+        }
+    }
 }
+

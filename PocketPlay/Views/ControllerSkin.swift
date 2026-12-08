@@ -210,11 +210,35 @@ struct SkinLayout {
     /// (59 pt). A fixed value, so the app doesn't rely on private screen APIs.
     static let foldableDisplayCornerRadius: CGFloat = 59
 
+    // The DS skins (DSSkin.swift): a full clamshell where there's room, a compact
+    // pad on phones. The two screens sit apart, each in its own dark frame.
+    enum DSLook { case none, clamshell, compact }
+    var dsLook: DSLook = .none
+    /// The top and touch screens when drawn apart; `screen` is then the area round both.
+    var upperScreen: CGRect = .zero
+    var lowerScreen: CGRect = .zero
+    var upperBezel: CGRect = .zero
+    var lowerBezel: CGRect = .zero
+    /// Compact: the inset panel holding both screens. Clamshell on its side: the glass round both.
+    var panel: CGRect = .zero
+    /// Clamshell upright: the lid, the hinge across the middle and the lower half.
+    var lid: CGRect = .zero
+    var hinge: CGRect = .zero
+    var base: CGRect = .zero
+    /// Clamshell: speaker grilles beside the top screen.
+    var speakers: [CGRect] = []
+    /// Clamshell: the power and charge lights, with their labels.
+    var ledRow: CGRect = .zero
+
     var landscape: Bool { mode == .landscape }
 
     /// The lower of the two stacked screens (DS, 3DS), which takes touches; empty otherwise.
     var touchScreen: CGRect {
         guard hasTouchScreen, !screen.isEmpty else { return .zero }
+        if !lowerScreen.isEmpty {
+            return CGRect(x: lowerScreen.minX + touchArea.minX * lowerScreen.width, y: lowerScreen.minY,
+                          width: touchArea.width * lowerScreen.width, height: lowerScreen.height)
+        }
         return CGRect(x: screen.minX + touchArea.minX * screen.width, y: screen.minY + touchArea.minY * screen.height,
                       width: touchArea.width * screen.width, height: touchArea.height * screen.height)
     }
@@ -262,6 +286,10 @@ struct SkinLayout {
         touchPixels = platform.touchScreenSize
         hasFaceDiamond = platform.hasFourFaceButtons
         roundStartSelect = platform == .gba
+        if platform == .nds && !fullScreen {
+            layoutDS(size: size, insets: insets)
+            return
+        }
         if size.width > size.height {
             mode = .landscape
             let short = size.height, long = size.width
@@ -282,11 +310,11 @@ struct SkinLayout {
         if platform.hasCirclePad { placeCirclePad() }
     }
 
-    private static func square(center: CGPoint, side: CGFloat) -> CGRect {
+    static func square(center: CGPoint, side: CGFloat) -> CGRect {
         CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
     }
 
-    private static func pill(center: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
+    static func pill(center: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
         CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
     }
 
@@ -1080,6 +1108,10 @@ final class SkinView: UIView {
             drawOverlay(ctx)
             return
         }
+        if layout.dsLook != .none {
+            drawDS(ctx)
+            return
+        }
         drawBody(ctx)
         drawBezel(ctx)
         drawWordmark()
@@ -1220,7 +1252,7 @@ final class SkinView: UIView {
         faded(ctx, (overlaps ? 0.7 : 1) * layout.controlOpacity, body)
     }
 
-    private func faded(_ ctx: CGContext, _ alpha: Double, _ body: () -> Void) {
+    func faded(_ ctx: CGContext, _ alpha: Double, _ body: () -> Void) {
         guard alpha < 1 else { return body() }
         ctx.saveGState()
         ctx.setAlpha(alpha)
@@ -1447,7 +1479,7 @@ final class SkinView: UIView {
     }
 
     /// A small recessed lens with the light glowing in it (no highlight dot).
-    private func drawLED(_ rect: CGRect) {
+    func drawLED(_ rect: CGRect) {
         UIColor.black.withAlphaComponent(0.55).setFill()
         UIBezierPath(ovalIn: rect.insetBy(dx: -1.5, dy: -1.5)).fill()
         style.led.withAlphaComponent(0.22).setFill()
@@ -1774,7 +1806,7 @@ final class SkinView: UIView {
     // MARK: Helpers
 
     /// A plus-shaped outline in one piece (so bevel strokes don't show seams), corners rounded.
-    private static func crossPath(_ rect: CGRect, radius: CGFloat) -> UIBezierPath {
+    static func crossPath(_ rect: CGRect, radius: CGFloat) -> UIBezierPath {
         let a = rect.width / 3
         let x0 = rect.minX, x1 = x0 + a, x2 = x0 + 2 * a, x3 = rect.maxX
         let y0 = rect.minY, y1 = y0 + a, y2 = y0 + 2 * a, y3 = rect.maxY
@@ -1795,7 +1827,7 @@ final class SkinView: UIView {
         return UIBezierPath(cgPath: path)
     }
 
-    private static func shade(_ color: UIColor, _ factor: CGFloat) -> UIColor {
+    static func shade(_ color: UIColor, _ factor: CGFloat) -> UIColor {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         if factor <= 1 {
@@ -1806,26 +1838,26 @@ final class SkinView: UIView {
         return UIColor(red: r + (1 - r) * t, green: g + (1 - g) * t, blue: b + (1 - b) * t, alpha: a)
     }
 
-    private static func luminance(_ color: UIColor) -> CGFloat {
+    static func luminance(_ color: UIColor) -> CGFloat {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         return 0.299 * r + 0.587 * g + 0.114 * b
     }
 
-    private static func linear(_ ctx: CGContext, colors: [UIColor], from: CGPoint, to: CGPoint) {
+    static func linear(_ ctx: CGContext, colors: [UIColor], from: CGPoint, to: CGPoint) {
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                                         colors: colors.map(\.cgColor) as CFArray, locations: nil) else { return }
         ctx.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     }
 
-    private static func radial(_ ctx: CGContext, colors: [UIColor], from: CGPoint, r0: CGFloat, to: CGPoint, r1: CGFloat) {
+    static func radial(_ ctx: CGContext, colors: [UIColor], from: CGPoint, r0: CGFloat, to: CGPoint, r1: CGFloat) {
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
                                         colors: colors.map(\.cgColor) as CFArray, locations: nil) else { return }
         ctx.drawRadialGradient(gradient, startCenter: from, startRadius: r0, endCenter: to, endRadius: r1,
                                options: [.drawsAfterEndLocation])
     }
 
-    private static func roundedPath(_ rect: CGRect, tl: CGFloat, tr: CGFloat, br: CGFloat, bl: CGFloat) -> UIBezierPath {
+    static func roundedPath(_ rect: CGRect, tl: CGFloat, tr: CGFloat, br: CGFloat, bl: CGFloat) -> UIBezierPath {
         let path = UIBezierPath()
         path.move(to: CGPoint(x: rect.minX + tl, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY))
@@ -1844,14 +1876,14 @@ final class SkinView: UIView {
         return path
     }
 
-    private func drawText(_ text: String, in rect: CGRect, size: CGFloat, color: UIColor,
+    func drawText(_ text: String, in rect: CGRect, size: CGFloat, color: UIColor,
                           align: NSTextAlignment = .center, weight: UIFont.Weight = .semibold, kern: CGFloat = 0,
                           shadow: (UIColor, CGSize)? = nil) {
         drawText(text, in: rect, font: UIFont.systemFont(ofSize: size, weight: weight), color: color,
                  align: align, kern: kern, shadow: shadow)
     }
 
-    private func drawText(_ text: String, in rect: CGRect, font: UIFont, color: UIColor,
+    func drawText(_ text: String, in rect: CGRect, font: UIFont, color: UIColor,
                           align: NSTextAlignment = .center, kern: CGFloat = 0, shadow: (UIColor, CGSize)? = nil) {
         let style = NSMutableParagraphStyle()
         style.alignment = align

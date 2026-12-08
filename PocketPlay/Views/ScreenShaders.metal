@@ -21,6 +21,7 @@ struct ScreenParams {
     int correction;      // 0 none, 1 colour handheld LCD, 2 advance handheld LCD
     float ghosting;      // share of the previous frame mixed in (LCD response)
     float padding;
+    float4 uvRect;       // the part of the frame drawn: origin, size (0...1)
 };
 
 vertex ScreenVertexOut screen_vertex(uint vid [[vertex_id]]) {
@@ -57,9 +58,10 @@ fragment float4 screen_fragment(ScreenVertexOut in [[stage_in]],
                                 texture2d<float> previous [[texture(1)]],
                                 constant ScreenParams &p [[buffer(0)]]) {
     constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
-    float3 c = current.sample(nearest, in.uv).rgb;
+    float2 uv = p.uvRect.xy + in.uv * p.uvRect.zw;
+    float3 c = current.sample(nearest, uv).rgb;
     if (p.ghosting > 0) {
-        c = mix(c, previous.sample(nearest, in.uv).rgb, p.ghosting);
+        c = mix(c, previous.sample(nearest, uv).rgb, p.ghosting);
     }
     if (p.correction == 1) {
         c = correct_color_handheld(c);
@@ -68,7 +70,7 @@ fragment float4 screen_fragment(ScreenVertexOut in [[stage_in]],
     }
     if (p.lcdGrid != 0) {
         float scale = p.outputSize.x / p.sourceSize.x;   // screen pixels per game pixel
-        float2 f = fract(in.uv * p.sourceSize);
+        float2 f = fract(uv * p.sourceSize);
         // About one screen pixel of gap, never more than a fifth of a game pixel.
         float gap = clamp(1.0 / scale, 0.02, 0.2);
         float2 inside = smoothstep(0.0, gap, f) * smoothstep(0.0, gap, 1.0 - f);

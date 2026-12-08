@@ -1,0 +1,504 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import UIKit
+
+/// Drawing for the DS skins (laid out in DSSkinLayout.swift). The clamshell is
+/// glossy: a lid with speaker grilles, a hinge with the wordmark, a lower half
+/// with rounded shoulders, power lights and shiny keys. The compact pad is
+/// matte: a soft pastel shell, an inset panel for the screens, and chunky
+/// outlined controls.
+extension SkinView {
+    /// The colours one DS skin is drawn in, worked out from the skin style.
+    struct DSPalette {
+        var top: UIColor
+        var bottom: UIColor
+        /// Compact: the light fill of the controls, their dark outline and lettering.
+        var fill: UIColor
+        var outline: UIColor
+        var light: Bool
+
+        init(style: SkinStyle, compact: Bool) {
+            light = SkinStyle.luma(style.bodyTop) > 0.55
+            if compact {
+                // A softer, chalkier version of the body colour.
+                top = SkinView.mix(style.bodyTop, .white, 0.16)
+                bottom = SkinView.mix(style.bodyBottom, .white, 0.08)
+                let veryDark = SkinStyle.luma(style.bodyTop) < 0.2
+                fill = SkinView.mix(style.bodyTop, .white, light ? 0.65 : (veryDark ? 0.72 : 0.55))
+                outline = SkinView.mix(SkinView.shade(style.bodyBottom, 0.36), .black, light ? 0.15 : 0.35)
+            } else {
+                top = style.bodyTop
+                bottom = style.bodyBottom
+                fill = style.key
+                outline = SkinView.shade(style.bodyBottom, 0.45)
+            }
+        }
+    }
+
+    static func mix(_ a: UIColor, _ b: UIColor, _ t: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: a1 + (a2 - a1) * t)
+    }
+
+    func drawDS(_ ctx: CGContext) {
+        let compact = layout.dsLook == .compact
+        let palette = DSPalette(style: style, compact: compact)
+
+        // The shell, everywhere but the screens.
+        ctx.saveGState()
+        let outside = UIBezierPath(rect: bounds)
+        for screen in [layout.upperScreen, layout.lowerScreen] where !screen.isEmpty {
+            outside.append(UIBezierPath(rect: screen))
+        }
+        outside.usesEvenOddFillRule = true
+        outside.addClip()
+        if compact {
+            drawCompactShell(ctx, palette)
+        } else {
+            drawClamshellShell(ctx, palette)
+        }
+        ctx.restoreGState()
+
+        faded(ctx, layout.controlOpacity) {
+            if compact {
+                drawCompactControls(ctx, palette)
+            } else {
+                drawClamshellControls(ctx, palette)
+            }
+        }
+    }
+
+    // MARK: Clamshell shell
+
+    private func drawClamshellShell(_ ctx: CGContext, _ p: DSPalette) {
+        UIColor.black.setFill()
+        UIRectFill(bounds)
+        if layout.landscape {
+            glossyPanel(ctx, UIBezierPath(rect: bounds), bounds, p)
+            darkGlass(ctx, UIBezierPath(roundedRect: layout.panel, cornerRadius: 12), layout.panel)
+            // The thin divider between the two screens.
+            let divider = CGRect(x: layout.upperScreen.maxX, y: layout.panel.minY + 6,
+                                 width: layout.lowerScreen.minX - layout.upperScreen.maxX, height: layout.panel.height - 12)
+            UIColor(white: 0.16, alpha: 1).setFill()
+            UIBezierPath(rect: divider.insetBy(dx: divider.width * 0.3, dy: 0)).fill()
+            drawEmbossedWordmark(layout.wordmark, on: Self.shade(p.top, 0.98), size: 14)
+            drawPowerLights(compactRow: true)
+            return
+        }
+
+        // The lid, glossy, with its lower edge catching the light.
+        glossyPanel(ctx, UIBezierPath(rect: layout.lid), layout.lid, p)
+        Self.shade(p.bottom, 0.55).setFill()
+        UIRectFill(CGRect(x: 0, y: layout.lid.maxY - 1.5, width: bounds.width, height: 1.5))
+
+        // The hinge: a rounded bar with two seams and the wordmark pressed into it.
+        let hinge = layout.hinge
+        ctx.saveGState()
+        ctx.clip(to: hinge)
+        Self.linear(ctx, colors: [Self.shade(p.bottom, 0.62), Self.shade(p.top, 0.95), Self.shade(p.bottom, 0.78), Self.shade(p.bottom, 0.5)],
+                    from: CGPoint(x: 0, y: hinge.minY), to: CGPoint(x: 0, y: hinge.maxY))
+        ctx.restoreGState()
+        for y in [hinge.minY + 4, hinge.maxY - 5] {
+            UIColor.black.withAlphaComponent(0.28).setFill()
+            UIRectFill(CGRect(x: 0, y: y, width: bounds.width, height: 1))
+            UIColor.white.withAlphaComponent(0.12).setFill()
+            UIRectFill(CGRect(x: 0, y: y + 1, width: bounds.width, height: 1))
+        }
+        drawEmbossedWordmark(layout.wordmark, on: Self.shade(p.top, 0.95), size: 13)
+
+        // The lower half, its top corners rounded, standing slightly proud of the hinge.
+        let base = Self.roundedPath(layout.base, tl: 26, tr: 26, br: 0, bl: 0)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 5, color: UIColor.black.withAlphaComponent(0.45).cgColor)
+        p.bottom.setFill()
+        base.fill()
+        ctx.restoreGState()
+        glossyPanel(ctx, base, layout.base, p)
+
+        // The screens' frames, the speakers and the lights.
+        for frame in [layout.upperBezel, layout.lowerBezel] where !frame.isEmpty {
+            darkGlass(ctx, UIBezierPath(roundedRect: frame, cornerRadius: 11), frame)
+        }
+        for grille in layout.speakers { drawGrille(grille, p) }
+        drawPowerLights(compactRow: false)
+    }
+
+    /// Shiny plastic: the body's gradient, a soft sheen across the upper part and a
+    /// lit edge along the top.
+    private func glossyPanel(_ ctx: CGContext, _ path: UIBezierPath, _ rect: CGRect, _ p: DSPalette) {
+        ctx.saveGState()
+        path.addClip()
+        Self.linear(ctx, colors: [Self.shade(p.top, 1.06), p.top, p.bottom],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
+        // A broad, faint reflection sweeping down from the top left.
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(p.light ? 0.22 : 0.13), UIColor.white.withAlphaComponent(0.03),
+                                  UIColor.white.withAlphaComponent(0)],
+                    from: CGPoint(x: rect.minX, y: rect.minY), to: CGPoint(x: rect.minX + rect.width * 0.55, y: rect.minY + rect.height * 0.7))
+        // Bevel: light along the top edge, shade along the bottom.
+        UIColor.white.withAlphaComponent(p.light ? 0.5 : 0.2).setFill()
+        UIRectFill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 1))
+        Self.linear(ctx, colors: [UIColor.black.withAlphaComponent(0), UIColor.black.withAlphaComponent(0.12)],
+                    from: CGPoint(x: 0, y: rect.maxY - min(rect.height * 0.25, 120)), to: CGPoint(x: 0, y: rect.maxY))
+        ctx.restoreGState()
+    }
+
+    /// The dark glass round a screen, set into the shell: shadowed at the top, lit
+    /// along its lower lip, stepping down to the screen.
+    private func darkGlass(_ ctx: CGContext, _ path: UIBezierPath, _ rect: CGRect) {
+        let lip = path.copy() as! UIBezierPath
+        lip.apply(CGAffineTransform(translationX: 0, y: 1.2))
+        UIColor.white.withAlphaComponent(0.22).setFill()
+        lip.fill()
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 2, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+        UIColor(white: 0.06, alpha: 1).setFill()
+        path.fill()
+        ctx.restoreGState()
+        ctx.saveGState()
+        path.addClip()
+        Self.linear(ctx, colors: [UIColor(white: 0.17, alpha: 1), UIColor(white: 0.08, alpha: 1)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
+        // A faint reflection in the glass, top left.
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.07), UIColor.white.withAlphaComponent(0)],
+                    from: CGPoint(x: rect.minX, y: rect.minY), to: CGPoint(x: rect.minX + rect.width * 0.4, y: rect.minY + rect.height * 0.5))
+        let edge = path.copy() as! UIBezierPath
+        edge.lineWidth = 1.5
+        UIColor.white.withAlphaComponent(0.08).setStroke()
+        edge.stroke()
+        ctx.restoreGState()
+        // The screen sits a step below the glass.
+        for screen in [layout.upperScreen, layout.lowerScreen] where rect.contains(screen) {
+            let step = UIBezierPath(rect: screen.insetBy(dx: -1, dy: -1))
+            step.lineWidth = 2
+            UIColor.black.setStroke()
+            step.stroke()
+        }
+    }
+
+    /// A speaker grille: two columns of three holes, a small square mark below.
+    private func drawGrille(_ rect: CGRect, _ p: DSPalette) {
+        let hole: CGFloat = 6
+        let dx = rect.width - hole, dy = (rect.height - hole) / 2
+        for col in 0..<2 {
+            for row in 0..<3 {
+                let r = CGRect(x: rect.minX + CGFloat(col) * dx, y: rect.minY + CGFloat(row) * dy, width: hole, height: hole)
+                UIColor.white.withAlphaComponent(p.light ? 0.6 : 0.16).setFill()
+                UIBezierPath(ovalIn: r.offsetBy(dx: 0, dy: 0.9)).fill()
+                Self.shade(p.bottom, 0.3).setFill()
+                UIBezierPath(ovalIn: r).fill()
+            }
+        }
+        let mark = CGRect(x: rect.midX - 2.5, y: rect.maxY + 12, width: 5, height: 5)
+        UIColor.white.withAlphaComponent(p.light ? 0.6 : 0.14).setFill()
+        UIBezierPath(roundedRect: mark.offsetBy(dx: 0, dy: 0.8), cornerRadius: 1).fill()
+        Self.shade(p.bottom, 0.45).setFill()
+        UIBezierPath(roundedRect: mark, cornerRadius: 1).fill()
+    }
+
+    /// The green power light and a dim charge light, labelled, with a small cluster of
+    /// holes between them. On its side only the power light shows, top right.
+    private func drawPowerLights(compactRow: Bool) {
+        let row = layout.ledRow
+        guard !row.isEmpty else { return }
+        let dot: CGFloat = 6
+        let labelColor = style.label.withAlphaComponent(0.75)
+        let font = UIFont.systemFont(ofSize: 7, weight: .bold)
+        if compactRow {
+            let power = CGRect(x: row.maxX - dot - 2, y: row.midY - dot / 2, width: dot, height: dot)
+            drawLED(power)
+            drawText("POWER", in: CGRect(x: row.minX, y: row.minY, width: power.minX - 6 - row.minX, height: row.height),
+                     font: font, color: labelColor, align: .right, kern: 1)
+            return
+        }
+        let power = CGRect(x: row.midX - 74, y: row.midY - dot / 2, width: dot, height: dot)
+        drawLED(power)
+        drawText("POWER", in: CGRect(x: power.maxX + 5, y: row.minY, width: 40, height: row.height),
+                 font: font, color: labelColor, align: .left, kern: 1)
+        let charge = CGRect(x: row.midX + 22, y: row.midY - dot / 2, width: dot, height: dot)
+        UIColor.black.withAlphaComponent(0.5).setFill()
+        UIBezierPath(ovalIn: charge.insetBy(dx: -1.2, dy: -1.2)).fill()
+        UIColor(red: 0.55, green: 0.32, blue: 0.12, alpha: 1).setFill()
+        UIBezierPath(ovalIn: charge).fill()
+        drawText("CHARGE", in: CGRect(x: charge.maxX + 5, y: row.minY, width: 44, height: row.height),
+                 font: font, color: labelColor, align: .left, kern: 1)
+        // A little cluster of holes between them.
+        let centre = CGPoint(x: row.midX, y: row.midY)
+        for (dx, dy) in [(0.0, 0.0), (-4.0, -4.0), (4.0, -4.0), (-4.0, 4.0), (4.0, 4.0)] {
+            let hole = CGRect(x: centre.x + dx - 1.3, y: centre.y + dy - 1.3, width: 2.6, height: 2.6)
+            UIColor.black.withAlphaComponent(0.5).setFill()
+            UIBezierPath(ovalIn: hole).fill()
+        }
+    }
+
+    /// The wordmark pressed into the plastic: darker letters with a lit lower edge.
+    private func drawEmbossedWordmark(_ rect: CGRect, on surface: UIColor, size: CGFloat) {
+        guard !rect.isEmpty else { return }
+        let light = SkinStyle.luma(surface) > 0.55
+        // Pressed in: on light plastic darker letters lit below; on dark, paler ones shadowed above.
+        drawText("POCKETPLAY", in: rect, font: UIFont.systemFont(ofSize: size, weight: .heavy),
+                 color: light ? Self.shade(surface, 0.6) : Self.shade(surface, 1.3),
+                 kern: 3.5, shadow: light ? (UIColor.white.withAlphaComponent(0.6), CGSize(width: 0, height: 1))
+                                          : (UIColor.black.withAlphaComponent(0.55), CGSize(width: 0, height: -1)))
+    }
+
+    // MARK: Clamshell controls
+
+    private func drawClamshellControls(_ ctx: CGContext, _ p: DSPalette) {
+        drawGlossyShoulder(ctx, layout.l, "L")
+        drawGlossyShoulder(ctx, layout.r, "R")
+        drawGlossyDPad(ctx, layout.dpad)
+        for (rect, letter, button) in [(layout.x, "X", GameButton.x), (layout.y, "Y", .y), (layout.a, "A", .a), (layout.b, "B", .b)] {
+            drawGlossyKey(ctx, rect, letter: letter, color: style.keyColor(button))
+        }
+        drawRoundKey(ctx, layout.menu, label: "MENU", fill: style.pill, outline: nil, glyph: "≡")
+        drawRoundKey(ctx, layout.select, label: "SELECT", fill: style.pill, outline: nil, glyph: nil)
+        drawRoundKey(ctx, layout.start, label: "START", fill: style.pill, outline: nil, glyph: nil)
+    }
+
+    private func drawGlossyShoulder(_ ctx: CGContext, _ rect: CGRect, _ label: String) {
+        guard !rect.isEmpty else { return }
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: min(rect.height / 2, 16))
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 3), blur: 5, color: UIColor.black.withAlphaComponent(0.4).cgColor)
+        Self.shade(style.shoulder, 0.7).setFill()
+        path.fill()
+        ctx.restoreGState()
+        ctx.saveGState()
+        path.addClip()
+        Self.linear(ctx, colors: [Self.shade(style.shoulder, 1.12), style.shoulder, Self.shade(style.shoulder, 0.78)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
+        // Sheen over the upper half.
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.28), UIColor.white.withAlphaComponent(0)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.midY))
+        ctx.restoreGState()
+        let rim = path.copy() as! UIBezierPath
+        rim.lineWidth = 1
+        UIColor.black.withAlphaComponent(0.25).setStroke()
+        rim.stroke()
+        let dark = SkinStyle.luma(style.shoulder) < 0.5
+        drawText(label, in: rect, size: 15, color: dark ? UIColor(white: 1, alpha: 0.85) : UIColor.black.withAlphaComponent(0.55),
+                 weight: .heavy, shadow: (dark ? UIColor.black.withAlphaComponent(0.4) : UIColor.white.withAlphaComponent(0.5),
+                                          CGSize(width: 0, height: 1)))
+    }
+
+    private func drawGlossyDPad(_ ctx: CGContext, _ rect: CGRect) {
+        guard !rect.isEmpty else { return }
+        let cross = Self.crossPath(rect, radius: 5)
+        // A shallow round socket under it.
+        UIColor.black.withAlphaComponent(0.14).setFill()
+        UIBezierPath(ovalIn: rect.insetBy(dx: -rect.width * 0.04, dy: -rect.height * 0.04)).fill()
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 6, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+        style.dpad.setFill()
+        cross.fill()
+        ctx.restoreGState()
+        ctx.saveGState()
+        cross.addClip()
+        Self.linear(ctx, colors: [Self.shade(style.dpad, 1.25), style.dpad, Self.shade(style.dpad, 0.7)],
+                    from: CGPoint(x: rect.midX, y: rect.minY), to: CGPoint(x: rect.midX, y: rect.maxY))
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.16), UIColor.white.withAlphaComponent(0)],
+                    from: CGPoint(x: rect.minX, y: rect.minY), to: CGPoint(x: rect.midX, y: rect.midY))
+        ctx.restoreGState()
+        let rim = cross.copy() as! UIBezierPath
+        rim.lineWidth = 1
+        UIColor.white.withAlphaComponent(0.12).setStroke()
+        rim.stroke()
+        drawTicks(rect, color: UIColor.white.withAlphaComponent(0.4), shadow: UIColor.black.withAlphaComponent(0.5), width: 2)
+        // A dimple in the middle.
+        let arm = rect.width / 3
+        let dimple = CGRect(x: rect.midX - arm * 0.22, y: rect.midY - arm * 0.22, width: arm * 0.44, height: arm * 0.44)
+        ctx.saveGState()
+        UIBezierPath(ovalIn: dimple).addClip()
+        Self.linear(ctx, colors: [Self.shade(style.dpad, 0.6), Self.shade(style.dpad, 1.15)],
+                    from: CGPoint(x: dimple.midX, y: dimple.minY), to: CGPoint(x: dimple.midX, y: dimple.maxY))
+        ctx.restoreGState()
+    }
+
+    /// A short line in the middle of each arm of a d-pad, pointing along it.
+    private func drawTicks(_ rect: CGRect, color: UIColor, shadow: UIColor?, width: CGFloat) {
+        let arm = rect.width / 3
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+            let from = CGPoint(x: c.x + dx * arm * 0.95, y: c.y + dy * arm * 0.95)
+            let to = CGPoint(x: c.x + dx * arm * 1.3, y: c.y + dy * arm * 1.3)
+            let line = UIBezierPath()
+            line.move(to: from)
+            line.addLine(to: to)
+            line.lineWidth = width
+            line.lineCapStyle = .round
+            if let shadow {
+                let under = line.copy() as! UIBezierPath
+                under.apply(CGAffineTransform(translationX: 0, y: -1))
+                shadow.setStroke()
+                under.stroke()
+            }
+            color.setStroke()
+            line.stroke()
+        }
+    }
+
+    /// A round, shiny key: shaded from light to dark, a soft sheen over its top half.
+    private func drawGlossyKey(_ ctx: CGContext, _ rect: CGRect, letter: String, color: UIColor) {
+        guard !rect.isEmpty else { return }
+        let circle = UIBezierPath(ovalIn: rect)
+        UIColor.black.withAlphaComponent(0.16).setFill()
+        UIBezierPath(ovalIn: rect.insetBy(dx: -3, dy: -3).offsetBy(dx: 0, dy: 1)).fill()
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 3), blur: 5, color: UIColor.black.withAlphaComponent(0.45).cgColor)
+        Self.shade(color, 0.65).setFill()
+        circle.fill()
+        ctx.restoreGState()
+        let face = rect.insetBy(dx: 1.2, dy: 1.2)
+        ctx.saveGState()
+        UIBezierPath(ovalIn: face).addClip()
+        Self.linear(ctx, colors: [Self.shade(color, 1.12), color, Self.shade(color, 0.74)],
+                    from: CGPoint(x: face.midX, y: face.minY), to: CGPoint(x: face.midX, y: face.maxY))
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.3), UIColor.white.withAlphaComponent(0)],
+                    from: CGPoint(x: face.midX, y: face.minY), to: CGPoint(x: face.midX, y: face.minY + face.height * 0.5))
+        ctx.restoreGState()
+        let dark = SkinStyle.luma(color) < 0.5
+        let text = style.faceKeys == nil && !dark ? style.keyText : (dark ? UIColor(white: 1, alpha: 0.88) : UIColor(white: 0.15, alpha: 0.85))
+        drawText(letter, in: rect, size: rect.width * 0.4, color: text, weight: .heavy,
+                 shadow: (dark ? UIColor.black.withAlphaComponent(0.5) : UIColor.white.withAlphaComponent(0.6),
+                          CGSize(width: 0, height: dark ? 1 : -1)))
+    }
+
+    /// A small round key with its name printed underneath. With an outline (the
+    /// compact pad) it's drawn flat and chunky; without, glossy.
+    private func drawRoundKey(_ ctx: CGContext, _ rect: CGRect, label: String, fill: UIColor, outline: UIColor?, glyph: String?) {
+        guard !rect.isEmpty else { return }
+        let circle = UIBezierPath(ovalIn: rect)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: outline == nil ? 2 : 1.5), blur: outline == nil ? 4 : 2,
+                      color: UIColor.black.withAlphaComponent(outline == nil ? 0.45 : 0.25).cgColor)
+        Self.shade(fill, 0.75).setFill()
+        circle.fill()
+        ctx.restoreGState()
+        ctx.saveGState()
+        circle.addClip()
+        Self.linear(ctx, colors: [Self.shade(fill, outline == nil ? 1.25 : 1.15), fill, Self.shade(fill, 0.85)],
+                    from: CGPoint(x: rect.midX, y: rect.minY), to: CGPoint(x: rect.midX, y: rect.maxY))
+        ctx.restoreGState()
+        let line = outline ?? UIColor.black.withAlphaComponent(0.35)
+        let ring = UIBezierPath(ovalIn: rect.insetBy(dx: outline == nil ? 0.5 : 1, dy: outline == nil ? 0.5 : 1))
+        ring.lineWidth = outline == nil ? 1 : 2
+        line.setStroke()
+        ring.stroke()
+        let ink = outline ?? (SkinStyle.luma(fill) < 0.5 ? UIColor(white: 1, alpha: 0.7) : UIColor(white: 0.1, alpha: 0.7))
+        if let glyph {
+            drawText(glyph, in: rect, size: rect.height * 0.5, color: ink, weight: .bold)
+        }
+        let printed = outline ?? style.label
+        drawText(label, in: CGRect(x: rect.midX - 40, y: rect.maxY + 2, width: 80, height: SkinLayout.dsKeyLabel - 2),
+                 font: UIFont.systemFont(ofSize: 8.5, weight: .heavy), color: printed, kern: 1)
+    }
+
+    // MARK: Compact shell
+
+    private func drawCompactShell(_ ctx: CGContext, _ p: DSPalette) {
+        // Matte: a soft vertical gradient, darker towards the bottom.
+        Self.linear(ctx, colors: [p.top, p.bottom], from: .zero, to: CGPoint(x: 0, y: bounds.height))
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(p.light ? 0.25 : 0.08), UIColor.white.withAlphaComponent(0)],
+                    from: .zero, to: CGPoint(x: 0, y: bounds.height * 0.35))
+
+        // The inset panel: a little darker than the shell, sunk in with a soft bevel.
+        let panel = layout.panel
+        guard !panel.isEmpty else { return }
+        let path = UIBezierPath(roundedRect: panel, cornerRadius: 16)
+        let lip = path.copy() as! UIBezierPath
+        lip.apply(CGAffineTransform(translationX: 0, y: 1.5))
+        UIColor.white.withAlphaComponent(p.light ? 0.7 : 0.22).setFill()
+        lip.fill()
+        ctx.saveGState()
+        path.addClip()
+        // The shell's own colour where the panel is, a shade darker.
+        let shellAt = { (y: CGFloat) in Self.mix(p.top, p.bottom, min(max(y / max(self.bounds.height, 1), 0), 1)) }
+        Self.linear(ctx, colors: [Self.shade(shellAt(panel.minY), 0.86), Self.shade(shellAt(panel.maxY), 0.9)],
+                    from: CGPoint(x: 0, y: panel.minY), to: CGPoint(x: 0, y: panel.maxY))
+        // Inner shadow under the top edge.
+        let surround = UIBezierPath(rect: panel.insetBy(dx: -20, dy: -20))
+        surround.append(path)
+        surround.usesEvenOddFillRule = true
+        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 5, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+        UIColor.black.setFill()
+        surround.fill()
+        ctx.restoreGState()
+
+        // Each screen in a thin dark frame.
+        for frame in [layout.upperBezel, layout.lowerBezel] where !frame.isEmpty {
+            let bezel = UIBezierPath(roundedRect: frame, cornerRadius: 5)
+            UIColor(white: 0.1, alpha: 1).setFill()
+            bezel.fill()
+            bezel.lineWidth = 1
+            p.outline.withAlphaComponent(0.6).setStroke()
+            bezel.stroke()
+        }
+    }
+
+    // MARK: Compact controls
+
+    private func drawCompactControls(_ ctx: CGContext, _ p: DSPalette) {
+        drawTab(ctx, layout.l, "L", leftSide: true, p)
+        drawTab(ctx, layout.r, "R", leftSide: false, p)
+        drawChunkyDPad(ctx, layout.dpad, p)
+        for (rect, letter) in [(layout.x, "X"), (layout.y, "Y"), (layout.a, "A"), (layout.b, "B")] {
+            drawChunkyKey(ctx, rect, letter: letter, p)
+        }
+        let small = Self.mix(p.fill, p.top, 0.35)
+        drawRoundKey(ctx, layout.menu, label: "MENU", fill: small, outline: p.outline, glyph: "≡")
+        drawRoundKey(ctx, layout.start, label: "START", fill: small, outline: p.outline, glyph: nil)
+        drawRoundKey(ctx, layout.select, label: "SELECT", fill: small, outline: p.outline, glyph: nil)
+    }
+
+    /// Fill, a soft highlight over the top, then a thick dark outline.
+    private func chunky(_ ctx: CGContext, _ path: UIBezierPath, _ rect: CGRect, _ p: DSPalette, lineWidth: CGFloat = 3) {
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 2.5), blur: 3, color: UIColor.black.withAlphaComponent(0.22).cgColor)
+        p.fill.setFill()
+        path.fill()
+        ctx.restoreGState()
+        ctx.saveGState()
+        path.addClip()
+        Self.linear(ctx, colors: [Self.shade(p.fill, 1.12), p.fill, Self.shade(p.fill, 0.88)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.4), UIColor.white.withAlphaComponent(0)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.minY + rect.height * 0.42))
+        ctx.restoreGState()
+        path.lineWidth = lineWidth
+        path.lineJoinStyle = .round
+        p.outline.setStroke()
+        path.stroke()
+    }
+
+    /// L or R: a tab under the panel's corner, its outer corner rounded, its inner one square.
+    private func drawTab(_ ctx: CGContext, _ rect: CGRect, _ label: String, leftSide: Bool, _ p: DSPalette) {
+        guard !rect.isEmpty else { return }
+        let round = min(rect.height * 0.6, 16)
+        let path = Self.roundedPath(rect.insetBy(dx: 1.5, dy: 1.5), tl: 0, tr: 0,
+                                    br: leftSide ? 3 : round, bl: leftSide ? round : 3)
+        chunky(ctx, path, rect, p)
+        drawText(label, in: rect.offsetBy(dx: 0, dy: 0.5), size: min(rect.height * 0.55, 16), color: p.outline, weight: .heavy)
+    }
+
+    private func drawChunkyDPad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette) {
+        guard !rect.isEmpty else { return }
+        let cross = Self.crossPath(rect.insetBy(dx: 1.5, dy: 1.5), radius: 7)
+        chunky(ctx, cross, rect, p, lineWidth: 3.5)
+        drawTicks(rect, color: p.outline.withAlphaComponent(0.8), shadow: nil, width: 3)
+        let arm = rect.width / 3
+        let centre = CGRect(x: rect.midX - arm * 0.17, y: rect.midY - arm * 0.17, width: arm * 0.34, height: arm * 0.34)
+        p.outline.withAlphaComponent(0.25).setFill()
+        UIBezierPath(ovalIn: centre).fill()
+    }
+
+    private func drawChunkyKey(_ ctx: CGContext, _ rect: CGRect, letter: String, _ p: DSPalette) {
+        guard !rect.isEmpty else { return }
+        chunky(ctx, UIBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5)), rect, p)
+        drawText(letter, in: rect, size: rect.width * 0.42, color: p.outline, weight: .heavy)
+    }
+}

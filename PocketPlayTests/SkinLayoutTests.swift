@@ -82,7 +82,8 @@ final class SkinLayoutTests: XCTestCase {
 
     func testClosedLandscapeMenuAndHomeTopRight() {
         for insets in [closedCameraLeft, closedCameraRight] {
-            for platform in GamePlatform.allCases {
+            // The DS skin has its own row of Menu, Start and Select (DSLayoutTests).
+            for platform in GamePlatform.allCases where platform != .nds {
                 let l = SkinLayout(size: closedSize, insets: insets, platform: platform)
                 XCTAssertGreaterThan(l.menu.minX, closedSize.width * 0.75, "\(platform) menu on the right")
                 XCTAssertLessThan(l.menu.maxY, closedSize.height * 0.2, "\(platform) menu at the top")

@@ -16,13 +16,13 @@ final class ScreenRendererTests: XCTestCase {
 
     /// Renders at 10 output pixels per game pixel and returns BGRA bytes.
     private func render(_ renderer: ScreenRenderer, _ filter: ScreenFilter, _ platform: GamePlatform,
-                        width: Int, height: Int) throws -> [UInt8] {
+                        width: Int, height: Int, parts: [ScreenPart] = []) throws -> [UInt8] {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: renderer.pixelFormat, width: width * 10, height: height * 10, mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = .shared
         let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: descriptor))
-        renderer.render(into: target, filter: filter, platform: platform)
+        renderer.render(into: target, filter: filter, platform: platform, parts: parts)
         var out = [UInt8](repeating: 0, count: target.width * target.height * 4)
         target.getBytes(&out, bytesPerRow: target.width * 4,
                         from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0)
@@ -64,6 +64,22 @@ final class ScreenRendererTests: XCTestCase {
             XCTAssertLessThan(c.r, 255, "\(platform)")
             XCTAssertGreaterThan(c.g, 0, "\(platform)")   // red bleeds into green on the real screens
             XCTAssertGreaterThan(c.r, c.g * 2, "\(platform)")
+        }
+    }
+
+    /// The DS skins draw the two screens apart: the top half of the frame into one
+    /// place and the bottom half into another, with black between.
+    func testPartsDrawEachHalfInItsOwnPlace() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        // 1 x 2 frame: red on top, blue below. Output 10 x 20: side by side, 4 wide each.
+        renderer.upload(frame([(255, 0, 0), (0, 0, 255)], width: 1, height: 2))
+        let parts = [ScreenPart(source: CGRect(x: 0, y: 0, width: 1, height: 0.5), frame: CGRect(x: 0, y: 0, width: 4, height: 20)),
+                     ScreenPart(source: CGRect(x: 0, y: 0.5, width: 1, height: 0.5), frame: CGRect(x: 6, y: 0, width: 4, height: 20))]
+        let out = try render(renderer, .none, .nds, width: 1, height: 2, parts: parts)
+        for y in [0, 10, 19] {
+            XCTAssertTrue(pixel(out, x: 1, y: y, width: 10) == (255, 0, 0), "top screen on the left at row \(y)")
+            XCTAssertTrue(pixel(out, x: 5, y: y, width: 10) == (0, 0, 0), "black between at row \(y)")
+            XCTAssertTrue(pixel(out, x: 8, y: y, width: 10) == (0, 0, 255), "touch screen on the right at row \(y)")
         }
     }
 }
