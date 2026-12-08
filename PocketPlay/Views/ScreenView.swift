@@ -378,7 +378,7 @@ final class ScreenRenderer {
         case .gbc: correction = 1
         case .gba: correction = 2
         case .snes: correction = 0    // a TV picture: nothing to correct
-        case .nds: correction = 0     // backlit screens: shown as the game draws them
+        case .nds, .n3ds: correction = 0     // backlit screens: shown as the game draws them
         }
         var params = Params(
             sourceSize: SIMD2(Float(current.width), Float(current.height)),

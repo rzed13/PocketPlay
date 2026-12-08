@@ -11,6 +11,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
     case sameboy
     case bsnes
     case melonDS
+    case azahar
 
     var id: String { rawValue }
 
@@ -20,6 +21,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         case .sameboy: return EmuCoreSameBoy
         case .bsnes: return EmuCoreBSNES
         case .melonDS: return EmuCoreMelonDS
+        case .azahar: return EmuCoreAzahar
         }
     }
 
@@ -28,6 +30,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         case EmuCoreSameBoy: self = .sameboy
         case EmuCoreBSNES: self = .bsnes
         case EmuCoreMelonDS: self = .melonDS
+        case EmuCoreAzahar: self = .azahar
         default: self = .mgba
         }
     }
@@ -45,6 +48,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         case .sameboy: return [.gb, .gbc]
         case .bsnes: return [.snes]
         case .melonDS: return [.nds]
+        case .azahar: return [.n3ds]
         }
     }
 

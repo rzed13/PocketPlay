@@ -1,0 +1,305 @@
+PocketPlay changes to Azahar 2127.1 (GPL-3.0-or-later), applied by scripts/build-azahar.sh.
+- CITRA_NO_JIT: build without dynarmic and the shader JIT (iOS allows no JIT).
+- apple_utils.mm builds for iOS.
+- AudioCore::external_sink_factory: the app takes the audio.
+- Vulkan::present_to_window: the app reads frames back instead of presenting.
+- CITRA_STATIC_MOLTENVK: MoltenVK is linked in, not loaded from a file.
+
+--- a/externals/CMakeLists.txt
++++ b/externals/CMakeLists.txt
+@@ -114,7 +114,7 @@
+ endif()
+ 
+ # Dynarmic
+-if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
++if (("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE) AND NOT CITRA_NO_JIT)
+     if(USE_SYSTEM_DYNARMIC)
+         find_package(dynarmic REQUIRED)
+         add_library(dynarmic INTERFACE)
+@@ -132,6 +132,11 @@
+     endif()
+ endif()
+ 
++# Without dynarmic, its copy of robin-map is still needed.
++if (CITRA_NO_JIT AND NOT TARGET tsl::robin_map)
++    add_subdirectory(dynarmic/externals/robin-map EXCLUDE_FROM_ALL)
++endif()
++
+ # getopt
+ if (MSVC)
+     add_subdirectory(getopt EXCLUDE_FROM_ALL)
+--- a/src/audio_core/sink_details.cpp
++++ b/src/audio_core/sink_details.cpp
+@@ -23,6 +23,9 @@
+ #include "common/logging/log.h"
+ 
+ namespace AudioCore {
++
++std::unique_ptr<Sink> (*external_sink_factory)() = nullptr;
++
+ namespace {
+ // sink_details is ordered in terms of desirability, with the best choice at the top.
+ constexpr std::array sink_details = {
+@@ -56,6 +59,9 @@
+ #endif
+     SinkDetails{SinkType::Null, "None",
+                 [](std::string_view device_id) -> std::unique_ptr<Sink> {
++                    if (external_sink_factory) {
++                        return external_sink_factory();
++                    }
+                     return std::make_unique<NullSink>(device_id);
+                 },
+                 [] { return std::vector<std::string>{"None"}; }},
+--- a/src/audio_core/sink_details.h
++++ b/src/audio_core/sink_details.h
+@@ -45,4 +45,7 @@
+ /// Gets the details of an sink type.
+ const SinkDetails& GetSinkDetails(SinkType input_type);
+ 
++/// PocketPlay: when set, the "None" sink type makes this instead, so an app can take the audio.
++extern std::unique_ptr<Sink> (*external_sink_factory)();
++
+ } // namespace AudioCore
+--- a/src/common/apple_utils.mm
++++ b/src/common/apple_utils.mm
+@@ -2,13 +2,21 @@
+ // Licensed under GPLv2 or any later version
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#import <UIKit/UIKit.h>
++#else
+ #import <Cocoa/Cocoa.h>
++#endif
+ #import <CoreGraphics/CoreGraphics.h>
+ #import <Foundation/Foundation.h>
+ 
+ namespace AppleUtils {
+ 
+ float GetRefreshRate() { // TODO: How does this handle multi-monitor? -OS
++#if TARGET_OS_IPHONE
++    return 60; // The 3DS runs at about 60 Hz; the phone's own display handles the rest.
++#else
+     NSScreen* screen = [NSScreen mainScreen];
+     if (screen) {
+         NSDictionary* screenInfo = [screen deviceDescription];
+@@ -23,6 +31,7 @@
+     }
+ 
+     return 60; // Something went wrong, so just return a generic value
++#endif
+ }
+ 
+ int IsLowPowerModeEnabled() {
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -551,8 +551,15 @@
+     target_include_directories(citra_core PRIVATE ${FFMPEG_INCLUDE_DIRS})
+ endif()
+ 
+-if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
++if (CITRA_NO_JIT)
++    target_compile_definitions(citra_core PUBLIC CITRA_NO_JIT)
++    # The instruction timings are shared with FastInterp.
+     target_sources(citra_core PRIVATE
++        arm/dynarmic/arm_tick_counts.cpp
++        arm/dynarmic/arm_tick_counts.h
++    )
++elseif ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
++    target_sources(citra_core PRIVATE
+         arm/dynarmic/arm_dynarmic.cpp
+         arm/dynarmic/arm_dynarmic.h
+         arm/dynarmic/arm_dynarmic_cp15.cpp
+--- a/src/core/arm/exclusive_monitor.cpp
++++ b/src/core/arm/exclusive_monitor.cpp
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "common/arch.h"
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+ #include "core/arm/dynarmic/arm_exclusive_monitor.h"
+ #endif
+ #include "common/settings.h"
+@@ -15,7 +15,7 @@
+ 
+ std::unique_ptr<Core::ExclusiveMonitor> MakeExclusiveMonitor(Memory::MemorySystem& memory,
+                                                              std::size_t num_cores) {
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+     if (Settings::values.use_cpu_jit) {
+         return std::make_unique<Core::DynarmicExclusiveMonitor>(memory, num_cores);
+     }
+--- a/src/core/core.cpp
++++ b/src/core/core.cpp
+@@ -19,7 +19,7 @@
+ #include "core/hle/service/cam/cam.h"
+ #include "core/hle/service/hid/hid.h"
+ #include "core/hle/service/ir/ir_user.h"
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+ #include "core/arm/dynarmic/arm_dynarmic.h"
+ #endif
+ #include "core/arm/dyncom/arm_dyncom.h"
+@@ -622,7 +622,7 @@
+     exclusive_monitor = MakeExclusiveMonitor(*memory, num_cores);
+     cpu_cores.reserve(num_cores);
+     if (Settings::values.use_cpu_jit) {
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+         for (u32 i = 0; i < num_cores; ++i) {
+             cpu_cores.push_back(std::make_shared<ARM_Dynarmic>(
+                 *this, *memory, i, timing->GetTimer(i), *exclusive_monitor));
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -221,10 +221,17 @@
+     target_link_libraries(video_core PUBLIC xbyak)
+ endif()
+ 
+-if ("arm64" IN_LIST ARCHITECTURE)
++if (CITRA_NO_JIT)
++    target_compile_definitions(video_core PUBLIC CITRA_NO_JIT)
++elseif ("arm64" IN_LIST ARCHITECTURE)
+     target_link_libraries(video_core PUBLIC oaknut)
+ endif()
+ 
++# MoltenVK linked statically into the app, instead of loaded as a library.
++if (CITRA_STATIC_MOLTENVK)
++    target_compile_definitions(video_core PRIVATE CITRA_STATIC_MOLTENVK)
++endif()
++
+ if (CITRA_USE_PRECOMPILED_HEADERS)
+     target_precompile_headers(video_core PRIVATE precompiled_headers.h)
+ endif()
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -36,6 +36,9 @@
+ 
+ namespace Vulkan {
+ 
++bool present_to_window = true;
++
++
+ struct ScreenRectVertex {
+     ScreenRectVertex() = default;
+     ScreenRectVertex(float x, float y, float u, float v)
+@@ -1147,7 +1150,9 @@
+     PrepareRendertarget();
+     RenderScreenshot();
+     isSecondaryWindow = false;
+-    RenderToWindow(main_present_window, layout, false);
++    if (present_to_window) {
++        RenderToWindow(main_present_window, layout, false);
++    }
+ #ifndef ANDROID
+     if (Settings::values.layout_option.GetValue() == Settings::LayoutOption::SeparateWindows) {
+         ASSERT(secondary_window);
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.h
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.h
+@@ -39,6 +39,10 @@
+ 
+ namespace Vulkan {
+ 
++/// PocketPlay: false when the app reads each frame back (RequestScreenshot) and shows it itself.
++extern bool present_to_window;
++
++
+ struct TextureInfo {
+     u32 width;
+     u32 height;
+--- a/src/video_core/renderer_vulkan/vk_platform.cpp
++++ b/src/video_core/renderer_vulkan/vk_platform.cpp
+@@ -25,6 +25,11 @@
+ #include "core/frontend/emu_window.h"
+ #include "video_core/renderer_vulkan/vk_platform.h"
+ 
++#ifdef CITRA_STATIC_MOLTENVK
++// MoltenVK is linked into the app (iOS apps can't load their own dylibs from a path).
++extern "C" PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char* name);
++#endif
++
+ namespace Vulkan {
+ 
+ namespace {
+@@ -288,12 +293,16 @@
+ vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
+                                   Frontend::WindowSystemType window_type, bool enable_validation,
+                                   bool dump_command_buffers) {
++#ifdef CITRA_STATIC_MOLTENVK
++    const PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = &::vkGetInstanceProcAddr;
++#else
+     if (!library.IsLoaded()) {
+         throw std::runtime_error("Failed to load Vulkan driver library");
+     }
+ 
+     const auto vkGetInstanceProcAddr =
+         library.GetSymbol<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
++#endif
+     if (!vkGetInstanceProcAddr) {
+         throw std::runtime_error("Failed GetSymbol vkGetInstanceProcAddr");
+     }
+--- a/src/video_core/shader/shader.cpp
++++ b/src/video_core/shader/shader.cpp
+@@ -4,7 +4,7 @@
+ 
+ #include "common/arch.h"
+ #include "video_core/shader/shader_interpreter.h"
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+ #include "video_core/shader/shader_jit.h"
+ #endif
+ #include "video_core/shader/shader.h"
+@@ -12,7 +12,7 @@
+ namespace Pica {
+ 
+ std::unique_ptr<ShaderEngine> CreateEngine(bool use_jit) {
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+     if (use_jit) {
+         return std::make_unique<Shader::JitEngine>();
+     }
+--- a/src/video_core/shader/shader_jit.cpp
++++ b/src/video_core/shader/shader_jit.cpp
+@@ -3,7 +3,7 @@
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
+ #include "common/arch.h"
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+ 
+ #include "common/assert.h"
+ #include "common/hash.h"
+--- a/src/video_core/shader/shader_jit.h
++++ b/src/video_core/shader/shader_jit.h
+@@ -5,7 +5,7 @@
+ #pragma once
+ 
+ #include "common/arch.h"
+-#if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
++#if (CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)) && !defined(CITRA_NO_JIT)
+ 
+ #include <memory>
+ #include <unordered_map>
+--- a/src/video_core/shader/shader_jit_a64_compiler.cpp
++++ b/src/video_core/shader/shader_jit_a64_compiler.cpp
+@@ -3,7 +3,7 @@
+ // Refer to the misc/licenses/gplv2.txt file included.
+ 
+ #include "common/arch.h"
+-#if CITRA_ARCH(arm64)
++#if CITRA_ARCH(arm64) && !defined(CITRA_NO_JIT)
+ 
+ #include <algorithm>
+ #include <bit>
+--- a/src/video_core/shader/shader_jit_a64_compiler.h
++++ b/src/video_core/shader/shader_jit_a64_compiler.h
+@@ -5,7 +5,7 @@
+ #pragma once
+ 
+ #include "common/arch.h"
+-#if CITRA_ARCH(arm64)
++#if CITRA_ARCH(arm64) && !defined(CITRA_NO_JIT)
+ 
+ #include <array>
+ #include <bitset>

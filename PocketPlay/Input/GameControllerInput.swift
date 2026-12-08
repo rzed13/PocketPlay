@@ -21,6 +21,8 @@ final class GameControllerInput: ObservableObject {
     private nonisolated(unsafe) var input: InputState
     /// The game has X and Y buttons (SNES, DS, 3DS).
     nonisolated(unsafe) var fourFaceButtons = false
+    /// The game has a circle pad (3DS): the left stick drives it instead of the d-pad.
+    nonisolated(unsafe) var analogStick = false
     private var observers: [NSObjectProtocol] = []
 
     /// Mappings and last-held actions, read on the controller callback queue.
@@ -81,7 +83,14 @@ final class GameControllerInput: ObservableObject {
         // The Menu button reports through its own handler on some controllers.
         pad.buttonMenu.pressedChangedHandler = nil
         pad.valueChangedHandler = { [weak self] pad, _ in
-            self?.update(ControllerInputs.pressed(on: pad), kind: kind, id: id, source: .controller)
+            guard let self else { return }
+            var pressed = ControllerInputs.pressed(on: pad)
+            if self.analogStick {
+                let stick = pad.leftThumbstick
+                self.input.setAnalog(SIMD2(stick.xAxis.value, stick.yAxis.value), source: .controller)
+                pressed.subtract(["leftStick.up", "leftStick.down", "leftStick.left", "leftStick.right"])
+            }
+            self.update(pressed, kind: kind, id: id, source: .controller)
         }
     }
 

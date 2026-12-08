@@ -92,6 +92,7 @@ final class EmulatorSession: ObservableObject {
         let messageLength = 256
         var message = [CChar](repeating: 0, count: messageLength)
         if game.platform == .nds { DSOnline.applyToNextGame() }
+        if game.platform == .n3ds { emu_set_3ds_options(Self.n3dsDataFolder.path) }
         guard let core = emu_create_with_core(requested.kind, romURL.path, saveURL.path,
                                               EmulationCore.bootROMFolder?.path,
                                               UInt32(AudioOutput.defaultSampleRate),
@@ -106,6 +107,14 @@ final class EmulatorSession: ObservableObject {
     deinit {
         stop()
         emu_destroy(core)
+    }
+
+    /// The 3DS's emulated SD card and system data, shared by all 3DS games.
+    /// Each game's own save is also kept as one file beside the other systems'
+    /// saves (the core packs it there), so backups and sync treat it the same.
+    static var n3dsDataFolder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("3DS", isDirectory: true)
     }
 
     var videoSize: CGSize {
@@ -200,6 +209,8 @@ final class EmulatorSession: ObservableObject {
             let multiplier = speedLock.locked { speedMultiplier }
             let keys = input.currentMask
             emu_set_keys(core, keys)
+            let stick = input.analog
+            emu_set_analog(core, stick.x, stick.y)
             if let touch = input.touchPoint {
                 emu_touch(core, Int32(touch.x), Int32(touch.y))
             } else {

@@ -36,9 +36,10 @@ targets:
         type: folder
         buildPhase: resources
       - path: EmuCore
-        # EmuCore/snes and EmuCore/nds are built into Vendor/bsnes.xcframework and
-        # Vendor/melonDS.xcframework by scripts/build-bsnes.sh and build-melonds.sh.
-        excludes: ["include/module.modulemap", "snes/**", "nds/**"]
+        # EmuCore/snes, EmuCore/nds and EmuCore/n3ds are built into Vendor/bsnes.xcframework,
+        # Vendor/melonDS.xcframework and Vendor/Azahar.xcframework by scripts/build-bsnes.sh,
+        # build-melonds.sh and build-azahar.sh.
+        excludes: ["include/module.modulemap", "snes/**", "nds/**", "n3ds/**"]
     dependencies:
       - framework: Vendor/mGBA.xcframework
         embed: false
@@ -48,6 +49,13 @@ targets:
         embed: false
       - framework: Vendor/melonDS.xcframework
         embed: false
+      - framework: Vendor/Azahar.xcframework
+        embed: false
+      # Azahar draws with Vulkan through MoltenVK, which runs on Metal.
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: IOSurface.framework
+      - sdk: libz.tbd
       # libslirp (DS Wi-Fi) reads the device's DNS servers.
       - sdk: libresolv.tbd
       - sdk: libc++.tbd
@@ -82,6 +90,10 @@ targets:
     platform: iOS
     sources:
       - path: PocketPlayTests
+        excludes: ["Fixtures/**"]
+      # The 3DS test program (built from Fixtures/3ds/smoke.c by make-smoke.py).
+      - path: "PocketPlayTests/Fixtures/3ds/PocketPlay Smoke.3dsx"
+        buildPhase: resources
     dependencies:
       - target: PocketPlay
     settings:

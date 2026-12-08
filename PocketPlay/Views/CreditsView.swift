@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Who made PocketPlay, and the open-source software it includes.
 struct CreditsView: View {
-    enum Entry: Hashable { case emulationCore, sameBoy, bsnes, melonDS }
+    enum Entry: Hashable { case emulationCore, sameBoy, bsnes, melonDS, azahar }
     /// A section to scroll to when the screen opens, e.g. from a core's details.
     var focus: Entry?
 
@@ -25,6 +25,10 @@ struct CreditsView: View {
 
     // Keep in sync with BSNES_COMMIT in scripts/setup.sh.
     static let bsnesSourceURL = URL(string: "https://github.com/bsnes-emu/bsnes/tree/4412031b8afb4f6b5d983ba1b72822dd9cdd3962")!
+    static var azaharSourceURL: URL {
+        URL(string: "https://github.com/azahar-emu/azahar/tree/\(EmulationCore.azahar.version)")!
+    }
+
     static var melonDSSourceURL: URL {
         URL(string: "https://github.com/melonDS-emu/melonDS/tree/\(EmulationCore.melonDS.version)")!
     }
@@ -103,6 +107,20 @@ struct CreditsView: View {
                     .font(.subheadline)
             }
             .id(Entry.melonDS)
+            Section("3DS Core") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Azahar \(EmulationCore.azahar.version)").font(.headline)
+                    Text("Copyright © 2014-2026 the Citra and Azahar Emulator Projects. Licensed under the GNU General Public License v3 or later. Uses MoltenVK (Apache 2.0, The Brenwill Workshop and Khronos Group) and the libraries listed in its license notes.")
+                        .font(.subheadline)
+                }
+                Link("Source code for this version", destination: Self.azaharSourceURL)
+                NavigationLink("Azahar license notes") {
+                    LicenseTextView(title: "Azahar", file: "Azahar-NOTICES")
+                }
+                Text("PocketPlay's changes to Azahar are in scripts/patches in the PocketPlay source. No console keys, system files or firmware are included.")
+                    .font(.subheadline)
+            }
+            .id(Entry.azahar)
             Section("Components Included With mGBA") {
                 NavigationLink("inih, by Ben Hoyt (BSD 3-Clause)") {
                     LicenseTextView(title: "inih", file: "inih-LICENSE")

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 rzed13
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# One-time setup: fetches the pinned mGBA, SameBoy, bsnes and melonDS sources and
+# One-time setup: fetches the pinned mGBA, SameBoy, bsnes, melonDS and Azahar sources and
 # checks for build tools.
 set -euo pipefail
 
@@ -13,6 +13,8 @@ SAMEBOY_TAG="v1.0.5"
 # bsnes has no recent release tags; this is master on 2026-12-02.
 BSNES_COMMIT="4412031b8afb4f6b5d983ba1b72822dd9cdd3962"
 MELONDS_TAG="1.1"    # Keep in sync with CreditsView.swift
+AZAHAR_TAG="2127.1"
+AZAHAR_SHA256="09e50e7a9e4ed843cb3425cc484b65209d61e5ffd22d68577ce07707580adca5"
 
 for tool in cmake xcodegen git; do
     if ! command -v "$tool" >/dev/null; then
@@ -83,4 +85,21 @@ if [ ! -f "$ROOT/Vendor/melonDS/src/NDS.cpp" ]; then
     rm -rf "$tmp"
 fi
 
-echo "Setup done. Next: ./scripts/build-mgba.sh, ./scripts/build-sameboy.sh, ./scripts/build-bsnes.sh and ./scripts/build-melonds.sh"
+# Azahar (GPL-3.0-or-later), the 3DS core: its release's full source, with the
+# libraries it builds in (each under its own licence). scripts/build-azahar.sh
+# patches it (scripts/patches) and builds it without its JIT. MoltenVK is
+# downloaded by Azahar's own build from KhronosGroup's release.
+if [ ! -f "$ROOT/Vendor/azahar/src/core/core.cpp" ]; then
+    echo "==> Fetching Azahar $AZAHAR_TAG"
+    tmp="$(mktemp -d)"
+    file="azahar-unified-source-$AZAHAR_TAG.tar.xz"
+    curl -fL --retry 3 -o "$tmp/$file" \
+        "https://github.com/azahar-emu/azahar/releases/download/$AZAHAR_TAG/$file"
+    echo "$AZAHAR_SHA256  $tmp/$file" | shasum -a 256 -c - >/dev/null \
+        || { echo "Azahar download doesn't match its checksum" >&2; exit 1; }
+    mkdir -p "$ROOT/Vendor/azahar"
+    tar -xJf "$tmp/$file" -C "$ROOT/Vendor/azahar" --strip-components 1
+    rm -rf "$tmp"
+fi
+
+echo "Setup done. Next: ./scripts/build-mgba.sh, ./scripts/build-sameboy.sh, ./scripts/build-bsnes.sh, ./scripts/build-melonds.sh and ./scripts/build-azahar.sh"

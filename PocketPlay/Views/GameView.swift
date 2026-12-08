@@ -228,6 +228,7 @@ struct GameView: View {
     private func attach(_ current: RunningGame.Current) {
         detectedPlatform = current.platform
         controllers.fourFaceButtons = current.platform.hasFourFaceButtons
+        controllers.analogStick = current.platform.hasCirclePad
         controllers.retarget(to: current.session.input)
         controllers.onMenuPressed = { openMenu() }
         controllers.onFastForwardPressed = { toggleFastForward() }
@@ -248,6 +249,7 @@ struct GameView: View {
                                               core: CoreSetting.core(for: platform ?? game.platform))
             let states = SaveStateStore(folder: library.statesFolder(for: game))
             controllers.fourFaceButtons = (platform ?? game.platform).hasFourFaceButtons
+            controllers.analogStick = (platform ?? game.platform).hasCirclePad
             controllers.retarget(to: session.input)
             controllers.onMenuPressed = { openMenu() }
             controllers.onFastForwardPressed = { toggleFastForward() }

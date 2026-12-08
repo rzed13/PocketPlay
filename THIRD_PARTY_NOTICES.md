@@ -73,6 +73,35 @@ terms. Every licence below is compatible with GPL-3.0-or-later.
   **tiny-AES-c**, The Unlicense;
   **blip_buf**, © 2003-2009 Shay Green, LGPL 2.1 or later.
 
+### Azahar 2127.1 (3DS core)
+- Copyright © 2014-2026 the Citra Emulator Project and the Azahar Emulator Project
+- Licence: GNU General Public License v3 or later (some files GPL v2 or later),
+  full text in `PocketPlay/Resources/GPL-3.0.txt`. The notices of everything
+  built into it are in `PocketPlay/Resources/Azahar-NOTICES.txt`, shown under
+  Settings > Credits.
+- Source: https://github.com/azahar-emu/azahar/releases/tag/2127.1
+  (`azahar-unified-source-2127.1.tar.xz`, downloaded and checked by `scripts/setup.sh`).
+- Built by `scripts/build-azahar.sh` with PocketPlay's changes in
+  `scripts/patches/azahar-2127.1.patch`: the JITs (dynarmic and the shader JIT)
+  are left out so the FastInterp interpreter runs, sound goes to the app, and
+  frames are read back instead of shown in a window. PocketPlay's frontend for
+  it is `EmuCore/n3ds/EmuCore3DS.mm`.
+- No console keys, system files or firmware are downloaded or bundled
+  (`ENABLE_BUILTIN_KEYBLOB=OFF`), so only games that aren't encrypted open.
+- Built in as part of Azahar (texts in `Azahar-NOTICES.txt`):
+  **MoltenVK**, © The Brenwill Workshop and the Khronos Group, Apache 2.0
+  (downloaded from KhronosGroup's release by Azahar's build);
+  **Boost**, Boost Software License; **Crypto++**, Boost Software License;
+  **LibreSSL**, OpenSSL and ISC licences; **FAAD2**, © Nero AG, GPL v2 or later;
+  **Teakra**, MIT; **ENet**, MIT; **{fmt}**, MIT; **microtar**, MIT;
+  **lodepng**, zlib; **SoundTouch**, LGPL 2.1; **xxHash**, BSD 2-Clause;
+  **Zstandard**, BSD 3-Clause; **sirit**, BSD 3-Clause; **glslang**, BSD 3-Clause
+  and others; **SPIRV-Tools**, Apache 2.0; **SPIRV-Headers**, MIT;
+  **Vulkan-Headers**, Apache 2.0; **Vulkan Memory Allocator**, MIT;
+  **nihstro**, BSD 3-Clause; **libyuv**, BSD 3-Clause; **dds-ktx**, BSD 2-Clause;
+  **inih**, BSD 3-Clause; **JSON for Modern C++**, MIT; **cpp-httplib**, MIT;
+  and open-source replacements for the system font and word list.
+
 ### Components built in as part of mGBA
 - **inih**, Copyright © 2009 Ben Hoyt. BSD 3-Clause licence, full text in
   `PocketPlay/Resources/inih-LICENSE.txt`.

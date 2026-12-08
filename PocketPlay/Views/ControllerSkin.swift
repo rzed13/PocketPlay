@@ -13,7 +13,9 @@ import UIKit
 //   pad:     a two-handled home-console pad in pale grey, the d-pad and a
 //            diamond of four coloured keys in round lobes (SNES games)
 //   clamshell: a graphite folding handheld with two stacked screens, the
-//            lower one touch-sensitive, a diamond of four keys and L/R (DS games)
+//            lower one touch-sensitive, a diamond of four keys and L/R (DS games);
+//            in deep blue with a wide top screen and a circle pad above the
+//            d-pad for 3DS games
 // They echo the shapes and colours of the era's handhelds but use our own
 // name and no console maker's logos or wording.
 //
@@ -124,6 +126,18 @@ struct SkinStyle {
             label = rgb(1, 1, 1, 0.7)
             led = rgb(0.30, 0.85, 0.40)
             speaker = rgb(0.12, 0.12, 0.14)
+        case .n3ds:
+            // The same folding shape in a deep metallic blue, with silver keys.
+            kind = .clamshell
+            bodyTop = rgb(0.16, 0.22, 0.38); bodyBottom = rgb(0.10, 0.14, 0.26)
+            bezel = rgb(0.06, 0.06, 0.08)
+            dpad = rgb(0.12, 0.13, 0.16)
+            key = rgb(0.84, 0.86, 0.90); keyText = rgb(0.16, 0.20, 0.32, 0.9)
+            pill = rgb(0.12, 0.13, 0.16); shoulder = rgb(0.58, 0.62, 0.70)
+            label = rgb(1, 1, 1, 0.7)
+            led = rgb(0.30, 0.65, 0.95)
+            speaker = rgb(0.07, 0.09, 0.15)
+            accentOverride = rgb(0.38, 0.58, 0.92)
         }
     }
 }
@@ -169,8 +183,13 @@ struct SkinLayout {
     var led: CGRect = .zero
     var stripes: CGRect = .zero
     var hasShoulders = false
-    /// Two stacked screens (DS), the lower one taking touches.
+    /// Two stacked screens (DS, 3DS), the lower one taking touches.
     var hasTouchScreen = false
+    /// The touch screen within the picture (fractions of its size), and its pixels.
+    var touchArea = CGRect(x: 0, y: 0.5, width: 1, height: 0.5)
+    var touchPixels = CGSize(width: 256, height: 192)
+    /// The 3DS's analog circle pad, above the d-pad; empty otherwise.
+    var circlePad: CGRect = .zero
     /// Full-screen landscape: the game fills the display and see-through controls float over it.
     var overlay = false
     /// Presses A and B together (full-screen landscape).
@@ -193,19 +212,42 @@ struct SkinLayout {
 
     var landscape: Bool { mode == .landscape }
 
-    /// The lower of the two stacked screens (DS), which takes touches; empty otherwise.
+    /// The lower of the two stacked screens (DS, 3DS), which takes touches; empty otherwise.
     var touchScreen: CGRect {
         guard hasTouchScreen, !screen.isEmpty else { return .zero }
-        return CGRect(x: screen.minX, y: screen.midY, width: screen.width, height: screen.height / 2)
+        return CGRect(x: screen.minX + touchArea.minX * screen.width, y: screen.minY + touchArea.minY * screen.height,
+                      width: touchArea.width * screen.width, height: touchArea.height * screen.height)
     }
 
-    /// Where a point on the touch screen lands in its 256 x 192 pixels, or nil off it.
+    /// Where a point on the touch screen lands in its pixels (256 x 192 on DS,
+    /// 320 x 240 on 3DS), or nil off it.
     func touchScreenPixel(at point: CGPoint) -> (x: Int, y: Int)? {
         let rect = touchScreen
         guard !rect.isEmpty, rect.contains(point) else { return nil }
-        let x = Int((point.x - rect.minX) / rect.width * 256)
-        let y = Int((point.y - rect.minY) / rect.height * 192)
-        return (min(max(x, 0), 255), min(max(y, 0), 191))
+        let w = Int(touchPixels.width), h = Int(touchPixels.height)
+        let x = Int((point.x - rect.minX) / rect.width * touchPixels.width)
+        let y = Int((point.y - rect.minY) / rect.height * touchPixels.height)
+        return (min(max(x, 0), w - 1), min(max(y, 0), h - 1))
+    }
+
+    /// Where the circle pad is pushed: -1...1 on each axis, up positive.
+    func circlePadValue(at point: CGPoint) -> SIMD2<Float> {
+        guard !circlePad.isEmpty else { return .zero }
+        let radius = circlePad.width * 0.42
+        var dx = (point.x - circlePad.midX) / radius, dy = (circlePad.midY - point.y) / radius
+        let length = hypot(dx, dy)
+        if length < 0.12 { return .zero }   // a small dead zone at rest
+        if length > 1 { dx /= length; dy /= length }
+        return SIMD2(Float(dx), Float(dy))
+    }
+
+    /// The 3DS's left side: the circle pad at the top of the d-pad's square and
+    /// a smaller d-pad below and to the right of it, as on the hardware.
+    private mutating func placeCirclePad() {
+        guard !dpad.isEmpty else { return }
+        let area = dpad, side = area.width * 0.54
+        circlePad = Self.square(center: CGPoint(x: area.minX + area.width * 0.34, y: area.minY + area.height * 0.29), side: side)
+        dpad = Self.square(center: CGPoint(x: area.minX + area.width * 0.66, y: area.minY + area.height * 0.73), side: side * 0.92)
     }
 
     init() {}
@@ -215,6 +257,8 @@ struct SkinLayout {
         self.size = size
         hasShoulders = platform.hasShoulders
         hasTouchScreen = platform.hasTouchScreen
+        touchArea = platform.touchScreenArea
+        touchPixels = platform.touchScreenSize
         hasFaceDiamond = platform.hasFourFaceButtons
         roundStartSelect = platform == .gba
         if size.width > size.height {
@@ -234,6 +278,7 @@ struct SkinLayout {
             mode = size.width >= 560 ? .widePortrait : .portrait
             layoutPortrait(size: size, insets: insets, aspect: aspect, platform: platform)
         }
+        if platform.hasCirclePad { placeCirclePad() }
     }
 
     private static func square(center: CGPoint, side: CGFloat) -> CGRect {
@@ -869,6 +914,8 @@ final class SkinView: UIView {
     private var dpadTouches = Set<UITouch>()
     /// The finger on the DS touch screen, if any: it acts as the stylus.
     private var stylus: UITouch?
+    /// The finger on the 3DS circle pad, if any.
+    private var circleTouch: UITouch?
     private var pressed = Set<GameButton>()
     private let haptics = UIImpactFeedbackGenerator(style: .light)
 
@@ -899,6 +946,11 @@ final class SkinView: UIView {
                 onHome?()
                 continue
             }
+            if circleTouch == nil, hitRect(layout.circlePad, slack: 14).contains(point) {
+                circleTouch = touch
+                input?.setAnalog(layout.circlePadValue(at: point), source: .touch)
+                continue
+            }
             if hitRect(layout.dpad, slack: 16).contains(point) {
                 dpadTouches.insert(touch)
             } else if stylus == nil, layout.touchScreenPixel(at: point) != nil, buttons(at: point).isEmpty {
@@ -916,6 +968,9 @@ final class SkinView: UIView {
         for touch in touches {
             if touch === stylus {
                 moveStylus(to: touch.location(in: self))
+            } else if touch === circleTouch {
+                // The pad follows the thumb anywhere, held at its rim.
+                input?.setAnalog(layout.circlePadValue(at: touch.location(in: self)), source: .touch)
             } else {
                 update(touch)
             }
@@ -930,6 +985,10 @@ final class SkinView: UIView {
             if touch === stylus {
                 stylus = nil
                 input?.touchPoint = nil
+            }
+            if touch === circleTouch {
+                circleTouch = nil
+                input?.setAnalog(.zero, source: .touch)
             }
         }
         publish(newPress: false)
@@ -1053,6 +1112,7 @@ final class SkinView: UIView {
             }
         }
         overScreen(ctx, layout.dpad) { drawDPad(ctx) }
+        overScreen(ctx, layout.circlePad) { drawCirclePad(ctx, layout.circlePad) }
         if style.kind == .classic && !layout.a.union(layout.b).insetBy(dx: -10, dy: -10).intersects(layout.screen) {
             faded(ctx, layout.controlOpacity) { drawButtonWell(ctx) }
         }
@@ -1114,6 +1174,14 @@ final class SkinView: UIView {
             path.addLine(to: CGPoint(x: back.x - dy * chevron, y: back.y - dx * chevron))
             path.lineWidth = 2.5; path.lineCapStyle = .round; path.lineJoinStyle = .round
             glyph.setStroke(); path.stroke()
+        }
+
+        if !layout.circlePad.isEmpty {
+            let pad = layout.circlePad
+            shape(UIBezierPath(ovalIn: pad))
+            let nub = pad.insetBy(dx: pad.width * 0.24, dy: pad.height * 0.24)
+            line.setStroke()
+            let nubPath = UIBezierPath(ovalIn: nub); nubPath.lineWidth = 1.5; nubPath.stroke()
         }
 
         func round(_ rect: CGRect, _ text: String, size: CGFloat) {
@@ -1524,6 +1592,32 @@ final class SkinView: UIView {
     }
 
     /// The cross: bevelled edges, shaded faces, a dimple in the middle.
+    /// A round recess with a domed, finely ridged cap in it, drawn at rest.
+    private func drawCirclePad(_ ctx: CGContext, _ rect: CGRect) {
+        guard !rect.isEmpty else { return }
+        if hasShellDetail { drawWell(ctx, UIBezierPath(ovalIn: rect)) }
+        let cap = rect.insetBy(dx: rect.width * 0.12, dy: rect.height * 0.12)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.45).cgColor)
+        style.dpad.setFill()
+        UIBezierPath(ovalIn: cap).fill()
+        ctx.restoreGState()
+        let colors = [UIColor.white.withAlphaComponent(0.16).cgColor, UIColor.black.withAlphaComponent(0.18).cgColor] as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+            ctx.saveGState()
+            UIBezierPath(ovalIn: cap).addClip()
+            ctx.drawLinearGradient(gradient, start: CGPoint(x: cap.midX, y: cap.minY), end: CGPoint(x: cap.midX, y: cap.maxY), options: [])
+            ctx.restoreGState()
+        }
+        UIColor.white.withAlphaComponent(0.10).setStroke()
+        for ring in [0.30, 0.55, 0.80] {
+            let inset = cap.width * (1 - ring) / 2
+            let path = UIBezierPath(ovalIn: cap.insetBy(dx: inset, dy: inset))
+            path.lineWidth = 1
+            path.stroke()
+        }
+    }
+
     private func drawDPad(_ ctx: CGContext) {
         let rect = layout.dpad
         guard !rect.isEmpty else { return }

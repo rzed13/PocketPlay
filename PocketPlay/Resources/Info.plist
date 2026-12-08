@@ -105,6 +105,7 @@
 				<string>com.pocketplayw5k99ft74j.gba-rom</string>
 				<string>com.pocketplayw5k99ft74j.snes-rom</string>
 				<string>com.pocketplayw5k99ft74j.nds-rom</string>
+				<string>com.pocketplayw5k99ft74j.3ds-rom</string>
 			</array>
 		</dict>
 	</array>
@@ -173,6 +174,19 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<array><string>nds</string></array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.pocketplayw5k99ft74j.3ds-rom</string>
+			<key>UTTypeDescription</key>
+			<string>3DS game file</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>3ds</string><string>cci</string><string>cxi</string><string>cia</string><string>3dsx</string></array>
 			</dict>
 		</dict>
 	</array>

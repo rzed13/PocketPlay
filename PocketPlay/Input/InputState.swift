@@ -50,7 +50,7 @@ final class InputState {
         masks[source.rawValue] = mask
     }
 
-    /// Where the DS's touch screen is being touched, in its pixels (0-255, 0-191).
+    /// Where the touch screen is being touched, in its pixels (DS 0-255 x 0-191, 3DS 0-319 x 0-239).
     private var touch: (x: Int, y: Int)?
 
     var touchPoint: (x: Int, y: Int)? {
@@ -58,9 +58,24 @@ final class InputState {
         set { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; touch = newValue }
     }
 
+    /// The 3DS circle pad, -1...1 on each axis (up is positive y), from each source.
+    private var sticks = [SIMD2<Float>](repeating: .zero, count: Source.allCases.count)
+
+    func setAnalog(_ value: SIMD2<Float>, source: Source) {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        sticks[source.rawValue] = value
+    }
+
+    /// Whichever source is pushed furthest.
+    var analog: SIMD2<Float> {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        return sticks.max { ($0 * $0).sum() < ($1 * $1).sum() } ?? .zero
+    }
+
     func clear() {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
         for i in masks.indices { masks[i] = 0 }
+        for i in sticks.indices { sticks[i] = .zero }
         touch = nil
     }
 

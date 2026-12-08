@@ -190,6 +190,14 @@ struct CoreInfo {
                 website: URL(string: "https://melonds.kuribo64.net")!,
                 notes: "Runs DS games with its interpreter and software renderer (no JIT), and its own free replacement for the console's BIOS. The console's settings memory is built by the app, so no system files are needed. Built unmodified from the official \(core.version) source with PocketPlay's own frontend.",
                 creditsEntry: .melonDS)
+        case .azahar:
+            return CoreInfo(
+                core: .azahar,
+                developer: "the Azahar and Citra teams",
+                license: "GNU General Public License v3 or later",
+                website: URL(string: "https://azahar-emu.org")!,
+                notes: "Runs 3DS games with its FastInterp interpreter (no JIT) and draws them with Vulkan through MoltenVK. No console keys, system files or firmware are included, so only games that aren't encrypted can be opened. Built from the official \(core.version) source with a few small changes for iPhone (listed in the source) and PocketPlay's own frontend.",
+                creditsEntry: .azahar)
         }
     }
 }
@@ -206,6 +214,7 @@ struct CoresView: View {
                 LabeledContent("GBA", value: EmulationCore.mgba.name)
                 LabeledContent("SNES", value: EmulationCore.bsnes.name)
                 LabeledContent("DS", value: EmulationCore.melonDS.name)
+                LabeledContent("3DS", value: EmulationCore.azahar.name)
             } footer: {
                 Text("The core is the part of the app that runs the games. A change applies the next time you start a game. Save states only load in the core that made them; GB and GBC battery saves work in both.")
             }

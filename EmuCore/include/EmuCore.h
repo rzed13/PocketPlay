@@ -26,6 +26,7 @@ typedef enum {
     EmuPlatformGBA = 2,
     EmuPlatformSNES = 3,
     EmuPlatformNDS = 4,
+    EmuPlatform3DS = 5,
 } EmuPlatform;
 
 // Button bitmask. The first ten match mGBA's key order, which GB and GBA
@@ -51,6 +52,7 @@ typedef enum {
     EmuCoreSameBoy = 1,   // Game Boy and Game Boy Color only
     EmuCoreBSNES = 2,     // SNES only
     EmuCoreMelonDS = 3,   // DS only
+    EmuCoreAzahar = 4,    // 3DS only
 } EmuCoreKind;
 
 /// The core's display name and version, e.g. "mGBA" and "0.10.5".
@@ -82,6 +84,11 @@ void emu_destroy(EmuCore *core);
 /// 0 for the access point's own), and whether Wi-Fi reaches the internet.
 void emu_set_ds_options(const char *firmware_path, uint32_t dns_server, bool wifi);
 /// DS: a touch on the bottom screen, in its pixels (0-255, 0-191), and its release.
+/// Where 3DS games keep the emulated SD card and system data (shared by all
+/// 3DS games); used by games opened after this call.
+void emu_set_3ds_options(const char *user_dir);
+/// The 3DS circle pad, -1...1 on each axis (up is positive y). Other systems ignore it.
+void emu_set_analog(EmuCore *core, float x, float y);
 void emu_touch(EmuCore *core, int x, int y);
 void emu_release_touch(EmuCore *core);
 /// DS firmware housekeeping, used without a game running.

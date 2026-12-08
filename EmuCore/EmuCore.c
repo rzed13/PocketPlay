@@ -10,6 +10,7 @@
 #include "EmuCoreSameBoy.h"
 #include <bsnes/EmuCoreSNES.h>
 #include <melonds/EmuCoreNDS.h>
+#include <azahar/EmuCore3DS.h>
 #include <ctype.h>
 #include <sys/stat.h>
 
@@ -41,6 +42,7 @@ int blip_read_samples(struct blip_t *, short out[], int count, int stereo);
 struct EmuCore {
     SNESCore *snes;    // set when bsnes runs the game (SNES); every call goes there
     NDSCore *nds;      // set when melonDS runs the game (DS); every call goes there
+    N3DSCore *n3ds;    // set when Azahar runs the game (3DS); every call goes there
     SBCore *sb;        // set when SameBoy runs the game; every call goes there
     struct mCore *core;
     color_t *video;
@@ -133,12 +135,38 @@ void emu_set_ds_options(const char *firmware_path, uint32_t dns_server, bool wif
 bool emu_ds_prepare_firmware(const char *firmware_path) { return nds_prepare_firmware(firmware_path); }
 bool emu_ds_reset_online_settings(const char *firmware_path) { return nds_reset_online_settings(firmware_path); }
 
-void emu_touch(EmuCore *emu, int x, int y) { if (emu->nds) nds_touch(emu->nds, x, y); }
-void emu_release_touch(EmuCore *emu) { if (emu->nds) nds_release_touch(emu->nds); }
+static char *n3ds_user_dir = NULL;
+
+void emu_set_3ds_options(const char *user_dir) {
+    free(n3ds_user_dir);
+    n3ds_user_dir = user_dir ? strdup(user_dir) : NULL;
+}
+
+void emu_touch(EmuCore *emu, int x, int y) {
+    if (emu->nds) nds_touch(emu->nds, x, y);
+    if (emu->n3ds) n3ds_touch(emu->n3ds, x, y);
+}
+void emu_release_touch(EmuCore *emu) {
+    if (emu->nds) nds_release_touch(emu->nds);
+    if (emu->n3ds) n3ds_release_touch(emu->n3ds);
+}
+void emu_set_analog(EmuCore *emu, float x, float y) { if (emu->n3ds) n3ds_set_circle_pad(emu->n3ds, x, y); }
+
+/// A 3DS program (cartridge image, installable title, executable or homebrew),
+/// as Azahar identifies it from the file's contents.
+static bool is_3ds(const char *path) {
+    static const char *extensions[] = { "3ds", "cci", "cxi", "cia", "3dsx" };
+    bool named = false;
+    for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); i++) named |= has_extension(path, extensions[i]);
+    return named && n3ds_is_game(path);
+}
 
 EmuPlatform emu_detect_platform(const char *rom_path) {
     if (is_nds(rom_path)) {
         return EmuPlatformNDS;
+    }
+    if (is_3ds(rom_path)) {
+        return EmuPlatform3DS;
     }
     struct VFile *vf = VFileOpen(rom_path, O_RDONLY);
     if (!vf) {
@@ -158,6 +186,7 @@ const char *emu_core_name(EmuCoreKind kind) {
     case EmuCoreSameBoy: return "SameBoy";
     case EmuCoreBSNES: return "bsnes";
     case EmuCoreMelonDS: return "melonDS";
+    case EmuCoreAzahar: return "Azahar";
     default: return "mGBA";
     }
 }
@@ -167,6 +196,7 @@ const char *emu_core_version(EmuCoreKind kind) {
     case EmuCoreSameBoy: return sb_version();
     case EmuCoreBSNES: return snes_version();
     case EmuCoreMelonDS: return nds_version();
+    case EmuCoreAzahar: return n3ds_version();
     default: return projectVersion;
     }
 }
@@ -174,6 +204,7 @@ const char *emu_core_version(EmuCoreKind kind) {
 EmuCoreKind emu_core_kind(const EmuCore *emu) {
     if (emu->snes) return EmuCoreBSNES;
     if (emu->nds) return EmuCoreMelonDS;
+    if (emu->n3ds) return EmuCoreAzahar;
     return emu->sb ? EmuCoreSameBoy : EmuCoreMGBA;
 }
 
@@ -183,6 +214,24 @@ EmuCore *emu_create_with_core(EmuCoreKind kind,
                               unsigned audio_sample_rate,
                               char *error, size_t error_len) {
     EmuPlatform platform = emu_detect_platform(rom_path);
+    if (platform == EmuPlatform3DS) {
+        if (!n3ds_user_dir) {
+            set_error(error, error_len, "No folder set for 3DS data.");
+            return NULL;
+        }
+        N3DSCore *n3ds = n3ds_create(rom_path, save_path, n3ds_user_dir, audio_sample_rate, error, error_len);
+        if (!n3ds) {
+            return NULL;
+        }
+        EmuCore *emu = calloc(1, sizeof(EmuCore));
+        if (!emu) {
+            n3ds_destroy(n3ds);
+            set_error(error, error_len, "Out of memory.");
+            return NULL;
+        }
+        emu->n3ds = n3ds;
+        return emu;
+    }
     if (platform == EmuPlatformNDS) {
         NDSOptions options = { ds_firmware_path, ds_dns_server, ds_wifi };
         NDSCore *nds = nds_create(rom_path, save_path, &options, audio_sample_rate, error, error_len);
@@ -233,6 +282,9 @@ EmuCore *emu_create(const char *rom_path, const char *save_path,
                     unsigned audio_sample_rate,
                     char *error, size_t error_len) {
     EmuPlatform detected = emu_detect_platform(rom_path);
+    if (detected == EmuPlatform3DS) {
+        return emu_create_with_core(EmuCoreAzahar, rom_path, save_path, NULL, audio_sample_rate, error, error_len);
+    }
     if (detected == EmuPlatformNDS) {
         return emu_create_with_core(EmuCoreMelonDS, rom_path, save_path, NULL, audio_sample_rate, error, error_len);
     }
@@ -329,6 +381,11 @@ void emu_destroy(EmuCore *emu) {
         free(emu);
         return;
     }
+    if (emu->n3ds) {
+        n3ds_destroy(emu->n3ds);
+        free(emu);
+        return;
+    }
     if (emu->sb) {
         sb_destroy(emu->sb);
         free(emu);
@@ -349,6 +406,9 @@ bool emu_flush_save(EmuCore *emu) {
     }
     if (emu && emu->nds) {
         return nds_flush_save(emu->nds);
+    }
+    if (emu && emu->n3ds) {
+        return n3ds_flush_save(emu->n3ds);
     }
     if (emu && emu->sb) {
         return sb_flush_save(emu->sb);
@@ -379,6 +439,7 @@ bool emu_flush_save(EmuCore *emu) {
 EmuPlatform emu_platform(const EmuCore *emu) {
     if (emu->snes) return EmuPlatformSNES;
     if (emu->nds) return EmuPlatformNDS;
+    if (emu->n3ds) return EmuPlatform3DS;
     if (emu->sb) return EmuPlatformGB;
     switch (emu->core->platform(emu->core)) {
     case mPLATFORM_GBA: return EmuPlatformGBA;
@@ -390,6 +451,7 @@ EmuPlatform emu_platform(const EmuCore *emu) {
 void emu_game_title(const EmuCore *emu, char *out, size_t out_len) {
     if (emu->snes) { snes_game_title(emu->snes, out, out_len); return; }
     if (emu->nds) { nds_game_title(emu->nds, out, out_len); return; }
+    if (emu->n3ds) { n3ds_game_title(emu->n3ds, out, out_len); return; }
     if (emu->sb) { sb_game_title(emu->sb, out, out_len); return; }
     char title[17] = { 0 }; // cores copy up to 16 bytes, not NUL-terminated
     emu->core->getGameTitle(emu->core, title);
@@ -399,6 +461,7 @@ void emu_game_title(const EmuCore *emu, char *out, size_t out_len) {
 void emu_video_size(const EmuCore *emu, unsigned *width, unsigned *height) {
     if (emu->snes) { snes_video_size(emu->snes, width, height); return; }
     if (emu->nds) { *width = NDSScreenWidth; *height = 2 * NDSScreenHeight; return; }
+    if (emu->n3ds) { *width = N3DSFrameWidth; *height = N3DSFrameHeight; return; }
     if (emu->sb) { sb_video_size(emu->sb, width, height); return; }
     *width = emu->width;
     *height = emu->height;
@@ -407,6 +470,7 @@ void emu_video_size(const EmuCore *emu, unsigned *width, unsigned *height) {
 const uint32_t *emu_framebuffer(const EmuCore *emu) {
     if (emu->snes) return snes_framebuffer(emu->snes);
     if (emu->nds) return nds_framebuffer(emu->nds);
+    if (emu->n3ds) return n3ds_framebuffer(emu->n3ds);
     if (emu->sb) return sb_framebuffer(emu->sb);
     return (const uint32_t *) emu->video;
 }
@@ -414,6 +478,7 @@ const uint32_t *emu_framebuffer(const EmuCore *emu) {
 size_t emu_video_stride(const EmuCore *emu) {
     if (emu->snes) return snes_video_stride(emu->snes);
     if (emu->nds) return NDSScreenWidth;
+    if (emu->n3ds) return N3DSFrameWidth;
     if (emu->sb) return sb_video_stride(emu->sb);
     return MAX_WIDTH;
 }
@@ -421,6 +486,7 @@ size_t emu_video_stride(const EmuCore *emu) {
 double emu_frames_per_second(const EmuCore *emu) {
     if (emu->snes) return snes_frames_per_second(emu->snes);
     if (emu->nds) return nds_frames_per_second(emu->nds);
+    if (emu->n3ds) return n3ds_frames_per_second(emu->n3ds);
     if (emu->sb) return sb_frames_per_second(emu->sb);
     return (double) emu->core->frequency(emu->core) / (double) emu->core->frameCycles(emu->core);
 }
@@ -428,6 +494,7 @@ double emu_frames_per_second(const EmuCore *emu) {
 void emu_set_keys(EmuCore *emu, uint32_t keys) {
     if (emu->snes) { snes_set_keys(emu->snes, keys); return; }
     if (emu->nds) { nds_set_keys(emu->nds, keys); return; }
+    if (emu->n3ds) { n3ds_set_keys(emu->n3ds, keys); return; }
     keys &= HANDHELD_KEYS;
     if (emu->sb) { sb_set_keys(emu->sb, keys); return; }
     emu->core->setKeys(emu->core, keys);
@@ -436,6 +503,7 @@ void emu_set_keys(EmuCore *emu, uint32_t keys) {
 void emu_run_frame(EmuCore *emu) {
     if (emu->snes) { snes_run_frame(emu->snes); return; }
     if (emu->nds) { nds_run_frame(emu->nds); return; }
+    if (emu->n3ds) { n3ds_run_frame(emu->n3ds); return; }
     if (emu->sb) { sb_run_frame(emu->sb); return; }
     emu->core->runFrame(emu->core);
     // Game Boy games can switch to a Super Game Boy border mid-game.
@@ -445,6 +513,7 @@ void emu_run_frame(EmuCore *emu) {
 void emu_set_speed(EmuCore *emu, unsigned multiplier) {
     if (emu->snes) { snes_set_speed(emu->snes, multiplier); return; }
     if (emu->nds) { nds_set_speed(emu->nds, multiplier); return; }
+    if (emu->n3ds) { n3ds_set_speed(emu->n3ds, multiplier); return; }
     if (emu->sb) { sb_set_speed(emu->sb, multiplier); return; }
     // Running N frames per real frame makes N times the audio. Resample to
     // 1/N of the output rate so the sound stays continuous (and pitched up)
@@ -460,6 +529,7 @@ void emu_set_speed(EmuCore *emu, unsigned multiplier) {
 void emu_reset(EmuCore *emu) {
     if (emu->snes) { snes_reset(emu->snes); return; }
     if (emu->nds) { nds_reset(emu->nds); return; }
+    if (emu->n3ds) { n3ds_reset(emu->n3ds); return; }
     if (emu->sb) { sb_reset(emu->sb); return; }
     emu->core->reset(emu->core);
 }
@@ -467,6 +537,7 @@ void emu_reset(EmuCore *emu) {
 size_t emu_read_audio(EmuCore *emu, int16_t *out, size_t max_frames) {
     if (emu->snes) return snes_read_audio(emu->snes, out, max_frames);
     if (emu->nds) return nds_read_audio(emu->nds, out, max_frames);
+    if (emu->n3ds) return n3ds_read_audio(emu->n3ds, out, max_frames);
     if (emu->sb) return sb_read_audio(emu->sb, out, max_frames);
     struct blip_t *left = emu->core->getAudioChannel(emu->core, 0);
     struct blip_t *right = emu->core->getAudioChannel(emu->core, 1);
@@ -485,6 +556,7 @@ size_t emu_read_audio(EmuCore *emu, int16_t *out, size_t max_frames) {
 bool emu_save_state(EmuCore *emu, const char *path) {
     if (emu->snes) return snes_save_state(emu->snes, path);
     if (emu->nds) return nds_save_state(emu->nds, path);
+    if (emu->n3ds) return n3ds_save_state(emu->n3ds, path);
     if (emu->sb) return sb_save_state(emu->sb, path);
     // Written to a temporary file and renamed over the slot, so a crash or
     // the app being closed mid-write never leaves a half-written state.
@@ -512,6 +584,7 @@ bool emu_save_state(EmuCore *emu, const char *path) {
 bool emu_load_state(EmuCore *emu, const char *path) {
     if (emu->snes) return snes_load_state(emu->snes, path);
     if (emu->nds) return nds_load_state(emu->nds, path);
+    if (emu->n3ds) return n3ds_load_state(emu->n3ds, path);
     if (emu->sb) return sb_load_state(emu->sb, path);
     struct VFile *vf = VFileOpen(path, O_RDONLY);
     if (!vf) {
