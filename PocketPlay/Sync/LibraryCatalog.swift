@@ -16,16 +16,17 @@ final class OpenGames {
     func contains(_ folder: String) -> Bool { lock.lock(); defer { lock.unlock() }; return folders.contains(folder) }
 }
 
-/// Lays the library's files out in the cloud one folder per game:
+/// Lays each game's record out in the cloud as one folder:
 ///
 ///     PocketPlay Saves/<Game>/<Game>.sav
-///     PocketPlay Saves/<Game>/States/slot-N.ss   (+ slot-N.png, slot-N.json)
+///     PocketPlay Saves/<Game>/States/slot-N.ss     (+ .png thumbnail, .json note), N = 1–8
+///     PocketPlay Saves/<Game>/States/resume.ss     (+ .png, .json): the resume point
+///     PocketPlay Saves/<Game>/manifest.json
 ///
 /// "<Game>" is the name the battery save already has (the game file's name),
 /// so it's the same on every device. On the iPhone nothing moves: battery
 /// saves stay in Files › PocketPlay › Saves, and states stay in the app's
-/// private storage. Only manual slots 1–8 sync; the automatic resume slot
-/// stays on this device.
+/// private storage, where the resume point is slot 0.
 struct LibraryCatalog: SyncCatalog {
     /// Battery saves folder (flat, as the Files app shows it).
     let savesFolder: URL
@@ -41,63 +42,60 @@ struct LibraryCatalog: SyncCatalog {
     init(library: GameLibrary) {
         var folders: [String: URL] = [:]
         for game in library.games {
-            let name = library.saveURL(for: game).deletingPathExtension().lastPathComponent
-            folders[name] = library.statesFolder(for: game)
+            folders[Self.gameFolder(forSave: library.saveURL(for: game))] = library.statesFolder(for: game)
         }
         self.init(savesFolder: library.savesFolder, stateFolders: folders)
     }
 
-    static let syncedSlots = 1...8
+    static let syncedSlots = 0...8
+    static let stateExtensions = ["ss", "png", "json"]
 
     static func gameFolder(forSave saveURL: URL) -> String {
         saveURL.deletingPathExtension().lastPathComponent
     }
 
-    func localItems() -> [String: URL] {
+    /// "States/resume.ss" for slot 0, "States/slot-3.png" and so on.
+    static func path(slot: Int, extension ext: String) -> String {
+        "States/" + (slot == SaveStateStore.autoSlot ? "resume" : "slot-\(slot)") + "." + ext
+    }
+
+    func games() -> [String] { Array(stateFolders.keys) }
+
+    func localFiles(of game: String) -> [String: URL] {
         let fm = FileManager.default
-        var items: [String: URL] = [:]
-        let saves = (try? fm.contentsOfDirectory(at: savesFolder, includingPropertiesForKeys: nil,
-                                                 options: [.skipsHiddenFiles])) ?? []
-        for url in saves where url.pathExtension.lowercased() == "sav" {
-            let game = url.deletingPathExtension().lastPathComponent
-            items["\(game)/\(game).sav"] = url
-        }
-        for (game, folder) in stateFolders {
-            for slot in Self.syncedSlots {
-                let url = folder.appendingPathComponent("slot-\(slot).ss")
-                if fm.fileExists(atPath: url.path) { items["\(game)/States/slot-\(slot).ss"] = url }
+        var files: [String: URL] = [:]
+        let save = savesFolder.appendingPathComponent(game + ".sav")
+        if fm.fileExists(atPath: save.path) { files[game + ".sav"] = save }
+        guard let folder = stateFolders[game] else { return files }
+        for slot in Self.syncedSlots {
+            // A thumbnail or note without its state isn't part of the record.
+            let state = folder.appendingPathComponent("slot-\(slot).ss")
+            guard fm.fileExists(atPath: state.path) else { continue }
+            for ext in Self.stateExtensions {
+                let url = folder.appendingPathComponent("slot-\(slot).\(ext)")
+                if fm.fileExists(atPath: url.path) { files[Self.path(slot: slot, extension: ext)] = url }
             }
         }
-        return items
+        return files
     }
 
-    func localURL(forKey key: String) -> URL? {
-        let parts = key.split(separator: "/").map(String.init)
-        if parts.count == 2, parts[1] == parts[0] + ".sav" {
-            // A save for a game that isn't here yet is kept, ready for when it's added.
-            return savesFolder.appendingPathComponent(parts[1])
+    func localURL(of path: String, in game: String) -> URL? {
+        if path == game + ".sav" { return savesFolder.appendingPathComponent(path) }
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 2, parts[0] == "States", let folder = stateFolders[game] else { return nil }
+        let ext = (parts[1] as NSString).pathExtension, stem = (parts[1] as NSString).deletingPathExtension
+        guard Self.stateExtensions.contains(ext) else { return nil }
+        let slot: Int
+        if stem == "resume" {
+            slot = SaveStateStore.autoSlot
+        } else if stem.hasPrefix("slot-"), let number = Int(stem.dropFirst(5)), number != SaveStateStore.autoSlot,
+                  Self.syncedSlots.contains(number) {
+            slot = number
+        } else {
+            return nil
         }
-        if parts.count == 3, parts[1] == "States", let slot = Self.slot(in: parts[2]) {
-            return stateFolders[parts[0]]?.appendingPathComponent("slot-\(slot).ss")
-        }
-        return nil
+        return folder.appendingPathComponent("slot-\(slot).\(ext)")
     }
 
-    func isSyncable(_ key: String) -> Bool {
-        let parts = key.split(separator: "/").map(String.init)
-        if parts.count == 2 { return parts[1] == parts[0] + ".sav" }
-        if parts.count == 3 { return parts[1] == "States" && Self.slot(in: parts[2]) != nil }
-        return false
-    }
-
-    func isInUse(_ key: String) -> Bool {
-        OpenGames.shared.contains(SaveSyncEngine.gameFolder(of: key))
-    }
-
-    /// N for "slot-N.ss" when N is a synced slot.
-    private static func slot(in fileName: String) -> Int? {
-        guard fileName.hasPrefix("slot-"), fileName.hasSuffix(".ss"),
-              let number = Int(fileName.dropFirst(5).dropLast(3)), syncedSlots.contains(number) else { return nil }
-        return number
-    }
+    func isInUse(_ game: String) -> Bool { OpenGames.shared.contains(game) }
 }

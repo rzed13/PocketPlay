@@ -14,7 +14,6 @@ struct PocketPlayApp: App {
     var body: some Scene {
         WindowGroup {
             LibraryView()
-                .syncConflictPrompt()
                 .environmentObject(library)
                 .environmentObject(running)
                 .environmentObject(sync)

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import Foundation
+import UIKit
 
 /// Runs save sync with the service chosen in Settings, and remembers how the
 /// last run went.
@@ -29,8 +30,7 @@ final class SaveSyncManager: ObservableObject {
     @Published var service: Service {
         didSet {
             UserDefaults.standard.set(service.rawValue, forKey: Self.serviceKey)
-            pendingConflicts = []
-            deferredConflicts = savedDeferredConflicts()
+            conflicts = savedConflicts()
             loadSyncHistory()
         }
     }
@@ -42,13 +42,15 @@ final class SaveSyncManager: ObservableObject {
     @Published private(set) var lastFailure: String?
     @Published private(set) var iCloudAvailable = false
     @Published private(set) var googleSignedIn: Bool
-    /// Saves that changed on both sides and need the player to pick a copy, asked one at a time.
-    @Published private(set) var pendingConflicts: [SyncConflict] = []
-    /// Conflicts the player chose to decide later.
-    @Published private(set) var deferredConflicts: [SyncConflict] = []
+    /// Games changed on this iPhone and in the cloud since they last matched.
+    /// Neither copy is touched until the player picks one in Save Sync.
+    @Published private(set) var conflicts: [RecordConflict] = []
     @Published private(set) var isResolving = false
-    /// While Settings is open it covers the library, so the conflict prompt is shown from there.
-    @Published var settingsOpen = false
+    /// This device's name in the records it sends, shown to other devices when they have to choose.
+    @Published var deviceName: String {
+        didSet { UserDefaults.standard.set(deviceName, forKey: Self.deviceNameKey) }
+    }
+    static let deviceNameKey = "sync.deviceName"
 
     let google = GoogleDriveProvider()
     let iCloud = ICloudDriveProvider()
@@ -61,10 +63,11 @@ final class SaveSyncManager: ObservableObject {
             defaults.removeObject(forKey: Self.legacyLastSyncKey)
         }
         service = chosen
+        deviceName = defaults.string(forKey: Self.deviceNameKey) ?? UIDevice.current.name
         googleSignedIn = google.isSignedIn
         loadSyncHistory()
         refreshAvailability()
-        deferredConflicts = savedDeferredConflicts()
+        conflicts = savedConflicts()
     }
 
     private var provider: SaveSyncProvider? {
@@ -76,36 +79,47 @@ final class SaveSyncManager: ObservableObject {
     }
 
     /// Where the engine keeps what each service last agreed with this device.
-    private func stateURL(for service: Service) -> URL {
+    /// "v3": one versioned record per game. "v2" synced files one by one.
+    private func stateURL(for service: Service, version: Int = 3) -> URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        // "v2": per-game folders with save states. Version 1 kept bare .sav names.
-        return support.appendingPathComponent("Save Sync/\(service.rawValue)-v2.json")
+        return support.appendingPathComponent("Save Sync/\(service.rawValue)-v\(version).json")
     }
 
-    private func savedDeferredConflicts() -> [SyncConflict] {
+    private func savedConflicts() -> [RecordConflict] {
         guard service != .off else { return [] }
-        return SyncState.load(from: stateURL(for: service)).deferred.values.sorted { $0.name < $1.name }
+        return SyncState.load(from: stateURL(for: service)).conflicts.values.sorted { $0.game < $1.game }
+    }
+
+    /// The name records are sent under: the one set in Save Sync, or the device's.
+    var effectiveDeviceName: String {
+        let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? UIDevice.current.name : name
     }
 
     private func engine(library: GameLibrary) -> SaveSyncEngine? {
         guard let provider else { return nil }
-        return SaveSyncEngine(catalog: LibraryCatalog(library: library),
-                              backupsFolder: library.savesFolder.appendingPathComponent("Sync Backups", isDirectory: true),
-                              stateURL: stateURL(for: service), provider: provider)
+        var engine = SaveSyncEngine(catalog: LibraryCatalog(library: library),
+                                    backupsFolder: library.savesFolder.appendingPathComponent("Sync Backups", isDirectory: true),
+                                    stateURL: stateURL(for: service), provider: provider,
+                                    deviceName: effectiveDeviceName)
+        engine.legacyStateURL = stateURL(for: service, version: 2)
+        return engine
     }
 
-    private func game(for conflict: SyncConflict, in library: GameLibrary) -> Game? {
-        library.games.first { LibraryCatalog.gameFolder(forSave: library.saveURL(for: $0)) == conflict.gameFolder }
+    private func game(named folder: String, in library: GameLibrary) -> Game? {
+        library.games.first { LibraryCatalog.gameFolder(forSave: library.saveURL(for: $0)) == folder }
     }
 
-    /// The game a conflict belongs to, for showing its name.
-    func title(for conflict: SyncConflict, in library: GameLibrary) -> String {
-        game(for: conflict, in: library)?.title ?? conflict.gameFolder
+    /// The game's name, for showing a conflict.
+    func title(for conflict: RecordConflict, in library: GameLibrary) -> String {
+        game(named: conflict.game, in: library)?.title ?? conflict.game
     }
 
-    /// "the save" or "the Slot 3 state", for messages.
-    func itemDescription(for conflict: SyncConflict) -> String {
-        conflict.stateSlot.map { "Slot \($0) state" } ?? "save"
+    /// True when the game's saves are waiting for the player to pick a copy.
+    func isConflicted(_ game: Game, in library: GameLibrary) -> Bool {
+        guard service != .off, !conflicts.isEmpty else { return false }
+        let folder = LibraryCatalog.gameFolder(forSave: library.saveURL(for: game))
+        return conflicts.contains { $0.game == folder }
     }
 
     func refreshAvailability() {
@@ -174,18 +188,11 @@ final class SaveSyncManager: ObservableObject {
         await running.flushSave()
         do {
             let report = try await engine.run()
-            clearResumePoints(for: report.downloaded, in: library)
-            // New conflicts join any still on screen; the prompt asks one at a time.
-            for conflict in report.conflicts where !pendingConflicts.contains(where: { $0.name == conflict.name }) {
-                pendingConflicts.append(conflict)
-            }
-            deferredConflicts = engine.deferredConflicts()
+            conflicts = engine.conflicts()
             lastMessage = report.summary
             if !report.skipped.isEmpty {
-                let games = Set(report.skipped.map(SaveSyncEngine.gameFolder(of:))).sorted().map { folder in
-                    library.games.first { LibraryCatalog.gameFolder(forSave: library.saveURL(for: $0)) == folder }?.title ?? folder
-                }
-                lastMessage = (lastMessage ?? "") + " Waiting on \(games.joined(separator: ", ")): the cloud has newer files, but the game is open. Close it (✕ on the Resume bar) to bring them in."
+                let games = report.skipped.sorted().map { game(named: $0, in: library)?.title ?? $0 }
+                lastMessage = (lastMessage ?? "") + " Waiting on \(games.joined(separator: ", ")): the cloud has newer saves, but the game is open. Close it (✕ on the Resume bar) to bring them in."
             }
             lastSync = Date()
             lastFailure = nil
@@ -203,59 +210,29 @@ final class SaveSyncManager: ObservableObject {
         lastFailure = UserDefaults.standard.string(forKey: Self.lastFailureKey(service))
     }
 
-    /// Takes a conflict off the prompt straight away, before the async work starts.
-    func beginResolving(_ conflict: SyncConflict) {
-        isResolving = true
-        pendingConflicts.removeAll { $0.name == conflict.name }
-    }
-
-    /// Settles a conflict by keeping one copy; the other is kept in Sync Backups.
-    /// If the game is open it's closed first, so it can't write its old save back.
-    func resolve(_ conflict: SyncConflict, keeping choice: SaveSyncEngine.Choice,
+    /// Settles a conflicted game by keeping one device's save, resume point and
+    /// states together; the other copy is kept in Sync Backups. If the game is
+    /// open it's closed first, so it can't write over what's kept.
+    func resolve(_ conflict: RecordConflict, keeping choice: SaveSyncEngine.Choice,
                  library: GameLibrary, running: RunningGame) async {
-        guard let engine = engine(library: library) else { return }
+        guard let engine = engine(library: library), !isResolving else { return }
         isResolving = true
         defer { isResolving = false }
-        pendingConflicts.removeAll { $0.name == conflict.name }
+        while isSyncing { try? await Task.sleep(nanoseconds: 200_000_000) }
 
-        if conflict.stateSlot == nil, let current = running.current,
-           LibraryCatalog.gameFolder(forSave: library.saveURL(for: current.game)) == conflict.gameFolder {
+        if let current = running.current,
+           LibraryCatalog.gameFolder(forSave: library.saveURL(for: current.game)) == conflict.game {
             await withCheckedContinuation { continuation in running.end { continuation.resume() } }
         }
-        let title = title(for: conflict, in: library), item = itemDescription(for: conflict)
+        let title = title(for: conflict, in: library)
         do {
-            if try await engine.resolve(conflict, keeping: choice) {
-                clearResumePoints(for: [conflict.name], in: library)
-            }
+            try await engine.resolve(conflict.game, keeping: choice)
             lastMessage = choice == .keepLocal
-                ? "Kept the iPhone \(item) for \(title). The cloud copy is in Sync Backups."
-                : "Kept the cloud \(item) for \(title). The iPhone copy is in Sync Backups."
+                ? "Kept this iPhone's saves for \(title). The \(conflict.cloudDevice) copy is in Sync Backups."
+                : "Kept the \(conflict.cloudDevice) saves for \(title). This iPhone's copy is in Sync Backups."
         } catch {
             lastMessage = "Couldn't settle \(title): \(error.localizedDescription)"
         }
-        deferredConflicts = engine.deferredConflicts()
-    }
-
-    /// Brings a put-off conflict back so the player can choose now.
-    func ask(_ conflict: SyncConflict) {
-        guard !pendingConflicts.contains(conflict) else { return }
-        pendingConflicts.insert(conflict, at: 0)
-    }
-
-    /// Leaves both copies alone for now. It's listed in Save Sync until decided,
-    /// and asked again only if either copy changes.
-    func decideLater(_ conflict: SyncConflict, library: GameLibrary) {
-        pendingConflicts.removeAll { $0.name == conflict.name }
-        guard let engine = engine(library: library) else { return }
-        try? engine.postpone(conflict)
-        deferredConflicts = engine.deferredConflicts()
-    }
-
-    /// A game whose battery save was replaced starts from that save, not an older snapshot.
-    private func clearResumePoints(for keys: [String], in library: GameLibrary) {
-        let folders = Set(keys.filter { $0.hasSuffix(".sav") }.map(SaveSyncEngine.gameFolder(of:)))
-        for game in library.games where folders.contains(LibraryCatalog.gameFolder(forSave: library.saveURL(for: game))) {
-            SaveStateStore(folder: library.statesFolder(for: game)).delete(SaveStateStore.autoSlot)
-        }
+        conflicts = engine.conflicts()
     }
 }

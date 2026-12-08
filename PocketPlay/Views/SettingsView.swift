@@ -244,6 +244,7 @@ struct SaveSyncView: View {
     @EnvironmentObject private var sync: SaveSyncManager
     @EnvironmentObject private var library: GameLibrary
     @EnvironmentObject private var running: RunningGame
+    @State private var choosing: RecordConflict?
 
     var body: some View {
         Form {
@@ -270,7 +271,7 @@ struct SaveSyncView: View {
                     ForEach(SaveSyncManager.Service.allCases) { Text($0.title).tag($0) }
                 }
             } footer: {
-                Text("Copies each game's in-game save and save-state slots 1–8 to a folder per game on the service, so you can carry on from another device. Anything changed in only one place is copied to the other. If it changed in both, you choose which to keep, and the one replaced is kept in Saves > Sync Backups. Syncs when the app opens or goes to the background, when you leave a game, and when you tap Sync Now. The automatic resume point stays on this iPhone.")
+                Text("Keeps each game's in-game save, resume point and save-state slots together as one copy per game, so you can carry on from another device. If a game was played only here or only elsewhere since the last sync, the newer copy is brought across whole; the one replaced is kept in Saves > Sync Backups. If it was played in both places, it's marked Conflicted until you choose. Syncs when the app opens or goes to the background, when you leave a game, and when you tap Sync Now.")
             }
 
             if sync.service == .googleDrive && GoogleDriveConfig.isConfigured {
@@ -284,21 +285,38 @@ struct SaveSyncView: View {
                 }
             }
 
-            if sync.service != .off && !sync.deferredConflicts.isEmpty {
+            if sync.service != .off && !sync.conflicts.isEmpty {
                 Section {
-                    ForEach(sync.deferredConflicts) { conflict in
+                    ForEach(sync.conflicts) { conflict in
                         Button {
-                            sync.ask(conflict)
+                            choosing = conflict
                         } label: {
-                            LabeledContent(sync.title(for: conflict, in: library),
-                                           value: conflict.stateSlot.map { "Slot \($0) · Choose" } ?? "Save · Choose")
+                            LabeledContent {
+                                Text("Choose")
+                            } label: {
+                                Label(sync.title(for: conflict, in: library), systemImage: "exclamationmark.triangle.fill")
+                                    .labelStyle(ConflictLabelStyle())
+                            }
                         }
                         .foregroundStyle(.primary)
+                        .disabled(sync.isResolving)
                     }
                 } header: {
-                    Text("Waiting for You")
+                    Text("Conflicted")
                 } footer: {
-                    Text("These saves changed on this iPhone and in \(sync.service.title). Neither copy is touched until you choose.")
+                    Text("These games were played on this iPhone and on another device since they last synced. Neither copy is touched until you choose. The save, resume point and save states stay together; the copy you don't keep goes to Saves > Sync Backups.")
+                }
+            }
+
+            if sync.service != .off {
+                Section {
+                    TextField("Device Name", text: $sync.deviceName)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("This Device")
+                } footer: {
+                    Text("Shown on your other devices when they have to choose between copies.")
                 }
             }
 
@@ -327,7 +345,28 @@ struct SaveSyncView: View {
         }
         .navigationTitle("Save Sync")
         .onAppear { sync.refreshAvailability() }
+        .confirmationDialog(choosing.map { "Keep which saves for \(sync.title(for: $0, in: library))?" } ?? "",
+                            isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+                            titleVisibility: .visible, presenting: choosing) { conflict in
+            Button("This iPhone — saved \(Self.savedFormatter.string(from: conflict.localSavedAt))") {
+                Task { await sync.resolve(conflict, keeping: .keepLocal, library: library, running: running) }
+            }
+            Button("\(conflict.cloudDevice) — saved \(Self.savedFormatter.string(from: conflict.cloudSavedAt))") {
+                Task { await sync.resolve(conflict, keeping: .keepCloud, library: library, running: running) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its save, resume point and save states are kept together. The other copy goes to Saves > Sync Backups.")
+        }
     }
+
+    static let savedFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        f.doesRelativeDateFormatting = true
+        return f
+    }()
 
     /// "Today at 12:55 PM", "Yesterday at…", or the date, in the phone's own language and time zone.
     private static let lastSyncedFormatter: DateFormatter = {
@@ -359,5 +398,15 @@ struct LicenseTextView: View {
         guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
               let text = try? String(contentsOf: url) else { return "Licence text missing from this build." }
         return text
+    }
+}
+
+/// The warning icon in orange beside the game's name.
+private struct ConflictLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon.foregroundStyle(.orange)
+            configuration.title
+        }
     }
 }

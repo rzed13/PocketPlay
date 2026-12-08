@@ -107,7 +107,6 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $showingSettings) {
                 SettingsView()
-                    .syncConflictPrompt(inSettings: true)
                     .environmentObject(library)
                     .environmentObject(running)
                     .environmentObject(sync)
@@ -125,7 +124,8 @@ struct LibraryView: View {
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(games) { game in
                     GameTile(game: game, artwork: library.artwork(for: game),
-                             revision: library.artworkRevision)
+                             revision: library.artworkRevision,
+                             conflicted: sync.isConflicted(game, in: library))
                         .onTapGesture { playing = game }
                         .contextMenu { menu(for: game) }
                 }
@@ -190,6 +190,8 @@ private struct GameTile: View {
     let artwork: UIImage?
     /// Changes when art is added or removed, so the tile redraws.
     let revision: Int
+    /// Its saves changed here and on another device; chosen in Settings › Save Sync.
+    let conflicted: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -210,6 +212,18 @@ private struct GameTile: View {
             }
             .aspectRatio(1, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .topLeading) {
+                if conflicted {
+                    Label("Conflicted", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(.orange, in: Capsule())
+                        .padding(6)
+                        .accessibilityLabel("Sync conflict: choose a copy in Settings, Save Sync")
+                }
+            }
             Text(game.title)
                 .font(.headline)
                 .lineLimit(2)
