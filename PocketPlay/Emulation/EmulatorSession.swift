@@ -190,8 +190,8 @@ final class EmulatorSession: ObservableObject {
 
             // Pace to the console's frame rate, nudged by how full the audio buffer is
             // (when there's sound to keep fed).
-            let fill = audio.bufferedFraction
-            let adjust = withSound ? (fill - 0.25) * 0.02 : 0
+            // 0.08 per second off target: 60 ms short runs about half a percent faster.
+            let adjust = withSound ? min(max(audio.bufferError * 0.08, -0.02), 0.02) : 0
             nextFrame += frameInterval * (1 + adjust)
             let now = CACurrentMediaTime()
             if nextFrame > now {
