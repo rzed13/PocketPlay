@@ -21,12 +21,14 @@ enum DSOnline {
 
     /// Community-run services that took over online play for DS games.
     static let popular: [Server] = [
+        // This address is the WiiLink team's DNS; for DS games it sends logins to Wiimmfi's
+        // servers (checked: it answers nas.nintendowifi.net with Wiimmfi's 178.62.43.212).
         Server(name: "Wiimmfi", address: "167.235.229.36",
-               about: "The longest-running service, with the largest number of supported games and players.",
+               about: "The longest-running service, with the most supported games and players.",
                website: URL(string: "https://wiimmfi.de")!),
         Server(name: "WiiLink WFC", address: "5.161.56.11",
                about: "A newer service from the WiiLink team, run separately from Wiimmfi.",
-               website: URL(string: "https://www.wiilink.ca")!),
+               website: URL(string: "https://wfc.wiilink.ca")!),
         Server(name: "AltWFC", address: "172.104.88.237",
                about: "An independent service built on the open-source AltWFC server.",
                website: URL(string: "https://github.com/barronwaffles/dwc_network_server_emulator")!),

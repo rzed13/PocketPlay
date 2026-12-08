@@ -44,6 +44,7 @@ struct SettingsView: View {
                     }
                     NavigationLink("Audio") { AudioSettingsView() }
                     NavigationLink("Cores") { CoresView() }
+                    NavigationLink("Online Multiplayer") { OnlineMultiplayerView() }
                     NavigationLink {
                         SaveSyncView()
                     } label: {

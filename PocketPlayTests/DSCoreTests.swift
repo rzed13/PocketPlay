@@ -239,6 +239,25 @@ final class DSCoreTests: XCTestCase {
         }
     }
 
+    /// Online Multiplayer › DS: the popular list, the choice kept, bad addresses ignored, Reset.
+    func testServerChoiceIsKeptAndReset() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "DSOnline-\(UUID())"))
+        XCTAssertEqual(DSOnline.popular.map(\.name), ["Wiimmfi", "WiiLink WFC", "AltWFC"])
+        XCTAssertEqual(DSOnline.popular.map(\.address), ["167.235.229.36", "5.161.56.11", "172.104.88.237"])
+        XCTAssertEqual(DSOnline.serverAddress(defaults: defaults), "167.235.229.36", "Wiimmfi by default")
+        DSOnline.setServerAddress("5.161.56.11", defaults: defaults)
+        XCTAssertEqual(DSOnline.server(at: DSOnline.serverAddress(defaults: defaults))?.name, "WiiLink WFC")
+        DSOnline.setServerAddress("192.168.1.20", defaults: defaults)
+        XCTAssertEqual(DSOnline.serverAddress(defaults: defaults), "192.168.1.20")
+        XCTAssertNil(DSOnline.server(at: "192.168.1.20"))
+        defaults.set("not an address", forKey: DSOnline.serverKey)
+        XCTAssertEqual(DSOnline.serverAddress(defaults: defaults), "167.235.229.36", "a bad stored value falls back")
+        DSOnline.setServerAddress("172.104.88.237", defaults: defaults)
+        DSOnline.reset(defaults: defaults)
+        XCTAssertEqual(DSOnline.serverAddress(defaults: defaults), "167.235.229.36")
+        for server in DSOnline.popular { XCTAssertNotNil(DSOnline.parse(server.address), server.name) }
+    }
+
     func testDSUsesMelonDSAndItsControls() {
         XCTAssertEqual(EmulationCore.melonDS.platforms, [.nds])
         XCTAssertEqual(CoreSetting.core(for: .nds), .melonDS)
