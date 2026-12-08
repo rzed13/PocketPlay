@@ -9,7 +9,9 @@ import Foundation
 /// Needs the iCloud capability, which only a paid developer team can sign.
 /// Until then `containerURL()` returns nil and the option shows as unavailable.
 final class ICloudDriveProvider: SaveSyncProvider {
-    static let containerIdentifier = "iCloud.com.pocketplayapp.ios"
+    /// "iCloud." plus the app's bundle ID, the name Xcode gives the container
+    /// when the capability is added, so it follows the bundle ID if that changes.
+    static let containerIdentifier = "iCloud." + (Bundle.main.bundleIdentifier ?? "com.pocketplayw5k99ft74j.app")
     let displayName = "iCloud Drive"
 
     /// Looks up the container; slow the first time, so call it off the main thread.

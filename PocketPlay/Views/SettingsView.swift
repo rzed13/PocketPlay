@@ -135,7 +135,7 @@ struct DisplaySettingsView: View {
             } header: {
                 Text("Screen Effect")
             } footer: {
-                Text("LCD Grid draws the gaps between pixels and a little of the slow fade of a handheld screen. Colour Correction shows colours closer to how the colour and advance handhelds' screens looked (original Game Boy games are left as they are). Screenshots and save-state pictures always use the plain image.")
+                Text("LCD Grid draws the gaps between pixels and a little of the slow fade of a handheld screen. Colour Correction shows colours closer to how the GBC and GBA screens looked (GB games are left as they are). Screenshots and save-state pictures always use the plain image.")
             }
             Section {
                 PalettePreview(palette: GBPalette(rawValue: palette) ?? .auto)
@@ -160,7 +160,7 @@ struct DisplaySettingsView: View {
             } header: {
                 Text("GB Palette")
             } footer: {
-                Text("Colours for original Game Boy games, with either core. Auto uses each core's own colours (games made for the Super Game Boy colour themselves in mGBA). Game Boy Color games keep their own colours. A paused game picks up the new colours when you resume it.")
+                Text("Colours for GB games, with either core. Auto uses each core's own colours (GB games with built-in colour borders colour themselves in mGBA). GBC games keep their own colours. A paused game picks up the new colours when you resume it.")
             }
         }
         .navigationTitle("Display")
@@ -268,7 +268,7 @@ struct CoreInfo {
                 developer: "Lior Halphon",
                 license: "Expat (MIT) License",
                 website: URL(string: "https://sameboy.github.io")!,
-                notes: "A highly accurate Game Boy and Game Boy Color core. Built unmodified from the official \(core.version) source (its emulation core only), with its own open-source boot ROMs. Battery saves are shared with mGBA, so you can switch back and forth; save states are not.",
+                notes: "A highly accurate GB and GBC core. Built unmodified from the official \(core.version) source (its emulation core only), with its own open-source boot ROMs. Battery saves are shared with mGBA, so you can switch back and forth; save states are not.",
                 creditsEntry: .sameBoy)
         }
     }
@@ -281,9 +281,9 @@ struct CoresView: View {
     var body: some View {
         List {
             Section {
-                picker("Game Boy", selection: $gbCore)
-                picker("Game Boy Color", selection: $gbcCore)
-                LabeledContent("Game Boy Advance", value: EmulationCore.mgba.name)
+                picker("GB", selection: $gbCore)
+                picker("GBC", selection: $gbcCore)
+                LabeledContent("GBA", value: EmulationCore.mgba.name)
             } footer: {
                 Text("The core is the part of the app that runs the games. A change applies the next time you start a game. Save states only load in the core that made them; battery saves work in both.")
             }

@@ -1,3 +1,7 @@
+# PocketPlay
+# Copyright (C) 2026 rzed13
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # XcodeGen spec. Generate the Xcode project with:  xcodegen generate
 # The .xcodeproj is not committed; this file is the source of truth.
 name: PocketPlay
@@ -47,13 +51,11 @@ targets:
         INFOPLIST_FILE: PocketPlay/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-      # TEMPORARY: Settings › Developer (DevTools.swift). Remove SHOW_DEV_TOOLS
-      # from Release before App Store submission (TestFlight ships the same build).
+      # Settings › Developer (DevTools.swift) is in Debug builds only, so it
+      # never ships in a Release (TestFlight / App Store) build.
       configs:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG SHOW_DEV_TOOLS"
-        Release:
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "SHOW_DEV_TOOLS"
     scheme:
       testTargets:
         - PocketPlayTests

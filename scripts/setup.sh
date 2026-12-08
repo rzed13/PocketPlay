@@ -1,4 +1,8 @@
 #!/bin/bash
+# PocketPlay
+# Copyright (C) 2026 rzed13
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # One-time setup: fetches the pinned mGBA and SameBoy sources and checks for
 # build tools.
 set -euo pipefail

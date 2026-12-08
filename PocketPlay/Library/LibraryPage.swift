@@ -14,9 +14,7 @@ enum LibraryPage: Hashable {
     var title: String {
         switch self {
         case .recent: return "Recent"
-        case .console(.gb): return "Game Boy"
-        case .console(.gbc): return "Game Boy Color"
-        case .console(.gba): return "Game Boy Advance"
+        case .console(let platform): return platform.displayName
         }
     }
 

@@ -57,6 +57,10 @@ final class EmulatorSession: ObservableObject {
     private let core: OpaquePointer
     private let fps: Double
     private var thread: Thread?
+    /// Signalled by the emulation thread as it exits.
+    private var threadExited: DispatchSemaphore?
+    /// When the next frame is due. Emulation thread only.
+    private var nextFrame = CACurrentMediaTime()
     private let commandLock = NSLock()
     private var pendingCommands: [(OpaquePointer) -> Void] = []
     private let speedLock = NSLock()
@@ -65,6 +69,10 @@ final class EmulatorSession: ObservableObject {
     private var running = false
     private var paused = false
     private var audioScratch = [Int16](repeating: 0, count: 4096 * 2)
+    /// Frame memory to reuse, so a frame isn't a fresh allocation 60 times a
+    /// second. Emulation thread only.
+    private var framePool: [PixelBuffer] = []
+    private static let framePoolSize = 4
 
     // Debug diagnostics, printed every 2 seconds by `logStats()`.
     private var statFrames = 0
@@ -74,7 +82,7 @@ final class EmulatorSession: ObservableObject {
 
     /// Original Game Boy colours in use, and the watch for a new choice in Settings.
     private var palette = GBPalette.auto
-    private var paletteObserver: NSObjectProtocol?
+    private var paletteWatcher: SettingWatcher?
 
     /// The battery save file the core has open.
     let saveURL: URL
@@ -100,8 +108,7 @@ final class EmulatorSession: ObservableObject {
         palette = GBPalette.current
         palette.apply(to: core)
         // A palette chosen in Settings shows on the next frame.
-        paletteObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        paletteWatcher = SettingWatcher(key: GBPalette.key) { [weak self] in
             guard let self, GBPalette.current != self.palette else { return }
             let palette = GBPalette.current
             self.palette = palette
@@ -110,7 +117,6 @@ final class EmulatorSession: ObservableObject {
     }
 
     deinit {
-        if let paletteObserver { NotificationCenter.default.removeObserver(paletteObserver) }
         stop()
         emu_destroy(core)
     }
@@ -130,7 +136,16 @@ final class EmulatorSession: ObservableObject {
         runState.unlock()
 
         audio.start()
-        let thread = Thread { [weak self] in self?.runLoop() }
+        // The thread holds the session only for one frame at a time, so a
+        // session that's dropped without `stop()` ends its thread instead of
+        // keeping itself (and the core) alive forever.
+        let exited = DispatchSemaphore(value: 0)
+        threadExited = exited
+        nextFrame = CACurrentMediaTime()
+        let thread = Thread { [weak self] in
+            while let session = self, session.step() {}
+            exited.signal()
+        }
         thread.name = "Emulation"
         thread.qualityOfService = .userInteractive
         self.thread = thread
@@ -142,8 +157,11 @@ final class EmulatorSession: ObservableObject {
         running = false
         runState.broadcast()
         runState.unlock()
-        // Wait for the loop to exit so no frame runs after this returns.
-        while thread?.isFinished == false { usleep(1000) }
+        // Wait for the loop to exit so no frame runs after this returns, unless
+        // this is the emulation thread itself (the session's last owner let
+        // go of it there): it stops by itself after this frame.
+        if let thread, thread != Thread.current { threadExited?.wait() }
+        threadExited = nil
         thread = nil
         audio.stop()
     }
@@ -169,24 +187,27 @@ final class EmulatorSession: ObservableObject {
 
     // MARK: Frame loop
 
-    private func runLoop() {
+    /// Runs one frame (or waits a while when paused). Returns false once stopped.
+    private func step() -> Bool {
         let frameInterval = 1.0 / fps
-        var nextFrame = CACurrentMediaTime()
-
-        while true {
+        do {
             runState.lock()
             while running && paused && !hasCommands {
-                runState.wait()
+                // Wakes now and then so the thread lets go of the session between waits.
+                if !runState.wait(until: Date(timeIntervalSinceNow: 0.5)) {
+                    runState.unlock()
+                    return true
+                }
             }
             let keepRunning = running
             let isPaused = paused
             runState.unlock()
-            guard keepRunning else { break }
+            guard keepRunning else { return false }
 
             drainCommands()
             if isPaused {
                 nextFrame = CACurrentMediaTime()
-                continue
+                return true
             }
 
             let multiplier = speedLock.locked { speedMultiplier }
@@ -216,6 +237,7 @@ final class EmulatorSession: ObservableObject {
                 nextFrame = now // We fell far behind (e.g. app was busy); don't try to catch up.
             }
         }
+        return true
     }
 
     private var hasCommands: Bool {
@@ -275,14 +297,28 @@ final class EmulatorSession: ObservableObject {
         guard width > 0, height > 0, let pixels = emu_framebuffer(core) else { return nil }
         let stride = emu_video_stride(core)
         let rowBytes = Int(width) * 4
-        var data = Data(count: rowBytes * Int(height))
-        data.withUnsafeMutableBytes { dest in
+        let buffer = frameBuffer(count: rowBytes * Int(height))
+        if stride == Int(width) {   // stride is in pixels: rows are already packed
+            buffer.bytes.copyMemory(from: UnsafeRawPointer(pixels), byteCount: buffer.count)
+        } else {
             for row in 0..<Int(height) {
-                let src = UnsafeRawPointer(pixels + row * stride)
-                (dest.baseAddress! + row * rowBytes).copyMemory(from: src, byteCount: rowBytes)
+                (buffer.bytes + row * rowBytes).copyMemory(from: UnsafeRawPointer(pixels + row * stride),
+                                                           byteCount: rowBytes)
             }
         }
-        return VideoFrame(width: Int(width), height: Int(height), pixels: data)
+        return VideoFrame(width: Int(width), height: Int(height), buffer: buffer)
+    }
+
+    /// A buffer of `count` bytes that nothing else holds: a free one from the
+    /// pool, or a new one.
+    private func frameBuffer(count: Int) -> PixelBuffer {
+        if framePool.first?.count != count { framePool.removeAll() }   // a new screen size
+        for index in framePool.indices where isKnownUniquelyReferenced(&framePool[index]) {
+            return framePool[index]
+        }
+        let buffer = PixelBuffer(count: count)
+        if framePool.count < Self.framePoolSize { framePool.append(buffer) }
+        return buffer
     }
 
     /// The raw screen, without display shaders, for screenshots and state

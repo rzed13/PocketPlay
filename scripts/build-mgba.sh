@@ -1,4 +1,8 @@
 #!/bin/bash
+# PocketPlay
+# Copyright (C) 2026 rzed13
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # Builds mGBA as a static library for iOS devices and the iOS Simulator,
 # then packages both into Vendor/mGBA.xcframework for Xcode to link.
 #

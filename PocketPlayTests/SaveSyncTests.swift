@@ -99,6 +99,35 @@ final class SaveSyncTests: XCTestCase {
         try phone.write("slot2 \(tag)", to: phone.state(2))
     }
 
+    /// Replacing goes through a temporary file renamed over the old one.
+    func testReplaceFileIsAtomicAndCreatesFolders() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("new.sav")
+        let destination = folder.appendingPathComponent("Game/Game.sav")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: source)
+        try replaceFile(at: destination, with: source)          // folder made as needed
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        try Data("newer".utf8).write(to: source)
+        try replaceFile(at: destination, with: source)          // over an existing file
+        XCTAssertEqual(try Data(contentsOf: destination), Data("newer".utf8))
+        XCTAssertEqual(try Data(contentsOf: source), Data("newer".utf8), "the source is copied, not moved")
+        let left = try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path)
+        XCTAssertEqual(left, ["Game.sav"], "no temporary files left")
+    }
+
+    /// Google's answer must carry the same state value the sign-in sent.
+    func testGoogleSignInChecksState() throws {
+        let good = URL(string: "com.example:/oauth2redirect?state=abc&code=xyz")!
+        XCTAssertEqual(try GoogleDriveProvider.signInCode(from: good, state: "abc"), "xyz")
+        XCTAssertThrowsError(try GoogleDriveProvider.signInCode(from: good, state: "other"))
+        let noState = URL(string: "com.example:/oauth2redirect?code=xyz")!
+        XCTAssertThrowsError(try GoogleDriveProvider.signInCode(from: noState, state: "abc"))
+        let noCode = URL(string: "com.example:/oauth2redirect?state=abc")!
+        XCTAssertThrowsError(try GoogleDriveProvider.signInCode(from: noCode, state: "abc"))
+    }
+
     func testCatalogMapsResumePointAndSlots() {
         let catalog = LibraryCatalog(savesFolder: phone.saves, stateFolders: [Self.game: phone.states])
         XCTAssertEqual(catalog.localURL(of: "States/resume.ss", in: Self.game), phone.state(0))

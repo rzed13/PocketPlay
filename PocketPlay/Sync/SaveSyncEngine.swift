@@ -491,10 +491,20 @@ struct SaveSyncEngine {
     }()
 }
 
-/// Replaces `destination` with `source`, creating folders as needed.
+/// Replaces `destination` with a copy of `source`, creating folders as needed.
+/// The copy goes to a temporary file beside it first and is then renamed over
+/// the old file in one step, so a crash leaves either the old file or the new
+/// one, never neither.
 func replaceFile(at destination: URL, with source: URL) throws {
     let fm = FileManager.default
-    try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-    try fm.copyItem(at: source, to: destination)
+    let folder = destination.deletingLastPathComponent()
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    let temp = folder.appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).sync")
+    try fm.copyItem(at: source, to: temp)
+    if rename(temp.path, destination.path) != 0 {
+        let code = errno
+        try? fm.removeItem(at: temp)
+        throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path,
+                                                       NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)])
+    }
 }

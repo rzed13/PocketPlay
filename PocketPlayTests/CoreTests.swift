@@ -220,6 +220,89 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(emu_load_state(mgba, sbState.path))
     }
 
+    /// A state is written beside the slot and renamed over it, so the old
+    /// state survives until the new one is complete. Both cores.
+    func testStatesAreWrittenAtomically() throws {
+        let rom = try makeROM(color: true)
+        for core in [EmulationCore.mgba, .sameboy] {
+            let emu = try create(core, rom: rom, save: folder.appendingPathComponent("\(core).sav"))
+            defer { emu_destroy(emu) }
+            for _ in 0..<10 { emu_run_frame(emu) }
+            let slot = folder.appendingPathComponent("\(core).ss")
+            try Data("old".utf8).write(to: slot)
+            let before = try FileManager.default.attributesOfItem(atPath: slot.path)[.systemFileNumber] as? Int
+            XCTAssertTrue(emu_save_state(emu, slot.path), "\(core)")
+            let after = try FileManager.default.attributesOfItem(atPath: slot.path)[.systemFileNumber] as? Int
+            XCTAssertNotEqual(before, after, "\(core): a new file replaced the slot, not an in-place rewrite")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: slot.path + ".write"), "\(core): no temp file left")
+            XCTAssertTrue(emu_load_state(emu, slot.path), "\(core)")
+            // A slot in a folder that isn't there fails cleanly and leaves nothing behind.
+            let missing = folder.appendingPathComponent("nope/\(core).ss")
+            XCTAssertFalse(emu_save_state(emu, missing.path), "\(core)")
+        }
+    }
+
+    // MARK: Sessions
+
+    private func makeSession() throws -> EmulatorSession {
+        let rom = try makeROM()
+        let game = Game(id: UUID(), title: "Test", platform: .gb, romFileName: rom.lastPathComponent,
+                        dateAdded: Date(), lastPlayed: nil)
+        let session = try EmulatorSession(game: game, romURL: rom, saveURL: folder.appendingPathComponent("t.sav"))
+        session.audio.isMuted = true
+        return session
+    }
+
+    /// A session dropped without `stop()` ends its thread and frees itself.
+    func testDroppedSessionEndsItsThread() throws {
+        weak var weakSession: EmulatorSession?
+        try autoreleasepool {
+            let session = try makeSession()
+            weakSession = session
+            session.start()
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while weakSession != nil && Date() < deadline { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        XCTAssertNil(weakSession, "the emulation thread kept the session alive")
+    }
+
+    /// The same for a paused session, whose thread is waiting rather than running frames.
+    func testDroppedPausedSessionEndsItsThread() throws {
+        weak var weakSession: EmulatorSession?
+        try autoreleasepool {
+            let session = try makeSession()
+            weakSession = session
+            session.start()
+            session.setPaused(true)
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while weakSession != nil && Date() < deadline { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        XCTAssertNil(weakSession, "the paused emulation thread kept the session alive")
+    }
+
+    /// Frame memory is reused once nothing holds it, and never while a frame or an image does.
+    func testFrameBuffersAreReusedOnlyWhenFree() throws {
+        let session = try makeSession()
+        let held = try XCTUnwrap(session.makeFrame())
+        weak var imageBuffer: PixelBuffer?
+        var image: CGImage?
+        do {
+            let next = try XCTUnwrap(session.makeFrame())
+            XCTAssertFalse(held.buffer === next.buffer, "a held frame's memory was reused")
+            imageBuffer = next.buffer
+            image = next.cgImage
+        }
+        XCTAssertNotNil(image)
+        let third = try XCTUnwrap(session.makeFrame())
+        XCTAssertFalse(third.buffer === held.buffer || third.buffer === imageBuffer, "memory in use was reused")
+        image = nil
+        let fourth = try XCTUnwrap(session.makeFrame())
+        XCTAssertTrue(fourth.buffer === imageBuffer, "memory freed by the image is reused")
+        withExtendedLifetime((held, third)) {}
+    }
+
     // MARK: State tags
 
     func testStatesAreTaggedWithCoreAndVersion() throws {

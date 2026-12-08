@@ -34,8 +34,12 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
     private static let keychainService = "PocketPlay.GoogleDrive"
     private static let emailKey = "googleDriveEmail"
 
+    // The access token and any refresh under way, under `tokenLock`: several
+    // sync requests can ask for a token at once.
+    private let tokenLock = NSLock()
     private var accessToken: String?
     private var accessTokenExpiry = Date.distantPast
+    private var refreshing: Task<String, Error>?
     private var folderID: String?
     /// Subfolders of "PocketPlay Saves" by path, e.g. "Pokemon Yellow/States".
     private var folderIDs: [String: String] = [:]
@@ -51,6 +55,8 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         guard GoogleDriveConfig.isConfigured else { throw SyncError.unavailable("Google Drive isn't set up in this build.") }
         let verifier = Self.randomString(64)
         let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+        // Comes back with the answer, so an answer to some other sign-in is refused.
+        let state = Self.randomString(32)
         var components = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
         components.queryItems = [
             .init(name: "client_id", value: GoogleDriveConfig.clientID),
@@ -59,6 +65,7 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
             .init(name: "scope", value: GoogleDriveConfig.scope),
             .init(name: "code_challenge", value: challenge),
             .init(name: "code_challenge_method", value: "S256"),
+            .init(name: "state", value: state),
         ]
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: components.url!, callbackURLScheme: GoogleDriveConfig.redirectScheme) { url, error in
@@ -70,10 +77,7 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
             authSession = session
             session.start()
         }
-        guard let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "code" })?.value else {
-            throw SyncError.server("Google didn't return a sign-in code.")
-        }
+        let code = try Self.signInCode(from: callback, state: state)
         let tokens = try await tokenRequest([
             "grant_type": "authorization_code",
             "code": code,
@@ -95,7 +99,10 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
             URLSession.shared.dataTask(with: request).resume()
         }
         Self.refreshToken = nil
-        accessToken = nil
+        tokenLock.withLock {
+            accessToken = nil
+            refreshing = nil
+        }
         folderID = nil
         folderIDs = [:]
         UserDefaults.standard.removeObject(forKey: Self.emailKey)
@@ -242,7 +249,7 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            if status == 401 { accessToken = nil }
+            if status == 401 { tokenLock.withLock { accessToken = nil } }
             throw SyncError.server("Google Drive error \(status).")
         }
         return data
@@ -255,19 +262,50 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
 
     // MARK: Tokens
 
-    private func validAccessToken() async throws -> String {
-        if let accessToken, accessTokenExpiry > Date().addingTimeInterval(60) { return accessToken }
-        guard let refresh = Self.refreshToken else { throw SyncError.notSignedIn }
-        let tokens = try await tokenRequest(["grant_type": "refresh_token", "refresh_token": refresh])
-        store(tokens)
-        guard let token = accessToken else { throw SyncError.server("Couldn't refresh the Google sign-in.") }
-        return token
+    /// The sign-in code from Google's answer, checking it answers this sign-in.
+    static func signInCode(from callback: URL, state: String) throws -> String {
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard items.first(where: { $0.name == "state" })?.value == state else {
+            throw SyncError.server("The Google sign-in didn't match. Please try again.")
+        }
+        guard let code = items.first(where: { $0.name == "code" })?.value else {
+            throw SyncError.server("Google didn't return a sign-in code.")
+        }
+        return code
     }
 
-    private func store(_ tokens: [String: Any]) {
-        accessToken = tokens["access_token"] as? String
+    /// A current access token. Requests that need one at the same time share a single refresh.
+    private func validAccessToken() async throws -> String {
+        let task: Task<String, Error> = try tokenLock.withLock {
+            if let accessToken, accessTokenExpiry > Date().addingTimeInterval(60) {
+                let token = accessToken
+                return Task { token }
+            }
+            if let refreshing { return refreshing }
+            guard let refresh = Self.refreshToken else { throw SyncError.notSignedIn }
+            let task = Task { () throws -> String in
+                let tokens = try await self.tokenRequest(["grant_type": "refresh_token", "refresh_token": refresh])
+                guard let token = self.store(tokens) else {
+                    throw SyncError.server("Couldn't refresh the Google sign-in.")
+                }
+                return token
+            }
+            refreshing = task
+            return task
+        }
+        defer { tokenLock.withLock { if refreshing == task { refreshing = nil } } }
+        return try await task.value
+    }
+
+    @discardableResult
+    private func store(_ tokens: [String: Any]) -> String? {
+        let token = tokens["access_token"] as? String
         let seconds = (tokens["expires_in"] as? Double) ?? Double(tokens["expires_in"] as? Int ?? 3600)
-        accessTokenExpiry = Date().addingTimeInterval(seconds)
+        tokenLock.withLock {
+            accessToken = token
+            accessTokenExpiry = Date().addingTimeInterval(seconds)
+        }
+        return token
     }
 
     private func tokenRequest(_ fields: [String: String]) async throws -> [String: Any] {

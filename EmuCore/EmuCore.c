@@ -344,12 +344,26 @@ size_t emu_read_audio(EmuCore *emu, int16_t *out, size_t max_frames) {
 
 bool emu_save_state(EmuCore *emu, const char *path) {
     if (emu->sb) return sb_save_state(emu->sb, path);
-    struct VFile *vf = VFileOpen(path, O_CREAT | O_TRUNC | O_RDWR);
-    if (!vf) {
+    // Written to a temporary file and renamed over the slot, so a crash or
+    // the app being closed mid-write never leaves a half-written state.
+    size_t len = strlen(path) + 8;
+    char *temp = malloc(len);
+    if (!temp) {
         return false;
     }
-    bool ok = mCoreSaveStateNamed(emu->core, vf, SAVESTATE_SAVEDATA | SAVESTATE_RTC | SAVESTATE_METADATA);
-    vf->close(vf);
+    snprintf(temp, len, "%s.write", path);
+    bool ok = false;
+    struct VFile *vf = VFileOpen(temp, O_CREAT | O_TRUNC | O_RDWR);
+    if (vf) {
+        ok = mCoreSaveStateNamed(emu->core, vf, SAVESTATE_SAVEDATA | SAVESTATE_RTC | SAVESTATE_METADATA);
+        ok = ok && vf->sync(vf, NULL, 0);
+        vf->close(vf);
+        ok = ok && rename(temp, path) == 0;
+        if (!ok) {
+            unlink(temp);
+        }
+    }
+    free(temp);
     return ok;
 }
 

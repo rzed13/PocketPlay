@@ -1,4 +1,8 @@
 #!/bin/bash
+# PocketPlay
+# Copyright (C) 2026 rzed13
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # Builds SameBoy's emulation core (Core/ only, Expat licence) as a static
 # library for iOS devices and the simulator, packaged as
 # Vendor/SameBoy.xcframework, and assembles SameBoy's own open-source boot

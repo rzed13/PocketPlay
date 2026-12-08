@@ -16,9 +16,9 @@ final class LibraryPageTests: XCTestCase {
         let games = [game("Gold", .gbc, added: 1), game("Ruby", .gba, added: 2)]
         XCTAssertEqual(LibraryPage.pages(for: games), [.recent, .console(.gbc), .console(.gba)])
         XCTAssertEqual(LibraryPage.pages(for: []), [.recent])
-        XCTAssertEqual(LibraryPage.console(.gb).title, "Game Boy")
-        XCTAssertEqual(LibraryPage.console(.gbc).title, "Game Boy Color")
-        XCTAssertEqual(LibraryPage.console(.gba).title, "Game Boy Advance")
+        XCTAssertEqual(LibraryPage.console(.gb).title, "GB")
+        XCTAssertEqual(LibraryPage.console(.gbc).title, "GBC")
+        XCTAssertEqual(LibraryPage.console(.gba).title, "GBA")
     }
 
     func testGamesAreMostRecentFirstWithTitleAsTieBreak() {

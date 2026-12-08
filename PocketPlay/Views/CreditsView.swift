@@ -55,7 +55,7 @@ struct CreditsView: View {
                 }
             }
             .id(Entry.emulationCore)
-            Section("Optional Game Boy Core") {
+            Section("Optional GB / GBC Core") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("SameBoy \(EmulationCore.sameboy.version)").font(.headline)
                     Text("Copyright © 2015-2026 Lior Halphon. Licensed under the Expat (MIT) License. PocketPlay uses SameBoy's emulation core only.")

@@ -78,7 +78,7 @@ final class ScreenUIView: UIView {
     private var usingFallback = false
     private var lastFrame: VideoFrame?
     private var filter = ScreenFilter.current
-    private var defaultsObserver: NSObjectProtocol?
+    private var filterWatcher: SettingWatcher?
     private var tvObserver: NSObjectProtocol?
     /// The phone's game screen: when the TV lets go of the game, it shows the newest frame.
     var followsTV = false
@@ -107,8 +107,7 @@ final class ScreenUIView: UIView {
         isAccessibilityElement = true
         accessibilityLabel = "Game screen"
         // A filter change shows straight away, even on a paused game.
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        filterWatcher = SettingWatcher(key: ScreenFilter.key) { [weak self] in
             guard let self, ScreenFilter.current != self.filter else { return }
             self.filter = .current
             self.pipe.set(filter: self.filter, platform: self.platform)
@@ -124,7 +123,6 @@ final class ScreenUIView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     deinit {
-        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let tvObserver { NotificationCenter.default.removeObserver(tvObserver) }
     }
 
@@ -279,6 +277,12 @@ final class ScreenRenderer {
     /// The newest frame and the one before it (for the LCD's slow response).
     private var current: MTLTexture?
     private var previous: MTLTexture?
+    /// Every texture made for the current frame size, reused once the GPU is done with it.
+    private var pool: [MTLTexture] = []
+    /// How many unfinished GPU draws read each texture. Completion handlers
+    /// run on Metal's own thread, so it's kept under `busyLock`.
+    private var busy: [ObjectIdentifier: Int] = [:]
+    private let busyLock = NSLock()
 
     var hasFrame: Bool { current != nil }
 
@@ -307,16 +311,25 @@ final class ScreenRenderer {
     }
 
     func upload(_ frame: VideoFrame) {
-        // Write into the older of the two textures (never the newest one).
-        var texture = previous !== current ? previous : nil
-        if texture?.width != frame.width || texture?.height != frame.height {
+        guard frame.buffer.count >= frame.bytesPerRow * frame.height else { return }
+        // A new size (another game, or the GB boot logo giving way) starts a new pool.
+        if let first = pool.first, first.width != frame.width || first.height != frame.height {
+            pool.removeAll()
+        }
+        // Never write into the newest frame or one the GPU is still reading:
+        // that could show half of one frame and half of the next.
+        busyLock.lock()
+        var texture = pool.first { $0 !== current && (busy[ObjectIdentifier($0)] ?? 0) == 0 }
+        busyLock.unlock()
+        if texture == nil {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: .rgba8Unorm, width: frame.width, height: frame.height, mipmapped: false)
             descriptor.usage = .shaderRead
             texture = device.makeTexture(descriptor: descriptor)
+            if let texture { pool.append(texture) }
         }
-        guard let texture, frame.pixels.count >= frame.bytesPerRow * frame.height else { return }
-        frame.pixels.withUnsafeBytes { bytes in
+        guard let texture else { return }
+        frame.withUnsafeBytes { bytes in
             texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
                             withBytes: bytes.baseAddress!, bytesPerRow: frame.bytesPerRow)
         }
@@ -369,6 +382,20 @@ final class ScreenRenderer {
             lcdGrid: filter.lcdGrid ? 1 : 0,
             correction: filter.colorCorrection ? correction : 0,
             ghosting: filter.lcdGrid ? 0.25 : 0)
+        // Marked busy until this draw finishes, so `upload` leaves them alone.
+        let used = [current, previous ?? current].map(ObjectIdentifier.init)
+        busyLock.lock()
+        for id in used { busy[id, default: 0] += 1 }
+        busyLock.unlock()
+        commands.addCompletedHandler { [weak self] _ in
+            guard let self else { return }
+            self.busyLock.lock()
+            for id in used {
+                let left = (self.busy[id] ?? 1) - 1
+                self.busy[id] = left > 0 ? left : nil
+            }
+            self.busyLock.unlock()
+        }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(current, index: 0)
         encoder.setFragmentTexture(previous ?? current, index: 1)

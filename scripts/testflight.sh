@@ -1,4 +1,8 @@
 #!/bin/zsh
+# PocketPlay
+# Copyright (C) 2026 rzed13
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
 # Archives a Release build and uploads it to App Store Connect (TestFlight).
 #
 #   scripts/testflight.sh            archive + upload
