@@ -7,6 +7,7 @@
 // thread.
 
 #import <Foundation/Foundation.h>
+#include <TargetConditionals.h>
 #import <QuartzCore/CAMetalLayer.h>
 
 #include "EmuCore3DS.h"
@@ -391,6 +392,13 @@ bool n3ds_is_game(const char *path) {
 
 N3DSCore *n3ds_create(const char *rom_path, const char *save_path, const char *user_dir,
                       unsigned sample_rate, char *error, size_t error_len) {
+#if TARGET_OS_SIMULATOR
+    // The simulator's Metal lacks what MoltenVK needs for this renderer, and
+    // would stop the app; say so instead.
+    (void)rom_path; (void)save_path; (void)user_dir; (void)sample_rate;
+    setError(error, error_len, "3DS games run on a real iPhone or iPad, not in the simulator.");
+    return nullptr;
+#endif
     if (active) {
         setError(error, error_len, "Another 3DS game is already running.");
         return nullptr;

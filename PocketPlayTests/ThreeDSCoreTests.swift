@@ -33,6 +33,11 @@ final class ThreeDSCoreTests: XCTestCase {
     }
 
     private func create(rom: URL, save: URL) throws -> OpaquePointer {
+        #if targetEnvironment(simulator)
+        // The simulator's Metal can't do what MoltenVK needs for Azahar's renderer
+        // (linear textures on shared buffers), so the core runs on devices only.
+        throw XCTSkip("The 3DS core needs a real device")
+        #endif
         var message = [CChar](repeating: 0, count: 256)
         let emu = emu_create_with_core(EmulationCore.azahar.kind, rom.path, save.path, nil, 48000, &message, message.count)
         return try XCTUnwrap(emu, String(cString: message))

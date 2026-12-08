@@ -241,13 +241,14 @@ struct SkinLayout {
         return SIMD2(Float(dx), Float(dy))
     }
 
-    /// The 3DS's left side: the circle pad at the top of the d-pad's square and
-    /// a smaller d-pad below and to the right of it, as on the hardware.
+    /// The 3DS's left side, in the d-pad's square: the circle pad in its top-left
+    /// quarter and a d-pad in the bottom-right, as on the hardware. Together they
+    /// fill the same square, so they line up with the buttons like a lone d-pad.
     private mutating func placeCirclePad() {
         guard !dpad.isEmpty else { return }
-        let area = dpad, side = area.width * 0.54
-        circlePad = Self.square(center: CGPoint(x: area.minX + area.width * 0.34, y: area.minY + area.height * 0.29), side: side)
-        dpad = Self.square(center: CGPoint(x: area.minX + area.width * 0.66, y: area.minY + area.height * 0.73), side: side * 0.92)
+        let area = dpad, gap = area.width * 0.04
+        circlePad = CGRect(x: area.minX, y: area.minY, width: area.width / 2, height: area.height / 2)
+        dpad = CGRect(x: area.midX + gap, y: area.midY + gap, width: area.width / 2 - gap, height: area.height / 2 - gap)
     }
 
     init() {}

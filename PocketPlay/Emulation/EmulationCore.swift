@@ -92,15 +92,15 @@ struct CoreStamp: Equatable {
 }
 
 /// Settings › Cores: which core runs Game Boy and Game Boy Color games.
-/// Game Boy Advance always uses mGBA, SNES bsnes and DS melonDS.
+/// Every other system has one core: GBA mGBA, SNES bsnes, DS melonDS, 3DS Azahar.
 enum CoreSetting {
     static func key(for platform: GamePlatform) -> String { "core.\(platform.rawValue)" }
 
     static func core(for platform: GamePlatform, defaults: UserDefaults = .standard) -> EmulationCore {
-        if platform == .snes { return .bsnes }
-        if platform == .nds { return .melonDS }
-        guard platform != .gba,
-              let raw = defaults.string(forKey: key(for: platform)),
+        if platform == .gba { return .mgba }
+        let cores = EmulationCore.allCases.filter { $0.platforms.contains(platform) }
+        if cores.count == 1 { return cores[0] }
+        guard let raw = defaults.string(forKey: key(for: platform)),
               let core = EmulationCore(rawValue: raw),
               core.platforms.contains(platform) else { return .mgba }
         return core

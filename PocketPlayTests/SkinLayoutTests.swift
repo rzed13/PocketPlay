@@ -9,6 +9,9 @@ import UIKit
 /// Pins down the controller layouts that have been tuned by eye, so a change to one
 /// layout can't quietly move things in another. Sizes and safe-area insets are the
 /// ones measured at run time in the foldable simulator (in a game, status bar hidden).
+/// The left-hand controls: the d-pad, and on 3DS the circle pad above it.
+func leftGroup(_ l: SkinLayout) -> CGRect { l.circlePad.isEmpty ? l.dpad : l.dpad.union(l.circlePad) }
+
 final class SkinLayoutTests: XCTestCase {
     // The folded foldable's cover screen on its side: the camera is top-left when iOS
     // reports the inset on the left, bottom-right when it's on the right.
@@ -70,8 +73,8 @@ final class SkinLayoutTests: XCTestCase {
         for platform in GamePlatform.allCases {
             let l = SkinLayout(size: openLandscapeSize, insets: openLandscapeInsets, platform: platform)
             let rightGap = openLandscapeSize.width - faceKeys(l).maxX
-            XCTAssertLessThanOrEqual(l.dpad.minX, 30, "\(platform) d-pad near the left edge")
-            XCTAssertEqual(l.dpad.minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
+            XCTAssertLessThanOrEqual(leftGroup(l).minX, 30, "\(platform) d-pad near the left edge")
+            XCTAssertEqual(leftGroup(l).minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
         }
     }
 
@@ -95,9 +98,9 @@ final class SkinLayoutTests: XCTestCase {
                 let l = SkinLayout(size: closedSize, insets: insets, platform: platform)
                 let rightGap = closedSize.width - faceKeys(l).maxX
                 let abBottom = closedSize.height - max(l.a.maxY, l.b.maxY)
-                XCTAssertEqual(l.dpad.minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
+                XCTAssertEqual(leftGroup(l).minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
                 _ = abBottom
-                XCTAssertLessThanOrEqual(l.dpad.minX, 20, "\(platform) d-pad near its edge")
+                XCTAssertLessThanOrEqual(leftGroup(l).minX, 20, "\(platform) d-pad near its edge")
                 if platform == .gba { XCTAssertEqual(l.l.minY, l.r.minY, "L and R level") }
             }
         }
@@ -129,7 +132,7 @@ final class SkinLayoutTests: XCTestCase {
             for platform in GamePlatform.allCases {
                 let l = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: fullScreen)
                 let keys = [l.a, l.b, l.x, l.y, l.ab].filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
-                XCTAssertEqual(l.dpad.midY, keys.midY, accuracy: 2, "\(platform) d-pad level with A/B at \(size) fs=\(fullScreen)")
+                XCTAssertEqual(leftGroup(l).midY, keys.midY, accuracy: 2, "\(platform) d-pad level with A/B at \(size) fs=\(fullScreen)")
                 XCTAssertLessThanOrEqual(l.dpad.maxY, size.height - max(insets.bottom, 8), "\(platform) d-pad inside the safe area at \(size)")
                 if platform == .gba {
                     XCTAssertEqual(l.l.minY, l.r.minY, "L/R level at \(size) fs=\(fullScreen)")

@@ -3,7 +3,8 @@ PocketPlay changes to Azahar 2127.1 (GPL-3.0-or-later), applied by scripts/build
 - apple_utils.mm builds for iOS.
 - AudioCore::external_sink_factory: the app takes the audio.
 - Vulkan::present_to_window: the app reads frames back instead of presenting.
-- CITRA_STATIC_MOLTENVK: MoltenVK is linked in, not loaded from a file.
+- CITRA_STATIC_MOLTENVK: MoltenVK is linked in, not loaded from a file, and the
+  texture upload buffer is 128 MiB (Metal on iPhone allows 256 MiB at most).
 
 --- a/externals/CMakeLists.txt
 +++ b/externals/CMakeLists.txt
@@ -239,6 +240,21 @@ PocketPlay changes to Azahar 2127.1 (GPL-3.0-or-later), applied by scripts/build
      if (!vkGetInstanceProcAddr) {
          throw std::runtime_error("Failed GetSymbol vkGetInstanceProcAddr");
      }
+--- a/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
+@@ -163,7 +163,12 @@
+     };
+ }
+ 
++#ifdef CITRA_STATIC_MOLTENVK
++// iPhone: Metal's largest shared buffer can be 256 MiB, and memory is tighter.
++constexpr u64 UPLOAD_BUFFER_SIZE = 128_MiB;
++#else
+ constexpr u64 UPLOAD_BUFFER_SIZE = 512_MiB;
++#endif
+ constexpr u64 DOWNLOAD_BUFFER_SIZE = 16_MiB;
+ 
+ } // Anonymous namespace
 --- a/src/video_core/shader/shader.cpp
 +++ b/src/video_core/shader/shader.cpp
 @@ -4,7 +4,7 @@
