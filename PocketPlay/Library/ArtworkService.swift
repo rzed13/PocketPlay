@@ -4,14 +4,15 @@
 
 import Foundation
 import UIKit
+import zlib
 
 /// Finds box art for games at runtime. Nothing is bundled with the app.
 ///
 /// 1. Work out which No-Intro entry the game is, using the No-Intro lists
 ///    published by the libretro-database project (downloaded once per
-///    console and cached). Tried in order:
-///      a. CRC32 of the file
-///      b. the cartridge serial in the game's header (preferring its region)
+///    console and cached), searching only the game's own console. Tried in order:
+///      a. CRC32 of the file (not for 3DS: the lists checksum encrypted dumps)
+///      b. the game code in the game's header (preferring its region)
 ///      c. the cleaned-up title (file name and header title)
 ///      d. a fuzzy word match on the title
 /// 2. Download "<name>.png" from the libretro-thumbnails Named_Boxarts set,
@@ -21,8 +22,15 @@ actor ArtworkService {
     static let shared = ArtworkService()
 
     /// No-Intro system names, which are also the thumbnail folder names.
-    private static let systems = ["Nintendo - Game Boy", "Nintendo - Game Boy Color", "Nintendo - Game Boy Advance",
-                                          "Nintendo - Super Nintendo Entertainment System"]
+    static func systems(for platform: GamePlatform) -> [String] {
+        switch platform {
+        case .gb, .gbc: return ["Nintendo - Game Boy", "Nintendo - Game Boy Color"]
+        case .gba: return ["Nintendo - Game Boy Advance"]
+        case .snes: return ["Nintendo - Super Nintendo Entertainment System"]
+        case .nds: return ["Nintendo - Nintendo DS"]
+        case .n3ds: return ["Nintendo - Nintendo 3DS"]
+        }
+    }
 
     private struct Entry {
         let name: String
@@ -32,12 +40,18 @@ actor ArtworkService {
         let tokens: Set<String>   // cleaned title words
     }
 
+    /// One console's list, indexed.
+    private struct Index {
+        var entries: [Entry] = []
+        var byCRC: [UInt32: Entry] = [:]
+        var bySerial: [String: [Entry]] = [:]
+        var byKey: [String: [Entry]] = [:]
+    }
+
     private let session: URLSession
     private let cacheFolder: URL
-    private var entries: [Entry] = []
-    private var byCRC: [UInt32: Entry]?
-    private var bySerial: [String: [Entry]] = [:]
-    private var byKey: [String: [Entry]] = [:]
+    /// Loaded lists, by console.
+    private var indexes: [GamePlatform: Index] = [:]
 
     init() {
         let config = URLSessionConfiguration.default
@@ -50,19 +64,18 @@ actor ArtworkService {
     }
 
     /// Downloads art for one game into `destination`. Returns true on success.
-    func fetchArtwork(romURL: URL, title: String, destination: URL) async -> Bool {
-        await loadIndexIfNeeded()
-        guard byCRC != nil else {
+    func fetchArtwork(romURL: URL, title: String, platform: GamePlatform, destination: URL) async -> Bool {
+        guard let index = await index(for: platform) else {
             log("artwork: couldn't download the No-Intro lists")
             return false
         }
-        let data = (try? Data(contentsOf: romURL, options: .mappedIfSafe)) ?? Data()
-        let header = Header(data)
-        let crc = CRC32.checksum(data)
+        let data = (try? Data(contentsOf: romURL, options: .alwaysMapped)) ?? Data()
+        let header = GameHeader(data, platform: platform)
+        let crc = Self.checksum(data, platform: platform)
         log(String(format: "artwork: %@ size=%d crc=%08X header=\"%@\" serial=%@", romURL.lastPathComponent,
-                   data.count, crc, header.title, header.serial ?? "none"))
+                   data.count, crc ?? 0, header.title, header.serial ?? "none"))
 
-        for (step, candidates) in candidateGroups(crc: crc, header: header, title: title) {
+        for (step, candidates) in candidateGroups(index, crc: crc, header: header, title: title) {
             log("artwork: step \(step) found \(candidates.count) candidate(s)")
             for entry in candidates.prefix(6) {
                 if await download(entry, to: destination) {
@@ -75,10 +88,24 @@ actor ArtworkService {
         return false
     }
 
+    /// The CRC32 the No-Intro list would have for this file, or nil where it can't match.
+    static func checksum(_ data: Data, platform: GamePlatform) -> UInt32? {
+        switch platform {
+        case .n3ds:
+            // The lists checksum the encrypted cartridge dumps; files that play here are decrypted.
+            return nil
+        case .snes where data.count % 1024 == 512:
+            // A copier header in front of the game isn't part of the dump.
+            return CRC32.checksum(data.dropFirst(512))
+        default:
+            return CRC32.checksum(data)
+        }
+    }
+
     // MARK: Matching
 
     /// Candidate entries from each matching step, best first. Empty steps are skipped.
-    private func candidateGroups(crc: UInt32, header: Header, title: String) -> [(String, [Entry])] {
+    private func candidateGroups(_ index: Index, crc: UInt32?, header: GameHeader, title: String) -> [(String, [Entry])] {
         var groups: [(String, [Entry])] = []
         var tried = Set<String>()
         func add(_ step: String, _ found: [Entry], region: String? = nil) {
@@ -86,17 +113,17 @@ actor ArtworkService {
             var expanded: [Entry] = []
             for entry in found {
                 expanded.append(entry)
-                expanded.append(contentsOf: byKey[entry.key] ?? [])
+                expanded.append(contentsOf: index.byKey[entry.key] ?? [])
             }
             let fresh = Self.rank(expanded, preferredRegion: region).filter { tried.insert($0.name + $0.system).inserted }
             if !fresh.isEmpty { groups.append((step, fresh)) }
         }
 
         // a. Exact file checksum.
-        if let entry = byCRC?[crc] { add("CRC", [entry]) }
+        if let crc, let entry = index.byCRC[crc] { add("CRC", [entry]) }
 
         // b. Cartridge serial, preferring the region its last letter names.
-        if let serial = header.serial, let found = bySerial[serial] {
+        if let serial = header.serial, let found = index.bySerial[serial] {
             add("serial", found, region: Self.region(forSerialLetter: serial.last))
         }
 
@@ -104,9 +131,9 @@ actor ArtworkService {
         let titles = [title, header.title].filter { !$0.isEmpty }
         for name in titles {
             let key = Self.cleanKey(name)
-            if let found = byKey[key] { add("title", found) }
+            if let found = index.byKey[key] { add("title", found) }
             let loose = Self.cleanKey(name, dropVersionWords: true)
-            let looseMatches = entries.filter { Self.cleanKey($0.name, dropVersionWords: true) == loose }
+            let looseMatches = index.entries.filter { Self.cleanKey($0.name, dropVersionWords: true) == loose }
             if !looseMatches.isEmpty { add("title", looseMatches) }
         }
 
@@ -116,7 +143,7 @@ actor ArtworkService {
             for name in titles {
                 let tokens = Self.tokens(name)
                 guard !tokens.isEmpty else { continue }
-                for entry in entries {
+                for entry in index.entries {
                     let score = Double(tokens.intersection(entry.tokens).count) / Double(tokens.union(entry.tokens).count)
                     if score > best.score { best = (score, [entry]) } else if score == best.score { best.entries.append(entry) }
                 }
@@ -201,25 +228,35 @@ actor ArtworkService {
 
     // MARK: Index
 
-    private func loadIndexIfNeeded() async {
-        guard byCRC == nil else { return }
-        var crcs: [UInt32: Entry] = [:]
-        var all: [Entry] = []
-        for system in Self.systems {
+    /// The lists for one console, loaded once. Nil (and tried again next time) if none downloaded.
+    private func index(for platform: GamePlatform) async -> Index? {
+        if let index = indexes[platform] { return index }
+        var index = Index()
+        for system in Self.systems(for: platform) {
             guard let text = await datFile(for: system) else { continue }
             for record in Self.parseDat(text) {
                 let entry = Entry(name: record.name, system: system, serial: record.serial,
                                   key: Self.cleanKey(record.name), tokens: Self.tokens(record.name))
-                crcs[record.crc] = entry
-                all.append(entry)
-                if let serial = record.serial { bySerial[serial, default: []].append(entry) }
-                byKey[entry.key, default: []].append(entry)
+                index.byCRC[record.crc] = entry
+                index.entries.append(entry)
+                if let serial = record.serial {
+                    for code in Self.serialKeys(serial) { index.bySerial[code, default: []].append(entry) }
+                }
+                index.byKey[entry.key, default: []].append(entry)
             }
         }
-        // Leave the index unset if nothing downloaded, so we try again next time.
-        if !crcs.isEmpty {
-            byCRC = crcs
-            entries = all
+        guard !index.entries.isEmpty else { return nil }
+        indexes[platform] = index
+        return index
+    }
+
+    /// A list's serial in the forms a header gives: "CTR-P-AMKP" is also "AMKP";
+    /// several serials can be listed, comma-separated.
+    static func serialKeys(_ serial: String) -> [String] {
+        serial.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { code -> [String] in
+            let parts = code.split(separator: "-")
+            if parts.count >= 3, let last = parts.last, last.count == 4 { return [code, String(last)] }
+            return [code]
         }
     }
 
@@ -304,54 +341,86 @@ actor ArtworkService {
     }
 }
 
-/// Title and serial from a cartridge header (Game Boy, Game Boy Color or Game Boy Advance).
-private struct Header {
+/// Title and game code from a game's header.
+struct GameHeader {
     var title = ""
     var serial: String?
 
-    init(_ data: Data) {
+    init(_ data: Data, platform: GamePlatform) {
         func ascii(_ range: Range<Int>) -> String {
-            guard data.count >= range.upperBound else { return "" }
+            guard range.lowerBound >= 0, data.count >= range.upperBound else { return "" }
             let bytes = data[data.startIndex + range.lowerBound ..< data.startIndex + range.upperBound]
             return String(bytes: bytes.prefix { $0 != 0 }, encoding: .ascii)?
                 .trimmingCharacters(in: .whitespaces) ?? ""
         }
+        func u32(_ offset: Int) -> Int {
+            guard offset >= 0, data.count >= offset + 4 else { return 0 }
+            return (0..<4).reduce(0) { $0 | Int(data[data.startIndex + offset + $1]) << (8 * $1) }
+        }
         func isCode(_ s: String) -> Bool {
             s.count == 4 && s.allSatisfy { ($0.isUppercase || $0.isNumber) && $0.isASCII }
         }
-        // GBA: fixed value 0x96 at 0xB2.
-        if data.count > 0xB2, data[data.startIndex + 0xB2] == 0x96 {
+        switch platform {
+        case .nds:
+            // Title at 0, four-letter game code ("AMCE") at 0x0C.
+            title = ascii(0..<0x0C)
+            let code = ascii(0x0C..<0x10)
+            serial = isCode(code) ? code : nil
+        case .n3ds:
+            // The product code ("CTR-P-AMKE") is in the first NCCH partition's header.
+            var ncch: Int?
+            if ascii(0x100..<0x104) == "NCSD" {
+                ncch = u32(0x120) * 0x200                 // .3ds/.cci: partition 0
+            } else if ascii(0x100..<0x104) == "NCCH" {
+                ncch = 0                                   // .cxi
+            } else if u32(0) == 0x2020 {
+                // .cia: header, certificates, ticket and TMD, each aligned to 64 bytes, then the content.
+                func align(_ n: Int) -> Int { (n + 63) & ~63 }
+                ncch = align(u32(0)) + align(u32(8)) + align(u32(12)) + align(u32(16))
+            }
+            if let base = ncch, ascii(base + 0x100 ..< base + 0x104) == "NCCH" {
+                let product = ascii(base + 0x150 ..< base + 0x160)
+                let parts = product.split(separator: "-")
+                if parts.count >= 3, let last = parts.last, isCode(String(last)) { serial = String(last) }
+            }
+        case .snes:
+            // Internal title, 21 bytes, in the LoROM or HiROM header (after any copier header).
+            let skip = data.count % 1024 == 512 ? 512 : 0
+            for base in [0x7FC0, 0xFFC0] {
+                let name = ascii(skip + base ..< skip + base + 21)
+                if name.count >= 3, name.allSatisfy({ $0.isASCII && !$0.isNewline }) { title = name; break }
+            }
+        case .gba:
             title = ascii(0xA0..<0xAC)
             let code = ascii(0xAC..<0xB0)
             serial = isCode(code) ? code : nil
-            return
-        }
-        // GB/GBC: colour-era carts keep a 4-letter code at 0x13F inside the title area.
-        let code = ascii(0x13F..<0x143)
-        if isCode(code), data.count > 0x143, data[data.startIndex + 0x143] & 0x80 != 0 {
-            serial = code
-            title = ascii(0x134..<0x13F)
-        } else {
-            title = ascii(0x134..<0x144)
+        case .gb, .gbc:
+            // Colour-era carts keep a 4-letter code at 0x13F inside the title area.
+            let code = ascii(0x13F..<0x143)
+            if isCode(code), data.count > 0x143, data[data.startIndex + 0x143] & 0x80 != 0 {
+                serial = code
+                title = ascii(0x134..<0x13F)
+            } else {
+                title = ascii(0x134..<0x144)
+            }
         }
     }
 }
 
 /// Standard CRC-32 (the one No-Intro lists use).
 enum CRC32 {
-    private static let table: [UInt32] = (0..<256).map { i in
-        var c = UInt32(i)
-        for _ in 0..<8 { c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1 }
-        return c
-    }
-
-    static func checksum(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFFFFFF
-        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-            for byte in bytes {
-                crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
+    static func checksum<D: DataProtocol>(_ data: D) -> UInt32 {
+        var crc: uLong = 0
+        for region in data.regions {
+            region.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                var offset = 0
+                while offset < bytes.count {
+                    let chunk = min(bytes.count - offset, 1 << 30)
+                    crc = zlib.crc32(crc, bytes.baseAddress!.advanced(by: offset).assumingMemoryBound(to: Bytef.self), uInt(chunk))
+                    offset += chunk
+                }
             }
         }
-        return crc ^ 0xFFFFFFFF
+        return UInt32(truncatingIfNeeded: crc)
     }
 }

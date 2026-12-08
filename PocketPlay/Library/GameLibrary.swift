@@ -163,19 +163,52 @@ final class GameLibrary: ObservableObject {
         return decoded
     }
 
-    /// Looks up box art online for games that don't have any yet (once per launch each).
+    /// Games whose art the player removed: automatic lookups leave them alone.
+    private static let removedArtworkKey = "artwork.removed"
+    /// When a lookup last found nothing, by game: tried again after a week, not every launch.
+    private static let artworkMissesKey = "artwork.misses"
+
+    private func artworkRemoved(_ game: Game) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: Self.removedArtworkKey) ?? []).contains(game.id.uuidString)
+    }
+
+    private func setArtworkRemoved(_ removed: Bool, for game: Game) {
+        var ids = Set(UserDefaults.standard.stringArray(forKey: Self.removedArtworkKey) ?? [])
+        if removed { ids.insert(game.id.uuidString) } else { ids.remove(game.id.uuidString) }
+        UserDefaults.standard.set(Array(ids).sorted(), forKey: Self.removedArtworkKey)
+    }
+
+    private func recentlyMissed(_ game: Game) -> Bool {
+        let misses = UserDefaults.standard.dictionary(forKey: Self.artworkMissesKey) as? [String: Double] ?? [:]
+        guard let when = misses[game.id.uuidString] else { return false }
+        return Date().timeIntervalSince1970 - when < 7 * 24 * 3600
+    }
+
+    private func recordLookup(found: Bool, for game: Game) {
+        var misses = UserDefaults.standard.dictionary(forKey: Self.artworkMissesKey) as? [String: Double] ?? [:]
+        misses[game.id.uuidString] = found ? nil : Date().timeIntervalSince1970
+        UserDefaults.standard.set(misses, forKey: Self.artworkMissesKey)
+    }
+
+    /// Looks up box art online for games that don't have any yet (once per launch each,
+    /// and not for games whose art was removed or that found nothing in the last week).
     func fetchMissingArtwork() {
         let fm = FileManager.default
-        for game in games where !artworkAttempted.contains(game.id) && !fm.fileExists(atPath: artworkURL(for: game).path) {
+        for game in games where !artworkAttempted.contains(game.id) && !fm.fileExists(atPath: artworkURL(for: game).path)
+            && !artworkRemoved(game) && !recentlyMissed(game) {
             artworkAttempted.insert(game.id)
-            fetchArtwork(for: game)
+            fetchArtwork(for: game, automatic: true)
         }
     }
 
-    func fetchArtwork(for game: Game, completion: ((Bool) -> Void)? = nil) {
-        let rom = romURL(for: game), title = game.title, destination = artworkURL(for: game)
+    /// Looks up box art for one game. Asked for by the player, it also brings back art they removed.
+    func fetchArtwork(for game: Game, automatic: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        let rom = romURL(for: game), title = game.title, platform = game.platform, destination = artworkURL(for: game)
+        if !automatic { setArtworkRemoved(false, for: game) }
         Task {
-            let ok = await ArtworkService.shared.fetchArtwork(romURL: rom, title: title, destination: destination)
+            let ok = await ArtworkService.shared.fetchArtwork(romURL: rom, title: title, platform: platform,
+                                                              destination: destination)
+            recordLookup(found: ok, for: game)
             if ok { artworkRevision += 1 }
             completion?(ok)
         }
@@ -184,11 +217,13 @@ final class GameLibrary: ObservableObject {
     func setCustomArtwork(_ data: Data, for game: Game) {
         guard let image = UIImage(data: data), let png = image.pngData() else { return }
         try? png.write(to: artworkURL(for: game), options: .atomic)
+        setArtworkRemoved(false, for: game)
         artworkRevision += 1
     }
 
     func removeArtwork(for game: Game) {
         try? FileManager.default.removeItem(at: artworkURL(for: game))
+        setArtworkRemoved(true, for: game)
         artworkRevision += 1
     }
 
