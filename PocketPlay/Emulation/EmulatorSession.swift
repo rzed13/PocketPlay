@@ -80,10 +80,6 @@ final class EmulatorSession: ObservableObject {
     private var statKeys: UInt32 = 0
     private var statLast = CACurrentMediaTime()
 
-    /// Original Game Boy colours in use, and the watch for a new choice in Settings.
-    private var palette = GBPalette.auto
-    private var paletteWatcher: SettingWatcher?
-
     /// The battery save file the core has open.
     let saveURL: URL
 
@@ -95,7 +91,6 @@ final class EmulatorSession: ObservableObject {
         self.game = game
         let messageLength = 256
         var message = [CChar](repeating: 0, count: messageLength)
-        GBPalette.prepareForNewCore()
         guard let core = emu_create_with_core(requested.kind, romURL.path, saveURL.path,
                                               EmulationCore.bootROMFolder?.path,
                                               UInt32(AudioOutput.defaultSampleRate),
@@ -105,15 +100,6 @@ final class EmulatorSession: ObservableObject {
         self.core = core
         self.emulationCore = EmulationCore(kind: emu_core_kind(core))
         self.fps = emu_frames_per_second(core)
-        palette = GBPalette.current
-        palette.apply(to: core)
-        // A palette chosen in Settings shows on the next frame.
-        paletteWatcher = SettingWatcher(key: GBPalette.key) { [weak self] in
-            guard let self, GBPalette.current != self.palette else { return }
-            let palette = GBPalette.current
-            self.palette = palette
-            self.perform { palette.apply(to: $0) }
-        }
     }
 
     deinit {

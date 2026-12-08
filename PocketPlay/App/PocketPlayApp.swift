@@ -13,6 +13,11 @@ struct PocketPlayApp: App {
     @StateObject private var sync = SaveSyncManager()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // The GB colour palette setting was removed; forget any choice saved by an earlier build.
+        UserDefaults.standard.removeObject(forKey: "display.gbPalette")
+    }
+
     var body: some Scene {
         WindowGroup {
             LibraryView()
