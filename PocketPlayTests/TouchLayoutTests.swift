@@ -65,6 +65,47 @@ final class TouchLayoutTests: XCTestCase {
         XCTAssertNil(store.object(forKey: CustomTouchLayout.key(platform: .gba, layoutID: "x")))
     }
 
+    /// The Edit Layout panel sits where it covers no control, in every display shape,
+    /// and stays on screen. Covers the full panel and the folded bar.
+    func testEditPanelStaysClearOfTheControls() {
+        let shapes: [(String, CGSize, UIEdgeInsets, Bool)] = [
+            ("closed portrait", CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), false),
+            ("closed landscape", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), false),
+            ("closed full screen", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), true),
+            ("open landscape", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), false),
+            ("open full screen", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), true),
+            ("phone landscape", CGSize(width: 852, height: 393), UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59), false),
+            ("phone full screen", CGSize(width: 852, height: 393), UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59), true),
+        ]
+        for (name, size, insets, full) in shapes {
+            for platform in GamePlatform.allCases {
+                let layout = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: full)
+                for panel in [CGSize(width: min(size.width - 32, 320), height: 190), CGSize(width: 200, height: 44)] {
+                    let centre = TouchLayoutEditor.panelCentre(size: panel, avoiding: layout)
+                    let rect = CGRect(x: centre.x - panel.width / 2, y: centre.y - panel.height / 2,
+                                      width: panel.width, height: panel.height)
+                    let label = "\(name), \(platform), panel \(panel)"
+                    XCTAssertTrue(layout.bounds.contains(rect), label)
+                    // The full panel may not fit beside the controls on a short phone in landscape;
+                    // the folded bar always must.
+                    if panel.height < 60 || size.height > 400 {
+                        for control in layout.controls {
+                            XCTAssertFalse(layout[control].intersects(rect), "\(label) covers \(control)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A panel dragged past the edge stays on screen.
+    func testEditPanelIsKeptOnScreen() {
+        let area = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let size = CGSize(width: 300, height: 190)
+        XCTAssertEqual(TouchLayoutEditor.keep(CGPoint(x: -50, y: 900), size: size, inside: area), CGPoint(x: 150, y: 705))
+        XCTAssertEqual(TouchLayoutEditor.keep(CGPoint(x: 200, y: 400), size: size, inside: area), CGPoint(x: 200, y: 400))
+    }
+
     func testSnapping() {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
         let other = CGRect(x: 40, y: 500, width: 60, height: 60)   // centre (70, 530)
