@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // Internal: the SameBoy backend behind the EmuCore API. EmuCore.c forwards
 // every call here when a game was started with EmuCoreSameBoy.

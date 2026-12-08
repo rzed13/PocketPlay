@@ -1,19 +1,19 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
 
 /// Who made PocketPlay, and the open-source software it includes.
 struct CreditsView: View {
-    enum Entry: Hashable { case emulationCore, sameBoy }
+    enum Entry: Hashable { case emulationCore, sameBoy, bsnes }
     /// A section to scroll to when the screen opens, e.g. from a core's details.
     var focus: Entry?
 
     /// The app's copyright owner, as in LICENSE.
     static let copyrightHolder = "rzed13"
     static let copyrightYear = "2026"
-    /// PocketPlay's own source code (GPL-2.0-or-later).
+    /// PocketPlay's own source code (GPL-3.0-or-later).
     static let appSourceURL: URL? = URL(string: "https://github.com/rzed13/PocketPlay")
 
     // Keep in sync with MGBA_TAG in scripts/setup.sh.
@@ -23,20 +23,23 @@ struct CreditsView: View {
         URL(string: "https://github.com/LIJI32/SameBoy/tree/v\(EmulationCore.sameboy.version)")!
     }
 
+    // Keep in sync with BSNES_COMMIT in scripts/setup.sh.
+    static let bsnesSourceURL = URL(string: "https://github.com/bsnes-emu/bsnes/tree/4412031b8afb4f6b5d983ba1b72822dd9cdd3962")!
+
     var body: some View {
         ScrollViewReader { proxy in
         List {
             Section("PocketPlay") {
                 LabeledContent("Developer", value: Self.copyrightHolder)
                 LabeledContent("Version", value: Self.appVersion)
-                Text("Copyright © \(Self.copyrightYear) \(Self.copyrightHolder). PocketPlay is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 2 or (at your option) any later version. It comes with no warranty.")
+                Text("Copyright © \(Self.copyrightYear) \(Self.copyrightHolder). PocketPlay is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if let url = Self.appSourceURL {
                     Link("PocketPlay source code", destination: url)
                 }
-                NavigationLink("GNU General Public License v2") {
-                    LicenseTextView(title: "GPL v2", file: "GPL-2.0")
+                NavigationLink("GNU General Public License v3") {
+                    LicenseTextView(title: "GPL v3", file: "GPL-3.0")
                 }
             }
             Section {
@@ -69,6 +72,20 @@ struct CreditsView: View {
                     .font(.subheadline)
             }
             .id(Entry.sameBoy)
+            Section("SNES Core") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("bsnes \(EmulationCore.bsnes.version)").font(.headline)
+                    Text("Copyright © 2004-2020 byuu and the bsnes team. Licensed under the GNU General Public License v3 or later. Includes libco and nall (ISC License, byuu) and, for the Super Game Boy, a copy of SameBoy's core (Expat License, Lior Halphon).")
+                        .font(.subheadline)
+                }
+                Link("Source code for this version", destination: Self.bsnesSourceURL)
+                NavigationLink("bsnes license notes") {
+                    LicenseTextView(title: "bsnes", file: "bsnes-LICENSE")
+                }
+                Text("Sound boot program: PocketPlay's own, written from the public description of how games upload their sound code. It is not the console's boot ROM.")
+                    .font(.subheadline)
+            }
+            .id(Entry.bsnes)
             Section("Components Included With mGBA") {
                 NavigationLink("inih, by Ben Hoyt (BSD 3-Clause)") {
                     LicenseTextView(title: "inih", file: "inih-LICENSE")

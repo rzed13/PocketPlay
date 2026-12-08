@@ -1,6 +1,6 @@
 # PocketPlay
 # Copyright (C) 2026 rzed13
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 #
 # XcodeGen spec. Generate the Xcode project with:  xcodegen generate
 # The .xcodeproj is not committed; this file is the source of truth.
@@ -31,12 +31,16 @@ targets:
         type: folder
         buildPhase: resources
       - path: EmuCore
-        excludes: ["include/module.modulemap"]
+        # EmuCore/snes is built into Vendor/bsnes.xcframework by scripts/build-bsnes.sh.
+        excludes: ["include/module.modulemap", "snes/**"]
     dependencies:
       - framework: Vendor/mGBA.xcframework
         embed: false
       - framework: Vendor/SameBoy.xcframework
         embed: false
+      - framework: Vendor/bsnes.xcframework
+        embed: false
+      - sdk: libc++.tbd
       - sdk: GameController.framework
       - sdk: AVFoundation.framework
     settings:

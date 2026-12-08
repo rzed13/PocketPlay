@@ -10,12 +10,16 @@ Vendor/mgba/
 Vendor/mGBA.xcframework/
 Vendor/SameBoy/
 Vendor/SameBoy.xcframework/
+Vendor/bsnes/
+Vendor/bsnes.xcframework/
 
 # Games, saves and states are never committed
 *.gb
 *.gbc
 *.gba
 *.sgb
+*.sfc
+*.smc
 *.zip
 *.7z
 *.sav

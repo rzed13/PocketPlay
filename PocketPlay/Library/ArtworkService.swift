@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
 import UIKit
@@ -21,7 +21,8 @@ actor ArtworkService {
     static let shared = ArtworkService()
 
     /// No-Intro system names, which are also the thumbnail folder names.
-    private static let systems = ["Nintendo - Game Boy", "Nintendo - Game Boy Color", "Nintendo - Game Boy Advance"]
+    private static let systems = ["Nintendo - Game Boy", "Nintendo - Game Boy Color", "Nintendo - Game Boy Advance",
+                                          "Nintendo - Super Nintendo Entertainment System"]
 
     private struct Entry {
         let name: String

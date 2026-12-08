@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
 
@@ -225,6 +225,7 @@ struct GameView: View {
 
     private func attach(_ current: RunningGame.Current) {
         detectedPlatform = current.platform
+        controllers.fourFaceButtons = current.platform.hasFourFaceButtons
         controllers.retarget(to: current.session.input)
         controllers.onMenuPressed = { openMenu() }
         controllers.onFastForwardPressed = { toggleFastForward() }
@@ -244,6 +245,7 @@ struct GameView: View {
                                               saveURL: library.saveURL(for: game),
                                               core: CoreSetting.core(for: platform ?? game.platform))
             let states = SaveStateStore(folder: library.statesFolder(for: game))
+            controllers.fourFaceButtons = (platform ?? game.platform).hasFourFaceButtons
             controllers.retarget(to: session.input)
             controllers.onMenuPressed = { openMenu() }
             controllers.onFastForwardPressed = { toggleFastForward() }

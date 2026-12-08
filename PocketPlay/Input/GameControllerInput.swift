@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import Combine
 import Foundation
@@ -19,6 +19,8 @@ final class GameControllerInput: ObservableObject {
     var onFastForwardPressed: (() -> Void)?
 
     private nonisolated(unsafe) var input: InputState
+    /// The game has X and Y buttons (SNES, DS, 3DS).
+    nonisolated(unsafe) var fourFaceButtons = false
     private var observers: [NSObjectProtocol] = []
 
     /// Mappings and last-held actions, read on the controller callback queue.
@@ -94,7 +96,7 @@ final class GameControllerInput: ObservableObject {
         lock.lock()
         let mapping = mappings[kind] ?? ControllerMapping.load(kind)
         mappings[kind] = mapping
-        let result = mapping.resolve(pressed, previous: held[id] ?? [])
+        let result = mapping.resolve(pressed, previous: held[id] ?? [], fourFaceButtons: fourFaceButtons)
         held[id] = result.held
         lock.unlock()
 

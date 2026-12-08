@@ -1,15 +1,17 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
 import UIKit
 
-// The on-screen handheld. There are three original PocketPlay skins, one for
-// each kind of game, picked from the game file itself:
+// The on-screen handheld. There are original PocketPlay skins for each kind
+// of game, picked from the game file itself:
 //   classic: grey body, maroon A/B, slanted Start/Select (Game Boy games)
 //   color:   grape-purple body, dark keys (Game Boy Color games)
 //   advance: indigo body, L/R shoulders, lavender A/B (Game Boy Advance games)
+//   pad:     a two-handled home-console pad in pale grey, the d-pad and a
+//            diamond of four coloured keys in round lobes (SNES games)
 // They echo the shapes and colours of the era's handhelds but use our own
 // name and no console maker's logos or wording.
 //
@@ -22,7 +24,7 @@ import UIKit
 // MARK: - Style
 
 struct SkinStyle {
-    enum Kind { case classic, color, advance }
+    enum Kind { case classic, color, advance, pad }
 
     var kind: Kind
     var bodyTop: UIColor
@@ -36,6 +38,8 @@ struct SkinStyle {
     var label: UIColor        // printing on the body
     var led: UIColor
     var speaker: UIColor
+    /// The pad's four face keys, each its own colour (A, B, X, Y); nil uses `key`.
+    var faceKeys: [GameButton: UIColor]?
 
     var stripeTop = UIColor(red: 0.55, green: 0.14, blue: 0.32, alpha: 1)
     var stripeBottom = UIColor(red: 0.17, green: 0.21, blue: 0.46, alpha: 1)
@@ -49,8 +53,12 @@ struct SkinStyle {
         case .classic: return key
         case .color: return UIColor(red: 0.58, green: 0.40, blue: 0.86, alpha: 1)
         case .advance: return UIColor(red: 0.45, green: 0.42, blue: 0.88, alpha: 1)
+        case .pad: return UIColor(red: 0.40, green: 0.36, blue: 0.70, alpha: 1)
         }
     }
+
+    /// The colour of one face key.
+    func keyColor(_ button: GameButton) -> UIColor { faceKeys?[button] ?? key }
 
     init(platform: GamePlatform) {
         func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> UIColor {
@@ -87,6 +95,20 @@ struct SkinStyle {
             label = rgb(1, 1, 1, 0.72)
             led = rgb(0.30, 0.90, 0.45)
             speaker = rgb(0.15, 0.12, 0.33)
+        case .snes:
+            kind = .pad
+            bodyTop = rgb(0.84, 0.84, 0.86); bodyBottom = rgb(0.74, 0.74, 0.77)
+            bezel = rgb(0.10, 0.10, 0.12)
+            dpad = rgb(0.20, 0.20, 0.22)
+            key = rgb(0.45, 0.40, 0.70); keyText = rgb(1, 1, 1, 0.85)
+            pill = rgb(0.42, 0.42, 0.46); shoulder = rgb(0.66, 0.66, 0.70)
+            label = rgb(0.30, 0.30, 0.36)
+            led = rgb(0.92, 0.16, 0.16)
+            speaker = rgb(0.45, 0.45, 0.48)
+            // The four keys in the colours of that era's pads: warm on the right and
+            // bottom, cool on the top and left.
+            faceKeys = [.a: rgb(0.82, 0.16, 0.20), .b: rgb(0.95, 0.75, 0.10),
+                        .x: rgb(0.16, 0.36, 0.80), .y: rgb(0.10, 0.58, 0.30)]
         }
     }
 }
@@ -112,6 +134,11 @@ struct SkinLayout {
     var dpad: CGRect = .zero
     var a: CGRect = .zero
     var b: CGRect = .zero
+    /// The pad's other two face keys (SNES): X above A and B, Y to their left.
+    var x: CGRect = .zero
+    var y: CGRect = .zero
+    /// A, B, X and Y in a diamond, mirroring the d-pad across the display.
+    var hasFaceDiamond = false
     var start: CGRect = .zero
     var select: CGRect = .zero
     var l: CGRect = .zero
@@ -152,9 +179,10 @@ struct SkinLayout {
     init() {}
 
     init(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, fullScreen: Bool = false) {
-        let aspect: CGFloat = platform == .gba ? 3.0 / 2.0 : 10.0 / 9.0
+        let aspect = platform.screenAspect
         self.size = size
-        hasShoulders = platform == .gba
+        hasShoulders = platform == .gba || platform == .snes
+        hasFaceDiamond = platform.hasFourFaceButtons
         roundStartSelect = platform == .gba
         if size.width > size.height {
             mode = .landscape
@@ -282,6 +310,7 @@ struct SkinLayout {
         let aCenter = CGPoint(x: w - margin - 12 - button / 2, y: midY - button * tilt)
         a = Self.square(center: aCenter, side: button)
         b = Self.square(center: CGPoint(x: aCenter.x - button * 1.25, y: midY + button * tilt), side: button)
+        placeDiamond()
 
         if roundStartSelect {
             select = Self.square(center: CGPoint(x: dpad.midX - 26, y: startSelectY), side: 26)
@@ -293,8 +322,8 @@ struct SkinLayout {
 
         // Speaker in the bottom-right corner, only if it doesn't run into a key.
         let speakerRect = CGRect(x: w - margin - 92, y: area.maxY - 64, width: 84, height: 58)
-        let keys = [a, b, start, select].map { $0.insetBy(dx: -6, dy: -6) }
-        speaker = keys.contains { $0.intersects(speakerRect) } ? .zero : speakerRect
+        let keys = [a, b, x, y, start, select].map { $0.insetBy(dx: -6, dy: -6) }
+        speaker = hasFaceDiamond || keys.contains { $0.intersects(speakerRect) } ? .zero : speakerRect
     }
 
     // MARK: Landscape
@@ -354,11 +383,12 @@ struct SkinLayout {
         var levelKeys = [a, b]
         Self.levelDpad(&dpad, with: &levelKeys, maxBottom: bottom - 4)
         (a, b) = (levelKeys[0], levelKeys[1])
+        placeDiamond()
 
         // GBA on a roomy display: L just above the d-pad and R just above A and B, level
         // with each other, below the bottom of the game screen (which is kept above them).
         let lowShoulders = hasShoulders && roomy
-        let shoulderTop = min(dpad.minY, a.minY, b.minY) - gap - shoulderHeight
+        let shoulderTop = min(dpad.minY, a.minY, b.minY, hasFaceDiamond ? x.minY : .infinity) - gap - shoulderHeight
         if lowShoulders {
             l = CGRect(x: left, y: shoulderTop, width: shoulderWidth, height: shoulderHeight)
             r = CGRect(x: w - right - shoulderWidth, y: shoulderTop, width: shoulderWidth, height: shoulderHeight)
@@ -408,7 +438,8 @@ struct SkinLayout {
             return Placement(screen: screen, bezel: bezel, wordmark: wordmark, select: select, start: start)
         }
         // Everything the screen and the keys under it must stay clear of.
-        let obstacles = [dpad, a, b, l, r, menu.union(menuLabel).union(home).union(homeLabel), ledLens, speakerRect]
+        let obstacles = [dpad, a, b, x, y, l, r, menu.union(menuLabel).union(home).union(homeLabel),
+                         hasFaceDiamond ? .zero : ledLens, hasFaceDiamond ? .zero : speakerRect]
             .filter { !$0.isEmpty }.map { $0.insetBy(dx: -gap, dy: -gap) }
         func fits(_ p: Placement) -> Bool {
             // Start/Select labels hang 17 pt below their keys.
@@ -424,7 +455,8 @@ struct SkinLayout {
         // Start beside the control columns (as large as fits between them, never overlapping),
         // then let it grow wider where nothing beside it is in the way.
         let leftColumn = left + 14 + max(dpadSide, hasShoulders ? shoulderWidth : 0) + gap
-        let rightColumn = right + 14 + max(button * 2.22, hasShoulders ? shoulderWidth : 52) + gap
+        let rightColumn = right + 14 + max(hasFaceDiamond ? dpadSide * 1.04 : button * 2.22,
+                                           hasShoulders ? shoulderWidth : 52) + gap
         let column = max(leftColumn, rightColumn)
         let below: CGFloat = roomy ? 8 + 20 + 10 + keyHeight : 6 + 24
         let maxHeight = bottom - top - 2 * border - below
@@ -457,14 +489,15 @@ struct SkinLayout {
         }
 
         // Console details in the side columns, only where they clear the screen and controls.
-        let keys = [a, b, start, select, dpad, l, r, menu.union(menuLabel).union(home).union(homeLabel)].filter { !$0.isEmpty }.map { $0.insetBy(dx: -8, dy: -8) }
+        let keys = [a, b, x, y, start, select, dpad, l, r, menu.union(menuLabel).union(home).union(homeLabel)].filter { !$0.isEmpty }.map { $0.insetBy(dx: -8, dy: -8) }
         let frame = bezel.insetBy(dx: -8, dy: -8)
         let clear = { (rect: CGRect) in
             !rect.intersects(frame) && !keys.contains { $0.intersects(rect) }
                 && rect.minX >= left && rect.maxX <= w - right && rect.minY >= controlTop
         }
-        speaker = clear(speakerRect) ? speakerRect : .zero
-        led = clear(ledLens) ? ledRect : .zero
+        // The pad has neither a speaker nor a power light.
+        speaker = !hasFaceDiamond && clear(speakerRect) ? speakerRect : .zero
+        led = !hasFaceDiamond && clear(ledLens) ? ledRect : .zero
         stripes = .zero
         if !led.isEmpty {
             let stripeEnd = min(bezel.minX - 14, dpad.maxX)
@@ -509,6 +542,7 @@ struct SkinLayout {
             while [a, b].contains(where: { $0.intersects(camera) }) { a.origin.y -= 1; b.origin.y -= 1 }
             while dpad.intersects(camera) { dpad.origin.y -= 1 }
         }
+        placeDiamond(camera: camera)
 
         // The screen, in a black frame, centred above them.
         let border: CGFloat = 10
@@ -523,7 +557,7 @@ struct SkinLayout {
         // under the game window.
         let shoulderHeight: CGFloat = 30, shoulderWidth: CGFloat = 104
         // Both at the same height, just above the taller of the two.
-        let shoulderY = min(dpad.minY, a.minY, b.minY) - 8 - shoulderHeight
+        let shoulderY = min(dpad.minY, a.minY, b.minY, hasFaceDiamond ? x.minY : .infinity) - 8 - shoulderHeight
         let lShoulder = inside(CGRect(x: left, y: shoulderY, width: shoulderWidth, height: shoulderHeight))
         let rShoulder = inside(CGRect(x: right - shoulderWidth, y: shoulderY, width: shoulderWidth, height: shoulderHeight))
 
@@ -537,7 +571,7 @@ struct SkinLayout {
         homeLabel = CGRect(x: home.midX - 30, y: home.maxY + 3, width: 60, height: 14)
         let menuColumn = menu.union(menuLabel).union(home).union(homeLabel)
 
-        let clearOf = ([dpad, a, b, menuColumn] + (hasShoulders ? [lShoulder, rShoulder] : [])).map { $0.insetBy(dx: -8, dy: -8) }
+        let clearOf = ([dpad, a, b, x, y, menuColumn].filter { !$0.isEmpty } + (hasShoulders ? [lShoulder, rShoulder] : [])).map { $0.insetBy(dx: -8, dy: -8) }
         func frame(height: CGFloat) -> CGRect {
             let width = height * aspect
             return CGRect(x: (w - width) / 2, y: top + border, width: width, height: height).insetBy(dx: -border, dy: -border)
@@ -579,8 +613,8 @@ struct SkinLayout {
         // Power light beside the screen on the left, if there's room.
         let ledStart = CGRect(x: left + 16, y: max(top, 6) + 14, width: 7, height: 7)
         let lens = inside(ledStart.insetBy(dx: -4, dy: -4))
-        let keys = ([dpad, a, b, l, r, menu, home, select, start] + [camera ?? .zero]).filter { !$0.isEmpty }.map { $0.insetBy(dx: -6, dy: -6) }
-        let blocked = lens.intersects(bezel.insetBy(dx: -8, dy: -8)) || keys.contains { $0.intersects(lens) }
+        let keys = ([dpad, a, b, x, y, l, r, menu, home, select, start] + [camera ?? .zero]).filter { !$0.isEmpty }.map { $0.insetBy(dx: -6, dy: -6) }
+        let blocked = hasFaceDiamond || lens.intersects(bezel.insetBy(dx: -8, dy: -8)) || keys.contains { $0.intersects(lens) }
         led = blocked ? .zero : lens.insetBy(dx: 4, dy: 4)
     }
 
@@ -637,7 +671,12 @@ struct SkinLayout {
         var levelKeys = [a, b, ab]
         Self.levelDpad(&dpad, with: &levelKeys, maxBottom: h - max(insets.bottom, 8) - 2)
         (a, b, ab) = (levelKeys[0], levelKeys[1], levelKeys[2])
-        shoulderY = a.minY - 22 - shoulder.height
+        if hasFaceDiamond {
+            // Four keys need no A+B key.
+            ab = .zero
+            placeDiamond(camera: camera)
+        }
+        shoulderY = min(a.minY, hasFaceDiamond ? min(x.minY, dpad.minY) : a.minY) - 22 - shoulder.height
         if hasShoulders {
             l = inside(CGRect(x: left, y: shoulderY, width: shoulder.width, height: shoulder.height))
             r = inside(CGRect(x: right - shoulder.width, y: shoulderY, width: shoulder.width, height: shoulder.height))
@@ -651,6 +690,34 @@ struct SkinLayout {
         home = Self.pill(center: CGPoint(x: w / 2 + 36, y: top + 12), width: 64, height: 24)
         blackBezel = true
     }
+
+    /// The pad's A, B, X and Y as a diamond the d-pad's size, mirroring the d-pad
+    /// across the display, lifted (with the d-pad) clear of a camera.
+    mutating func placeDiamond(camera: CGRect? = nil) {
+        guard hasFaceDiamond, !dpad.isEmpty else { return }
+        let side = dpad.width
+        // As wide and tall as the d-pad, so it sits as far in from its edge.
+        let key = side * 0.36
+        let reach = side * 0.32
+        var centre = CGPoint(x: size.width - dpad.midX, y: dpad.midY)
+        func place() {
+            a = Self.square(center: CGPoint(x: centre.x + reach, y: centre.y), side: key)
+            b = Self.square(center: CGPoint(x: centre.x, y: centre.y + reach), side: key)
+            x = Self.square(center: CGPoint(x: centre.x, y: centre.y - reach), side: key)
+            y = Self.square(center: CGPoint(x: centre.x - reach, y: centre.y), side: key)
+        }
+        place()
+        if let camera {
+            var lift: CGFloat = 0
+            while [a, b, x, y].contains(where: { $0.intersects(camera) }), lift < size.height / 2 {
+                centre.y -= 1; lift += 1; place()
+            }
+            dpad.origin.y -= lift
+        }
+    }
+
+    /// The centre of the four face keys.
+    var diamondCentre: CGPoint { CGPoint(x: x.midX, y: y.midY) }
 
     /// Lines the d-pad's centre up with the middle of the A/B keys: the d-pad moves down
     /// (its bottom no lower than `maxBottom`) and, if that isn't far enough, the keys move up.
@@ -856,6 +923,10 @@ final class SkinView: UIView {
         // Between A and B, a thumb on the gap presses both, like on hardware.
         if hitRect(layout.a, slack: 10).contains(point) { result.insert(.a) }
         if hitRect(layout.b, slack: 10).contains(point) { result.insert(.b) }
+        if layout.hasFaceDiamond {
+            if hitRect(layout.x, slack: 10).contains(point) { result.insert(.x) }
+            if hitRect(layout.y, slack: 10).contains(point) { result.insert(.y) }
+        }
         if hitRect(layout.ab, slack: 6).contains(point) { result.formUnion([.a, .b]) }
         if hitRect(layout.start, slack: 12).contains(point) { result.insert(.start) }
         if hitRect(layout.select, slack: 12).contains(point) { result.insert(.select) }
@@ -894,23 +965,40 @@ final class SkinView: UIView {
         // Controls over the screen are drawn half see-through so the game stays visible.
         if hasShellDetail {
             overScreen(ctx, layout.dpad) { drawWell(ctx, Self.crossPath(layout.dpad.insetBy(dx: -5, dy: -5), radius: 9)) }
-            for key in [layout.a, layout.b] where !key.isEmpty {
-                overScreen(ctx, key) { drawWell(ctx, UIBezierPath(ovalIn: key.insetBy(dx: -5, dy: -5))) }
+            if layout.hasFaceDiamond {
+                // One round recess holds all four keys.
+                let keys = [layout.a, layout.b, layout.x, layout.y].reduce(CGRect.null) { $0.union($1) }
+                let well = UIBezierPath(ovalIn: keys.insetBy(dx: -keys.width * 0.06, dy: -keys.height * 0.06))
+                overScreen(ctx, keys) { drawWell(ctx, well) }
+            } else {
+                for key in [layout.a, layout.b] where !key.isEmpty {
+                    overScreen(ctx, key) { drawWell(ctx, UIBezierPath(ovalIn: key.insetBy(dx: -5, dy: -5))) }
+                }
             }
             for pill in [layout.select, layout.start] where !pill.isEmpty {
                 let well = pill.insetBy(dx: -4, dy: -4)
-                overScreen(ctx, pill) {
-                    drawWell(ctx, layout.roundStartSelect ? UIBezierPath(ovalIn: well)
-                                                          : UIBezierPath(roundedRect: well, cornerRadius: well.height / 2))
+                let path = layout.roundStartSelect ? UIBezierPath(ovalIn: well)
+                                                   : UIBezierPath(roundedRect: well, cornerRadius: well.height / 2)
+                // Tilted with the key it holds.
+                let angle = startSelectAngle
+                if angle != 0 {
+                    path.apply(CGAffineTransform(translationX: -pill.midX, y: -pill.midY))
+                    path.apply(CGAffineTransform(rotationAngle: angle))
+                    path.apply(CGAffineTransform(translationX: pill.midX, y: pill.midY))
                 }
+                overScreen(ctx, pill) { drawWell(ctx, path) }
             }
         }
         overScreen(ctx, layout.dpad) { drawDPad(ctx) }
         if style.kind == .classic && !layout.a.union(layout.b).insetBy(dx: -10, dy: -10).intersects(layout.screen) {
             faded(ctx, layout.controlOpacity) { drawButtonWell(ctx) }
         }
-        overScreen(ctx, layout.a) { drawDomeKey(ctx, layout.a, letter: "A", isPressed: false) }
-        overScreen(ctx, layout.b) { drawDomeKey(ctx, layout.b, letter: "B", isPressed: false) }
+        overScreen(ctx, layout.a) { drawDomeKey(ctx, layout.a, letter: "A", color: style.keyColor(.a), isPressed: false) }
+        overScreen(ctx, layout.b) { drawDomeKey(ctx, layout.b, letter: "B", color: style.keyColor(.b), isPressed: false) }
+        if layout.hasFaceDiamond {
+            overScreen(ctx, layout.x) { drawDomeKey(ctx, layout.x, letter: "X", color: style.keyColor(.x), isPressed: false) }
+            overScreen(ctx, layout.y) { drawDomeKey(ctx, layout.y, letter: "Y", color: style.keyColor(.y), isPressed: false) }
+        }
         overScreen(ctx, layout.select) { drawStartSelect(ctx, layout.select, label: "SELECT", isPressed: false) }
         overScreen(ctx, layout.start) { drawStartSelect(ctx, layout.start, label: "START", isPressed: false) }
         if layout.hasShoulders {
@@ -973,6 +1061,10 @@ final class SkinView: UIView {
         round(layout.a, "A", size: layout.a.height * 0.4)
         round(layout.b, "B", size: layout.b.height * 0.4)
         round(layout.ab, "AB", size: layout.ab.height * 0.32)
+        if layout.hasFaceDiamond {
+            round(layout.x, "X", size: layout.x.height * 0.4)
+            round(layout.y, "Y", size: layout.y.height * 0.4)
+        }
 
         func pill(_ rect: CGRect, _ text: String, size: CGFloat) {
             guard !rect.isEmpty else { return }
@@ -1016,7 +1108,7 @@ final class SkinView: UIView {
             // corners: fill them square and let the display's own curve shape them.
             case .classic: shape = UIBezierPath(rect: bounds)
             case .color: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 40, bl: 40)
-            case .advance: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 30, bl: 30)
+            case .advance, .pad: shape = Self.roundedPath(bounds, tl: 0, tr: 0, br: 30, bl: 30)
             }
         }
         // Outside the body shape is black; the screen area is left clear.
@@ -1033,7 +1125,47 @@ final class SkinView: UIView {
             ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: bounds.height), options: [])
         }
         if hasShellDetail { drawShell(ctx) }
+        if style.kind == .pad { drawPadShape(ctx) }
         ctx.restoreGState()
+    }
+
+    /// The pad's outline moulded into the body: a round lobe under each hand,
+    /// joined by a bridge where Select and Start sit, raised a little from the
+    /// plastic around it. Drawn behind the screen's frame.
+    private func drawPadShape(_ ctx: CGContext) {
+        let pad = layout.dpad
+        guard !pad.isEmpty, layout.hasFaceDiamond else { return }
+        let keys = [layout.a, layout.b, layout.x, layout.y].reduce(CGRect.null) { $0.union($1) }
+        let radius = max(pad.width, keys.width) * 0.78
+        let left = CGPoint(x: pad.midX, y: pad.midY), right = CGPoint(x: keys.midX, y: keys.midY)
+        let lobes = CGMutablePath()
+        lobes.addEllipse(in: CGRect(x: left.x - radius, y: left.y - radius, width: 2 * radius, height: 2 * radius))
+        lobes.addEllipse(in: CGRect(x: right.x - radius, y: right.y - radius, width: 2 * radius, height: 2 * radius))
+        let bridgeHeight = radius * 1.25
+        let bridge = CGPath(rect: CGRect(x: left.x, y: (left.y + right.y) / 2 - bridgeHeight / 2,
+                                         width: right.x - left.x, height: bridgeHeight), transform: nil)
+        let outline = UIBezierPath(cgPath: lobes.union(bridge, using: .winding))
+
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 3), blur: 8, color: UIColor.black.withAlphaComponent(0.25).cgColor)
+        Self.shade(style.bodyTop, 1.04).setFill()
+        outline.fill()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        outline.addClip()
+        Self.linear(ctx, colors: [Self.shade(style.bodyTop, 1.06), style.bodyBottom],
+                    from: CGPoint(x: 0, y: left.y - radius), to: CGPoint(x: 0, y: left.y + radius))
+        ctx.restoreGState()
+        // A light edge along the top of the moulding and a seam round it.
+        outline.lineWidth = 1.5
+        UIColor.black.withAlphaComponent(0.12).setStroke()
+        outline.stroke()
+        let lip = outline.copy() as! UIBezierPath
+        lip.apply(CGAffineTransform(translationX: 0, y: 1.2))
+        lip.lineWidth = 1
+        UIColor.white.withAlphaComponent(0.25).setStroke()
+        lip.stroke()
     }
 
     /// Colour and Advance bodies get moulded-plastic detail; the original keeps its flat look.
@@ -1126,7 +1258,8 @@ final class SkinView: UIView {
         ctx.restoreGState()
         guard !layout.blackBezel else { return }
 
-        // Power light in the strip above the screen.
+        // Power light in the strip above the screen (the handhelds only).
+        guard style.kind != .pad else { return }
         let ledRect = CGRect(x: rect.minX + 12, y: rect.minY + 6, width: 7, height: 7)
         if hasShellDetail {
             drawLED(ledRect)
@@ -1226,6 +1359,8 @@ final class SkinView: UIView {
             drawText("POCKETPLAY", in: rect, size: 14, color: style.label, weight: .heavy, kern: 2)
         case .advance:
             drawText("POCKETPLAY", in: rect, size: 12, color: style.label, weight: .bold, kern: 3)
+        case .pad:
+            drawText("POCKETPLAY", in: rect, size: 13, color: style.label, weight: .heavy, kern: 2.5)
         }
     }
 
@@ -1245,6 +1380,8 @@ final class SkinView: UIView {
                 UIBezierPath(roundedRect: slot, cornerRadius: 3).fill()
             }
             ctx.restoreGState()
+        case .pad:
+            break
         case .color, .advance:
             let rows = 4, cols = 5, dot: CGFloat = 6
             let gapX = (rect.width - CGFloat(cols) * dot) / CGFloat(cols - 1)
@@ -1265,9 +1402,9 @@ final class SkinView: UIView {
     // MARK: 3D controls
 
     /// A domed round key: drop shadow, dark rim and shading from base colour to darker edge.
-    private func drawDomeKey(_ ctx: CGContext, _ rect: CGRect, letter: String, isPressed: Bool) {
+    private func drawDomeKey(_ ctx: CGContext, _ rect: CGRect, letter: String, color: UIColor, isPressed: Bool) {
         let face = isPressed ? rect.offsetBy(dx: 0, dy: 2) : rect
-        let base = isPressed ? Self.shade(style.key, 0.82) : style.key
+        let base = isPressed ? Self.shade(color, 0.82) : color
 
         // Socket in the body around the key (Colour and Advance shells draw a full well instead).
         if !hasShellDetail {
@@ -1295,8 +1432,10 @@ final class SkinView: UIView {
         ctx.restoreGState()
 
         // Embossed letter on the key.
-        let lightText = Self.luminance(style.key) < 0.5
-        drawText(letter, in: face, size: rect.width * 0.36, color: style.keyText, weight: .heavy,
+        let lightText = Self.luminance(color) < 0.5
+        let text = style.faceKeys == nil ? style.keyText
+            : (lightText ? UIColor(white: 1, alpha: 0.88) : UIColor(white: 0.12, alpha: 0.85))
+        drawText(letter, in: face, size: rect.width * 0.36, color: text, weight: .heavy,
                  shadow: (lightText ? UIColor.black.withAlphaComponent(0.55) : UIColor.white.withAlphaComponent(0.6),
                           CGSize(width: 0, height: lightText ? 1 : -1)))
     }
@@ -1373,6 +1512,11 @@ final class SkinView: UIView {
         }
     }
 
+    /// Slanted on the classic and pad bodies in portrait, level otherwise.
+    private var startSelectAngle: CGFloat {
+        (style.kind == .classic || style.kind == .pad) && !layout.landscape ? -0.45 : 0
+    }
+
     private func drawStartSelect(_ ctx: CGContext, _ rect: CGRect, label: String, isPressed: Bool) {
         guard !rect.isEmpty else { return }
         let labelSize: CGFloat = 10
@@ -1383,8 +1527,7 @@ final class SkinView: UIView {
                      size: labelSize, color: style.label, weight: .bold, kern: 1)
             return
         }
-        // Slanted on the classic body in portrait, level otherwise.
-        let angle: CGFloat = style.kind == .classic && !layout.landscape ? -0.45 : 0
+        let angle = startSelectAngle
         ctx.saveGState()
         ctx.translateBy(x: rect.midX, y: rect.midY)
         ctx.rotate(by: angle)

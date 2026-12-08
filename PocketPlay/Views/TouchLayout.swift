@@ -1,13 +1,13 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import CoreGraphics
 import Foundation
 
 /// An on-screen control the player can move and resize.
 enum TouchControl: String, CaseIterable, Identifiable {
-    case dpad, a, b, ab, select, start, l, r, menu, home
+    case dpad, a, b, x, y, ab, select, start, l, r, menu, home
 
     var id: String { rawValue }
 
@@ -16,6 +16,8 @@ enum TouchControl: String, CaseIterable, Identifiable {
         case .dpad: return "D-Pad"
         case .a: return "A"
         case .b: return "B"
+        case .x: return "X"
+        case .y: return "Y"
         case .ab: return "A+B"
         case .select: return "Select"
         case .start: return "Start"
@@ -35,6 +37,8 @@ extension SkinLayout {
             case .dpad: return dpad
             case .a: return a
             case .b: return b
+            case .x: return hasFaceDiamond ? x : .zero
+            case .y: return hasFaceDiamond ? y : .zero
             case .ab: return ab
             case .select: return select
             case .start: return start
@@ -49,6 +53,8 @@ extension SkinLayout {
             case .dpad: dpad = newValue
             case .a: a = newValue
             case .b: b = newValue
+            case .x: x = newValue
+            case .y: y = newValue
             case .ab: ab = newValue
             case .select: select = newValue
             case .start: start = newValue

@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import Metal
 import QuartzCore
@@ -375,6 +375,7 @@ final class ScreenRenderer {
         case .gb: correction = 0      // original Game Boy shades are left as they are
         case .gbc: correction = 1
         case .gba: correction = 2
+        case .snes: correction = 0    // a TV picture: nothing to correct
         }
         var params = Params(
             sourceSize: SIMD2(Float(current.width), Float(current.height)),

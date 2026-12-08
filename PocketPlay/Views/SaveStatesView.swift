@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
 
@@ -87,7 +87,7 @@ struct SaveStatesView: View {
                 Color.secondary.opacity(0.2)
             }
         }
-        .aspectRatio(session.game.platform == .gba ? 3 / 2 : 10 / 9, contentMode: .fit)
+        .aspectRatio(session.game.platform.screenAspect, contentMode: .fit)
         .frame(width: 72)
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }

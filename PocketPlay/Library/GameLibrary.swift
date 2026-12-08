@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
 import EmuCore
@@ -34,7 +34,7 @@ final class GameLibrary: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .unsupportedFile(let name): return "\(name) isn't a .gb, .gbc or .gba file."
+            case .unsupportedFile(let name): return "\(name) isn't a .gb, .gbc, .gba, .sfc or .smc file."
             case .notAGame(let name): return "\(name) doesn't look like a playable game."
             }
         }

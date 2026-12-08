@@ -1,10 +1,11 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // EmuCore: a small C API over the emulation cores that the Swift app talks
-// to: mGBA (MPL 2.0) for every system, and optionally SameBoy (Expat) for
-// Game Boy and Game Boy Color. Swift never touches either core's structs.
+// to: mGBA (MPL 2.0) for Game Boy and Game Boy Advance, optionally SameBoy
+// (Expat) for Game Boy and Game Boy Color, and bsnes (GPL-3.0-or-later) for
+// the SNES. Swift never touches any core's structs.
 
 #ifndef EMUCORE_H
 #define EMUCORE_H
@@ -23,9 +24,11 @@ typedef enum {
     EmuPlatformUnknown = 0,
     EmuPlatformGB = 1,   // Game Boy and Game Boy Color
     EmuPlatformGBA = 2,
+    EmuPlatformSNES = 3,
 } EmuPlatform;
 
-// Button bitmask. Matches mGBA's key order, which GB and GBA cores share.
+// Button bitmask. The first ten match mGBA's key order, which GB and GBA
+// cores share; X and Y are the SNES's extra face buttons.
 typedef enum {
     EmuKeyA      = 1 << 0,
     EmuKeyB      = 1 << 1,
@@ -37,12 +40,15 @@ typedef enum {
     EmuKeyDown   = 1 << 7,
     EmuKeyR      = 1 << 8,
     EmuKeyL      = 1 << 9,
+    EmuKeyX      = 1 << 10,
+    EmuKeyY      = 1 << 11,
 } EmuKey;
 
 /// Which emulation core runs a game.
 typedef enum {
     EmuCoreMGBA = 0,
     EmuCoreSameBoy = 1,   // Game Boy and Game Boy Color only
+    EmuCoreBSNES = 2,     // SNES only
 } EmuCoreKind;
 
 /// The core's display name and version, e.g. "mGBA" and "0.10.5".
@@ -61,6 +67,7 @@ EmuCore *emu_create(const char *rom_path, const char *save_path,
 /// Like emu_create, with a choice of core. SameBoy is only used for Game Boy
 /// and Game Boy Color games (it falls back to mGBA for anything else) and
 /// reads its boot ROMs (dmg_boot.bin, cgb_boot.bin, ...) from `boot_rom_dir`.
+/// SNES games always run on bsnes, whichever core is asked for.
 EmuCore *emu_create_with_core(EmuCoreKind kind,
                               const char *rom_path, const char *save_path,
                               const char *boot_rom_dir,
@@ -74,14 +81,14 @@ EmuCoreKind emu_core_kind(const EmuCore *core);
 EmuPlatform emu_platform(const EmuCore *core);
 void emu_game_title(const EmuCore *core, char *out, size_t out_len);
 
-/// Visible screen size: 160x144 for GB/GBC, 240x160 for GBA.
+/// Visible screen size: 160x144 for GB/GBC, 240x160 for GBA, 256x224 for SNES.
 void emu_video_size(const EmuCore *core, unsigned *width, unsigned *height);
 /// Pixels are 32-bit, laid out as R,G,B,X bytes in memory.
 /// Row stride is `emu_video_stride` pixels.
 const uint32_t *emu_framebuffer(const EmuCore *core);
 size_t emu_video_stride(const EmuCore *core);
 
-/// Native frame rate (about 59.73 fps for all three systems).
+/// Native frame rate (about 59.73 fps for the handhelds, 60.1 or 50 for SNES).
 double emu_frames_per_second(const EmuCore *core);
 
 void emu_set_keys(EmuCore *core, uint32_t keys);

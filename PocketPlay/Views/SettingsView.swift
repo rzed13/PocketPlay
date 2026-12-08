@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
 
@@ -173,6 +173,14 @@ struct CoreInfo {
                 website: URL(string: "https://sameboy.github.io")!,
                 notes: "A highly accurate GB and GBC core. Built unmodified from the official \(core.version) source (its emulation core only), with its own open-source boot ROMs. Battery saves are shared with mGBA, so you can switch back and forth; save states are not.",
                 creditsEntry: .sameBoy)
+        case .bsnes:
+            return CoreInfo(
+                core: .bsnes,
+                developer: "byuu and the bsnes team",
+                license: "GNU General Public License v3 or later",
+                website: URL(string: "https://github.com/bsnes-emu/bsnes")!,
+                notes: "Runs SNES games, using its fast scanline renderer. Built from the official source with PocketPlay's own frontend; the sound chip's boot program is PocketPlay's own replacement, so no console system software is included. Games with extra chips whose firmware isn't in the game file won't start.",
+                creditsEntry: .bsnes)
         }
     }
 }
@@ -187,8 +195,9 @@ struct CoresView: View {
                 picker("GB", selection: $gbCore)
                 picker("GBC", selection: $gbcCore)
                 LabeledContent("GBA", value: EmulationCore.mgba.name)
+                LabeledContent("SNES", value: EmulationCore.bsnes.name)
             } footer: {
-                Text("The core is the part of the app that runs the games. A change applies the next time you start a game. Save states only load in the core that made them; battery saves work in both.")
+                Text("The core is the part of the app that runs the games. A change applies the next time you start a game. Save states only load in the core that made them; GB and GBC battery saves work in both.")
             }
             Section("About the Cores") {
                 ForEach(EmulationCore.allCases) { core in
@@ -205,7 +214,7 @@ struct CoresView: View {
 
     private func picker(_ system: String, selection: Binding<String>) -> some View {
         Picker(system, selection: selection) {
-            ForEach(EmulationCore.allCases) { core in
+            ForEach(EmulationCore.allCases.filter { $0.platforms.contains(.gb) }) { core in
                 Text(core == .mgba ? "\(core.name) (Default)" : core.name).tag(core.rawValue)
             }
         }

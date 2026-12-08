@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
 import UIKit
@@ -132,9 +132,9 @@ struct SkinsView: View {
         Form {
             Section {
                 Picker("Console", selection: $platform) {
-                    Text("GB").tag(GamePlatform.gb)
-                    Text("GBC").tag(GamePlatform.gbc)
-                    Text("GBA").tag(GamePlatform.gba)
+                    ForEach(GamePlatform.allCases, id: \.self) { platform in
+                        Text(platform.displayName).tag(platform)
+                    }
                 }
                 .pickerStyle(.segmented)
                 previews

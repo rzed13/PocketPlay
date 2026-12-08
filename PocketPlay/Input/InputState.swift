@@ -1,13 +1,13 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import EmuCore
 import os
 
 /// The buttons the app knows about. Raw values match EmuCore's key bits.
 enum GameButton: CaseIterable, Hashable {
-    case a, b, select, start, up, down, left, right, l, r
+    case a, b, select, start, up, down, left, right, l, r, x, y
 
     var mask: UInt32 {
         switch self {
@@ -21,6 +21,8 @@ enum GameButton: CaseIterable, Hashable {
         case .right: return EmuKeyRight.rawValue
         case .l: return EmuKeyL.rawValue
         case .r: return EmuKeyR.rawValue
+        case .x: return EmuKeyX.rawValue
+        case .y: return EmuKeyY.rawValue
         }
     }
 }

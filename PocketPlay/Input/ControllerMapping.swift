@@ -1,13 +1,13 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
 import GameController
 
 /// Something a controller button can do in a game.
 enum ControllerAction: String, CaseIterable, Identifiable, Codable {
-    case a, b, l, r, start, select, up, down, left, right, menu, fastForward
+    case a, b, x, y, l, r, start, select, up, down, left, right, menu, fastForward
 
     var id: String { rawValue }
 
@@ -15,6 +15,8 @@ enum ControllerAction: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .a: return "A"
         case .b: return "B"
+        case .x: return "X"
+        case .y: return "Y"
         case .l: return "L"
         case .r: return "R"
         case .start: return "Start"
@@ -33,6 +35,8 @@ enum ControllerAction: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .a: return .a
         case .b: return .b
+        case .x: return .x
+        case .y: return .y
         case .l: return .l
         case .r: return .r
         case .start: return .start
@@ -76,6 +80,8 @@ struct ControllerMapping: Equatable {
     static let defaultGamepad = ControllerMapping(inputs: [
         // Face buttons follow position (right = A), the way handhelds lay them out.
         .a: ["buttonB"], .b: ["buttonA"],
+        // X and Y (SNES, DS, 3DS) by position too: top and left.
+        .x: ["buttonY"], .y: ["buttonX"],
         .select: ["buttonX", "buttonOptions"], .start: ["buttonY"],
         .l: ["leftShoulder", "leftTrigger"], .r: ["rightShoulder", "rightTrigger"],
         .up: ["dpad.up", "leftStick.up"], .down: ["dpad.down", "leftStick.down"],
@@ -84,7 +90,7 @@ struct ControllerMapping: Equatable {
     ])
 
     static let defaultKeyboard = ControllerMapping(inputs: [
-        .a: [key(.keyX)], .b: [key(.keyZ)], .start: [key(.returnOrEnter)], .select: [key(.rightShift)],
+        .a: [key(.keyX)], .b: [key(.keyZ)], .x: [key(.keyD)], .y: [key(.keyC)], .start: [key(.returnOrEnter)], .select: [key(.rightShift)],
         .up: [key(.upArrow)], .down: [key(.downArrow)], .left: [key(.leftArrow)], .right: [key(.rightArrow)],
         .l: [key(.keyA)], .r: [key(.keyS)], .menu: [key(.escape)], .fastForward: [key(.tab)],
     ])
@@ -119,13 +125,38 @@ struct ControllerMapping: Equatable {
     /// What a controller's held inputs mean right now: the emulated buttons to
     /// hold, and the one-shot actions (Menu, Fast Forward) that have just been
     /// pressed, given the actions that were held last time.
-    func resolve(_ pressed: Set<String>, previous: Set<ControllerAction>)
+    ///
+    /// Consoles with only A and B ignore X and Y, so those inputs keep their
+    /// handheld jobs (by default the gamepad's X and Y are Select and Start).
+    /// On consoles with X and Y (`fourFaceButtons`) an input set for X or Y
+    /// does only that. If that leaves Start with no input of its own, the
+    /// Menu input becomes Start and the game menu moves to Home or a press of
+    /// the right stick.
+    func resolve(_ pressed: Set<String>, previous: Set<ControllerAction>, fourFaceButtons: Bool = false)
         -> (buttons: Set<GameButton>, held: Set<ControllerAction>, justPressed: Set<ControllerAction>) {
-        let held = actions(for: pressed)
+        var held = actions(for: pressed)
+        if !fourFaceButtons {
+            held.subtract([.x, .y])
+        } else {
+            let faces = Set(inputs(for: .x) + inputs(for: .y))
+            held = actions(for: pressed.subtracting(faces))
+                .union(actions(for: pressed.intersection(faces)).intersection([.x, .y]))
+            if Set(inputs(for: .start)).isSubset(of: faces) {
+                let menuInputs = Set(inputs(for: .menu))
+                if !pressed.isDisjoint(with: menuInputs) {
+                    held.remove(.menu)
+                    held.insert(.start)
+                }
+                if !pressed.isDisjoint(with: Self.menuWhenMenuIsStart) { held.insert(.menu) }
+            }
+        }
         let buttons = Set(held.compactMap(\.gameButton))
         let justPressed = held.subtracting(previous).filter { $0.gameButton == nil }
         return (buttons, held, justPressed)
     }
+
+    /// Opens the game menu when the Menu input has become Start (see `resolve`).
+    static let menuWhenMenuIsStart: Set<String> = ["buttonHome", "rightThumbstickButton"]
 
     // MARK: Storage
 

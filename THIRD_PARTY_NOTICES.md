@@ -1,8 +1,8 @@
 # Third-party notices
 
-PocketPlay's own code is licensed under GPL-2.0-or-later (see `LICENSE`). It
+PocketPlay's own code is licensed under GPL-3.0-or-later (see `LICENSE`). It
 includes or downloads the following third-party material, each under its own
-terms. Every licence below is compatible with GPL-2.0-or-later.
+terms. Every licence below is compatible with GPL-3.0-or-later.
 
 ## Included in the app
 
@@ -13,7 +13,7 @@ terms. Every licence below is compatible with GPL-2.0-or-later.
 - Source: https://github.com/mgba-emu/mgba/tree/0.10.5
 - Built unmodified from `Vendor/mgba`. MPL 2.0 is file-level copyleft: any change
   to an mGBA file must be published under MPL 2.0. PocketPlay's own files are
-  under GPL-2.0-or-later, which MPL 2.0 allows (mGBA is not marked
+  under GPL-3.0-or-later, which MPL 2.0 allows (mGBA is not marked
   "Incompatible With Secondary Licenses").
 - PocketPlay removes mGBA's bundled `blip_buf` (LGPL 2.1) from the built library
   and supplies its own resampler (`EmuCore/BandlimitedSynth.c`).
@@ -29,6 +29,28 @@ terms. Every licence below is compatible with GPL-2.0-or-later.
 - Boot ROMs: SameBoy's own open-source boot ROMs (`dmg_boot`, `cgb_boot` and
   others), assembled from `BootROMs/` with rgbds and bundled in
   `PocketPlay/Resources/BootROMs`. They are not Nintendo's boot ROMs.
+
+### bsnes v115 (Super NES core)
+- Copyright © 2004-2020 byuu and the bsnes team
+- Licence: GNU General Public License v3 or later, full text in
+  `PocketPlay/Resources/GPL-3.0.txt`; bsnes's own licence file is
+  `PocketPlay/Resources/bsnes-LICENSE.txt`. Both are in the app under
+  Settings > Credits.
+- Source: https://github.com/bsnes-emu/bsnes/tree/4412031b8afb4f6b5d983ba1b72822dd9cdd3962
+- Only `bsnes/emulator`, `bsnes/sfc`, `bsnes/processor`, `bsnes/heuristics`,
+  `bsnes/gb/Core`, `libco`, `nall` and the board list are downloaded, by
+  `scripts/setup.sh`, and built unmodified by `scripts/build-bsnes.sh`.
+  PocketPlay's frontend for it is `EmuCore/snes/EmuCoreSNES.cpp`.
+- No JIT: libco's arm64 switcher is static code in the app's text section.
+- bsnes's sound-processor boot program (`ipl.rom`) is never downloaded or
+  bundled. PocketPlay supplies its own 64-byte replacement written from the
+  documented upload protocol, in `EmuCore/snes/ipl.h`.
+- **libco** and **nall**, Copyright © 2006-2020 byuu et al. ISC licence (text
+  in `bsnes-LICENSE.txt`).
+- **SameBoy core, as copied into bsnes** (used for Super Game Boy games),
+  Copyright © 2015-2025 Lior Halphon. Expat licence (text in
+  `SameBoy-LICENSE.txt`). Its symbols are kept private so they don't clash
+  with the separate SameBoy core above.
 
 ### Components built in as part of mGBA
 - **inih**, Copyright © 2009 Ben Hoyt. BSD 3-Clause licence, full text in

@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // Optional Game Boy / Game Boy Color backend on top of SameBoy's core
 // (Expat licence, https://sameboy.github.io), built from Core/ only by

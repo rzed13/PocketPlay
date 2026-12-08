@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import EmuCore
 import Foundation
@@ -9,6 +9,7 @@ import Foundation
 enum EmulationCore: String, CaseIterable, Identifiable {
     case mgba
     case sameboy
+    case bsnes
 
     var id: String { rawValue }
 
@@ -16,11 +17,16 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         switch self {
         case .mgba: return EmuCoreMGBA
         case .sameboy: return EmuCoreSameBoy
+        case .bsnes: return EmuCoreBSNES
         }
     }
 
     init(kind: EmuCoreKind) {
-        self = kind == EmuCoreSameBoy ? .sameboy : .mgba
+        switch kind {
+        case EmuCoreSameBoy: self = .sameboy
+        case EmuCoreBSNES: self = .bsnes
+        default: self = .mgba
+        }
     }
 
     var name: String { String(cString: emu_core_name(kind)) }
@@ -34,6 +40,7 @@ enum EmulationCore: String, CaseIterable, Identifiable {
         switch self {
         case .mgba: return [.gb, .gbc, .gba]
         case .sameboy: return [.gb, .gbc]
+        case .bsnes: return [.snes]
         }
     }
 
@@ -77,11 +84,12 @@ struct CoreStamp: Equatable {
 }
 
 /// Settings › Cores: which core runs Game Boy and Game Boy Color games.
-/// Game Boy Advance always uses mGBA.
+/// Game Boy Advance always uses mGBA, and SNES bsnes.
 enum CoreSetting {
     static func key(for platform: GamePlatform) -> String { "core.\(platform.rawValue)" }
 
     static func core(for platform: GamePlatform, defaults: UserDefaults = .standard) -> EmulationCore {
+        if platform == .snes { return .bsnes }
         guard platform != .gba,
               let raw = defaults.string(forKey: key(for: platform)),
               let core = EmulationCore(rawValue: raw),

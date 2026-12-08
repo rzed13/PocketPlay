@@ -1,11 +1,12 @@
 # PocketPlay
 
-An iOS and iPadOS app that plays Game Boy, Game Boy Color and Game Boy Advance
+An iOS and iPadOS app that plays Game Boy, Game Boy Color, Game Boy Advance and Super NES
 games that the user imports. "PocketPlay" is a working name.
 
 The emulation core is [mGBA](https://mgba.io) 0.10.5 (Mozilla Public License 2.0),
 with [SameBoy](https://sameboy.github.io) 1.0.5 (Expat) as an optional core for
-Game Boy and Game Boy Color, both behind a small C wrapper in `EmuCore/`. The app is SwiftUI.
+Game Boy and Game Boy Color, and [bsnes](https://github.com/bsnes-emu/bsnes) v115
+(GPLv3) for Super NES, all behind a small C wrapper in `EmuCore/`. The app is SwiftUI.
 
 ## Getting it running
 
@@ -14,15 +15,16 @@ You need a Mac with Xcode, plus Homebrew for three tools:
 ```sh
 brew install cmake xcodegen rgbds
 cd ~/Documents/PocketPlay
-./scripts/setup.sh           # downloads mGBA 0.10.5 and SameBoy 1.0.5 into Vendor/
+./scripts/setup.sh           # downloads mGBA 0.10.5, SameBoy 1.0.5 and bsnes into Vendor/
 ./scripts/build-mgba.sh      # builds Vendor/mGBA.xcframework (a few minutes)
 ./scripts/build-sameboy.sh   # builds Vendor/SameBoy.xcframework and its boot ROMs
+./scripts/build-bsnes.sh     # builds Vendor/bsnes.xcframework
 xcodegen generate         # creates PocketPlay.xcodeproj from project.yml
 open PocketPlay.xcodeproj
 ```
 
 In Xcode, pick your team under Signing & Capabilities, choose a simulator or
-your iPhone, and press Run. Then tap **+** and import a `.gb`, `.gbc` or `.gba`
+your iPhone, and press Run. Then tap **+** and import a `.gb`, `.gbc`, `.gba`, `.sfc` or `.smc`
 file you own (put it in iCloud Drive or On My iPhone first).
 
 Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
@@ -40,11 +42,14 @@ Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
 | `PocketPlay/Views/` | Library, game screen, touch controls, save states, acknowledgements |
 | `Vendor/mgba/` | Unmodified mGBA source (fetched by `setup.sh`, not committed) |
 | `Vendor/SameBoy/` | Unmodified SameBoy `Core/` and `BootROMs/` (fetched by `setup.sh`, not committed) |
+| `Vendor/bsnes/` | Unmodified bsnes emulator, libco and nall (fetched by `setup.sh`, not committed) |
+| `EmuCore/snes/` | Our bsnes frontend and its replacement sound boot program |
 
 ## What works in this first version
 
 - Import games from the Files app or "Open in…", with a grid library you can filter, rename and delete from
 - Game Boy, Game Boy Color and Game Boy Advance through mGBA, with its built-in BIOS replacement (no BIOS file needed)
+- Super NES through bsnes, with PocketPlay's own sound boot program (no system files needed). Games with extra chips that need firmware run when the firmware is appended to the game file
 - Battery saves, written by the core next to each game
 - 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background
 - Touch controls laid out for portrait and landscape, with haptics; L/R only for GBA games
@@ -55,12 +60,12 @@ Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
 ## App Store rules this follows (Guideline 4.7)
 
 - No games, BIOS or system files are included; users bring their own.
-- No JIT or downloaded code. mGBA's interpreter runs fine on iPhone.
+- No JIT or downloaded code. The cores run as interpreters (bsnes uses static, pre-compiled co-routines), which is fine on iPhone.
 - No Nintendo names or artwork in the app's name, icon or screenshots. Platform labels in the library use "GB", "GBC" and "GBA".
 
 ## Licences
 
-PocketPlay is free software under the GNU General Public License, version 2
+PocketPlay is free software under the GNU General Public License, version 3
 or (at your option) any later version: Copyright (C) 2026 rzed13. See
 `LICENSE` and `COPYING`. Third-party parts keep their own licences, all of which
 are compatible with the GPL; see `THIRD_PARTY_NOTICES.md`.

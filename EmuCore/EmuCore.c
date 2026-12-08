@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // EmuCore implementation on top of mGBA (MPL 2.0, https://mgba.io).
 // mGBA writes battery saves itself through the VFile we hand it, and the
@@ -8,6 +8,9 @@
 
 #include "EmuCore.h"
 #include "EmuCoreSameBoy.h"
+#include <bsnes/EmuCoreSNES.h>
+#include <ctype.h>
+#include <sys/stat.h>
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -31,7 +34,11 @@ int blip_read_samples(struct blip_t *, short out[], int count, int stereo);
 #define MAX_HEIGHT 224
 #define AUDIO_BUFFER_SAMPLES 2048
 
+// mGBA and SameBoy only know the first ten keys.
+#define HANDHELD_KEYS 0x3FF
+
 struct EmuCore {
+    SNESCore *snes;    // set when bsnes runs the game (SNES); every call goes there
     SBCore *sb;        // set when SameBoy runs the game; every call goes there
     struct mCore *core;
     color_t *video;
@@ -47,6 +54,41 @@ static void set_error(char *error, size_t len, const char *message) {
     }
 }
 
+static bool has_extension(const char *path, const char *extension) {
+    const char *dot = strrchr(path, '.');
+    if (!dot) return false;
+    for (const char *a = dot + 1, *b = extension; ; a++, b++) {
+        if (tolower((unsigned char) *a) != *b) return false;
+        if (!*a) return true;
+    }
+}
+
+/// A SNES game: a cartridge header at $7FC0 (LoROM), $FFC0 (HiROM) or
+/// $40FFC0 (ExHiROM), after any 512-byte copier header, whose checksum and
+/// its complement add up to $FFFF. Homebrew often leaves the checksum unset,
+/// so a .sfc/.smc file whose header has a valid map mode also counts.
+static bool is_snes(const char *path) {
+    struct stat info;
+    if (stat(path, &info) != 0 || info.st_size < 0x8000) return false;
+    long skip = (info.st_size & 0x7FFF) == 512 ? 512 : 0;
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    bool named = has_extension(path, "sfc") || has_extension(path, "smc");
+    bool found = false;
+    const long bases[] = { 0x7FC0, 0xFFC0, 0x40FFC0 };
+    for (int i = 0; i < 3 && !found; i++) {
+        unsigned char header[32];
+        if (bases[i] + skip + 32 > info.st_size) break;
+        if (fseek(file, bases[i] + skip, SEEK_SET) != 0 || fread(header, 1, 32, file) != 32) break;
+        unsigned complement = header[0x1C] | header[0x1D] << 8;
+        unsigned checksum = header[0x1E] | header[0x1F] << 8;
+        bool mapMode = (header[0x15] & 0xE0) == 0x20;
+        found = mapMode && ((complement ^ checksum) == 0xFFFF || named);
+    }
+    fclose(file);
+    return found;
+}
+
 EmuPlatform emu_detect_platform(const char *rom_path) {
     struct VFile *vf = VFileOpen(rom_path, O_RDONLY);
     if (!vf) {
@@ -57,19 +99,28 @@ EmuPlatform emu_detect_platform(const char *rom_path) {
     switch (platform) {
     case mPLATFORM_GBA: return EmuPlatformGBA;
     case mPLATFORM_GB:  return EmuPlatformGB;
-    default:            return EmuPlatformUnknown;
+    default:            return is_snes(rom_path) ? EmuPlatformSNES : EmuPlatformUnknown;
     }
 }
 
 const char *emu_core_name(EmuCoreKind kind) {
-    return kind == EmuCoreSameBoy ? "SameBoy" : "mGBA";
+    switch (kind) {
+    case EmuCoreSameBoy: return "SameBoy";
+    case EmuCoreBSNES: return "bsnes";
+    default: return "mGBA";
+    }
 }
 
 const char *emu_core_version(EmuCoreKind kind) {
-    return kind == EmuCoreSameBoy ? sb_version() : projectVersion;
+    switch (kind) {
+    case EmuCoreSameBoy: return sb_version();
+    case EmuCoreBSNES: return snes_version();
+    default: return projectVersion;
+    }
 }
 
 EmuCoreKind emu_core_kind(const EmuCore *emu) {
+    if (emu->snes) return EmuCoreBSNES;
     return emu->sb ? EmuCoreSameBoy : EmuCoreMGBA;
 }
 
@@ -78,7 +129,22 @@ EmuCore *emu_create_with_core(EmuCoreKind kind,
                               const char *boot_rom_dir,
                               unsigned audio_sample_rate,
                               char *error, size_t error_len) {
-    if (kind == EmuCoreSameBoy && emu_detect_platform(rom_path) == EmuPlatformGB) {
+    EmuPlatform platform = emu_detect_platform(rom_path);
+    if (platform == EmuPlatformSNES) {
+        SNESCore *snes = snes_create(rom_path, save_path, audio_sample_rate, error, error_len);
+        if (!snes) {
+            return NULL;
+        }
+        EmuCore *emu = calloc(1, sizeof(EmuCore));
+        if (!emu) {
+            snes_destroy(snes);
+            set_error(error, error_len, "Out of memory.");
+            return NULL;
+        }
+        emu->snes = snes;
+        return emu;
+    }
+    if (kind == EmuCoreSameBoy && platform == EmuPlatformGB) {
         SBCore *sb = sb_create(rom_path, save_path, boot_rom_dir, audio_sample_rate, error, error_len);
         if (!sb) {
             return NULL;
@@ -98,6 +164,9 @@ EmuCore *emu_create_with_core(EmuCoreKind kind,
 EmuCore *emu_create(const char *rom_path, const char *save_path,
                     unsigned audio_sample_rate,
                     char *error, size_t error_len) {
+    if (emu_detect_platform(rom_path) == EmuPlatformSNES) {
+        return emu_create_with_core(EmuCoreBSNES, rom_path, save_path, NULL, audio_sample_rate, error, error_len);
+    }
     struct VFile *rom = VFileOpen(rom_path, O_RDONLY);
     if (!rom) {
         set_error(error, error_len, "Could not open the game file.");
@@ -178,6 +247,11 @@ void emu_destroy(EmuCore *emu) {
     if (!emu) {
         return;
     }
+    if (emu->snes) {
+        snes_destroy(emu->snes);
+        free(emu);
+        return;
+    }
     if (emu->sb) {
         sb_destroy(emu->sb);
         free(emu);
@@ -193,6 +267,9 @@ void emu_destroy(EmuCore *emu) {
 }
 
 bool emu_flush_save(EmuCore *emu) {
+    if (emu && emu->snes) {
+        return snes_flush_save(emu->snes);
+    }
     if (emu && emu->sb) {
         return sb_flush_save(emu->sb);
     }
@@ -220,6 +297,7 @@ bool emu_flush_save(EmuCore *emu) {
 }
 
 EmuPlatform emu_platform(const EmuCore *emu) {
+    if (emu->snes) return EmuPlatformSNES;
     if (emu->sb) return EmuPlatformGB;
     switch (emu->core->platform(emu->core)) {
     case mPLATFORM_GBA: return EmuPlatformGBA;
@@ -229,6 +307,7 @@ EmuPlatform emu_platform(const EmuCore *emu) {
 }
 
 void emu_game_title(const EmuCore *emu, char *out, size_t out_len) {
+    if (emu->snes) { snes_game_title(emu->snes, out, out_len); return; }
     if (emu->sb) { sb_game_title(emu->sb, out, out_len); return; }
     char title[17] = { 0 }; // cores copy up to 16 bytes, not NUL-terminated
     emu->core->getGameTitle(emu->core, title);
@@ -236,32 +315,39 @@ void emu_game_title(const EmuCore *emu, char *out, size_t out_len) {
 }
 
 void emu_video_size(const EmuCore *emu, unsigned *width, unsigned *height) {
+    if (emu->snes) { snes_video_size(emu->snes, width, height); return; }
     if (emu->sb) { sb_video_size(emu->sb, width, height); return; }
     *width = emu->width;
     *height = emu->height;
 }
 
 const uint32_t *emu_framebuffer(const EmuCore *emu) {
+    if (emu->snes) return snes_framebuffer(emu->snes);
     if (emu->sb) return sb_framebuffer(emu->sb);
     return (const uint32_t *) emu->video;
 }
 
 size_t emu_video_stride(const EmuCore *emu) {
+    if (emu->snes) return snes_video_stride(emu->snes);
     if (emu->sb) return sb_video_stride(emu->sb);
     return MAX_WIDTH;
 }
 
 double emu_frames_per_second(const EmuCore *emu) {
+    if (emu->snes) return snes_frames_per_second(emu->snes);
     if (emu->sb) return sb_frames_per_second(emu->sb);
     return (double) emu->core->frequency(emu->core) / (double) emu->core->frameCycles(emu->core);
 }
 
 void emu_set_keys(EmuCore *emu, uint32_t keys) {
+    if (emu->snes) { snes_set_keys(emu->snes, keys); return; }
+    keys &= HANDHELD_KEYS;
     if (emu->sb) { sb_set_keys(emu->sb, keys); return; }
     emu->core->setKeys(emu->core, keys);
 }
 
 void emu_run_frame(EmuCore *emu) {
+    if (emu->snes) { snes_run_frame(emu->snes); return; }
     if (emu->sb) { sb_run_frame(emu->sb); return; }
     emu->core->runFrame(emu->core);
     // Game Boy games can switch to a Super Game Boy border mid-game.
@@ -269,6 +355,7 @@ void emu_run_frame(EmuCore *emu) {
 }
 
 void emu_set_speed(EmuCore *emu, unsigned multiplier) {
+    if (emu->snes) { snes_set_speed(emu->snes, multiplier); return; }
     if (emu->sb) { sb_set_speed(emu->sb, multiplier); return; }
     // Running N frames per real frame makes N times the audio. Resample to
     // 1/N of the output rate so the sound stays continuous (and pitched up)
@@ -282,11 +369,13 @@ void emu_set_speed(EmuCore *emu, unsigned multiplier) {
 }
 
 void emu_reset(EmuCore *emu) {
+    if (emu->snes) { snes_reset(emu->snes); return; }
     if (emu->sb) { sb_reset(emu->sb); return; }
     emu->core->reset(emu->core);
 }
 
 size_t emu_read_audio(EmuCore *emu, int16_t *out, size_t max_frames) {
+    if (emu->snes) return snes_read_audio(emu->snes, out, max_frames);
     if (emu->sb) return sb_read_audio(emu->sb, out, max_frames);
     struct blip_t *left = emu->core->getAudioChannel(emu->core, 0);
     struct blip_t *right = emu->core->getAudioChannel(emu->core, 1);
@@ -303,6 +392,7 @@ size_t emu_read_audio(EmuCore *emu, int16_t *out, size_t max_frames) {
 }
 
 bool emu_save_state(EmuCore *emu, const char *path) {
+    if (emu->snes) return snes_save_state(emu->snes, path);
     if (emu->sb) return sb_save_state(emu->sb, path);
     // Written to a temporary file and renamed over the slot, so a crash or
     // the app being closed mid-write never leaves a half-written state.
@@ -328,6 +418,7 @@ bool emu_save_state(EmuCore *emu, const char *path) {
 }
 
 bool emu_load_state(EmuCore *emu, const char *path) {
+    if (emu->snes) return snes_load_state(emu->snes, path);
     if (emu->sb) return sb_load_state(emu->sb, path);
     struct VFile *vf = VFileOpen(path, O_RDONLY);
     if (!vf) {

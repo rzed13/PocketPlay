@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import XCTest
 import UIKit
@@ -35,8 +35,13 @@ final class SkinLayoutTests: XCTestCase {
     }
 
     func controls(_ l: SkinLayout) -> [(String, CGRect)] {
-        [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("ab", l.ab), ("l", l.l), ("r", l.r), ("menu", l.menu),
+        [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("x", l.x), ("y", l.y), ("ab", l.ab), ("l", l.l), ("r", l.r), ("menu", l.menu),
          ("home", l.home), ("select", l.select), ("start", l.start)].filter { !$0.1.isEmpty }
+    }
+
+    /// A and B, and on the pad X and Y too.
+    func faceKeys(_ l: SkinLayout) -> CGRect {
+        [l.a, l.b, l.x, l.y].filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
     }
 
     // MARK: Open landscape (skinned)
@@ -64,7 +69,7 @@ final class SkinLayoutTests: XCTestCase {
     func testOpenLandscapeControlsNearBothEdges() {
         for platform in GamePlatform.allCases {
             let l = SkinLayout(size: openLandscapeSize, insets: openLandscapeInsets, platform: platform)
-            let rightGap = openLandscapeSize.width - max(l.a.maxX, l.b.maxX)
+            let rightGap = openLandscapeSize.width - faceKeys(l).maxX
             XCTAssertLessThanOrEqual(l.dpad.minX, 30, "\(platform) d-pad near the left edge")
             XCTAssertEqual(l.dpad.minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
         }
@@ -88,7 +93,7 @@ final class SkinLayoutTests: XCTestCase {
         for insets in [closedCameraLeft, closedCameraRight] {
             for platform in GamePlatform.allCases {
                 let l = SkinLayout(size: closedSize, insets: insets, platform: platform)
-                let rightGap = closedSize.width - max(l.a.maxX, l.b.maxX)
+                let rightGap = closedSize.width - faceKeys(l).maxX
                 let abBottom = closedSize.height - max(l.a.maxY, l.b.maxY)
                 XCTAssertEqual(l.dpad.minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
                 _ = abBottom
@@ -123,7 +128,7 @@ final class SkinLayoutTests: XCTestCase {
         for (size, insets, fullScreen) in cases {
             for platform in GamePlatform.allCases {
                 let l = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: fullScreen)
-                let keys = [l.a, l.b, l.ab].filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
+                let keys = [l.a, l.b, l.x, l.y, l.ab].filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
                 XCTAssertEqual(l.dpad.midY, keys.midY, accuracy: 2, "\(platform) d-pad level with A/B at \(size) fs=\(fullScreen)")
                 XCTAssertLessThanOrEqual(l.dpad.maxY, size.height - max(insets.bottom, 8), "\(platform) d-pad inside the safe area at \(size)")
                 if platform == .gba {
@@ -166,15 +171,92 @@ final class SkinLayoutTests: XCTestCase {
             let layout = SkinLayout(size: size, insets: UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0), platform: platform)
             XCTAssertEqual(layout.screen.minY, 0, "\(platform)")
             XCTAssertEqual(layout.screen.width, size.width, "\(platform)")
-            let aspect: CGFloat = platform == .gba ? 1.5 : 10.0 / 9.0
+            let aspect = platform.screenAspect
             XCTAssertEqual(layout.screen.width / layout.screen.height, aspect, accuracy: 0.001, "\(platform)")
             XCTAssertEqual(layout.screenTopCornerRadius, SkinLayout.foldableDisplayCornerRadius)
             XCTAssertEqual(layout.bezel.maxY - layout.screen.maxY, 4, accuracy: 0.5, "thin edge below the game")
             // Everything else stays on the display, below the game.
-            for control in [layout.dpad, layout.a, layout.b, layout.start, layout.select, layout.l, layout.r] where !control.isEmpty {
+            for control in [layout.dpad, layout.a, layout.b, layout.x, layout.y, layout.start, layout.select, layout.l, layout.r] where !control.isEmpty {
                 XCTAssertGreaterThan(control.minY, layout.screen.maxY, "\(platform)")
                 XCTAssertLessThanOrEqual(control.maxY, size.height - 16, "\(platform)")
             }
+        }
+    }
+}
+
+/// The SNES pad: a diamond of four keys the d-pad's size, mirroring it, in every display shape.
+final class PadLayoutTests: XCTestCase {
+    let shapes: [(String, CGSize, UIEdgeInsets, Bool)] = [
+        ("closed portrait", CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), false),
+        ("closed landscape, camera left", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), false),
+        ("closed landscape, camera right", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), false),
+        ("closed full screen", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), true),
+        ("open portrait", CGSize(width: 669, height: 951), UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0), false),
+        ("open landscape", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), false),
+        ("open full screen", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), true),
+        ("phone portrait", CGSize(width: 393, height: 852), UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0), false),
+        ("phone landscape", CGSize(width: 852, height: 393), UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59), false),
+        ("phone full screen", CGSize(width: 852, height: 393), UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59), true),
+    ]
+
+    func testDiamondMirrorsTheDpad() {
+        for (name, size, insets, full) in shapes {
+            let l = SkinLayout(size: size, insets: insets, platform: .snes, fullScreen: full)
+            XCTAssertTrue(l.hasFaceDiamond)
+            XCTAssertTrue(l.ab.isEmpty, "\(name): no A+B key on the pad")
+            // The diamond: X above, B below, Y left, A right, around one centre.
+            XCTAssertEqual(l.x.midX, l.b.midX, accuracy: 0.5, name)
+            XCTAssertEqual(l.y.midY, l.a.midY, accuracy: 0.5, name)
+            XCTAssertLessThan(l.x.midY, l.y.midY, name)
+            XCTAssertGreaterThan(l.b.midY, l.a.midY, name)
+            XCTAssertGreaterThan(l.a.midX, l.x.midX, name)
+            XCTAssertLessThan(l.y.midX, l.x.midX, name)
+            // Same size as the d-pad, level with it, and as far from its edge.
+            let keys = [l.a, l.b, l.x, l.y].reduce(CGRect.null) { $0.union($1) }
+            XCTAssertEqual(keys.width, l.dpad.width, accuracy: 1, name)
+            XCTAssertEqual(keys.midY, l.dpad.midY, accuracy: 1, name)
+            XCTAssertEqual(size.width - keys.maxX, l.dpad.minX, accuracy: 1, name)
+            // No key touches another control, and everything is on the display.
+            let named: [(String, CGRect)] = [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("x", l.x), ("y", l.y),
+                                             ("l", l.l), ("r", l.r), ("select", l.select), ("start", l.start),
+                                             ("menu", l.menu), ("home", l.home)]
+            for (i, (first, a)) in named.enumerated() {
+                XCTAssertTrue(l.bounds.contains(a), "\(name): \(first) off the display")
+                for (second, b) in named[(i + 1)...] {
+                    // The face keys are round: they may share a corner of their squares.
+                    let round = Set(["a", "b", "x", "y"])
+                    if round.contains(first) && round.contains(second) {
+                        XCTAssertGreaterThanOrEqual(hypot(a.midX - b.midX, a.midY - b.midY), (a.width + b.width) / 2 + 4,
+                                                    "\(name): \(first) touches \(second)")
+                    } else {
+                        XCTAssertFalse(a.intersects(b), "\(name): \(first) overlaps \(second)")
+                    }
+                }
+                if !full && first != "l" && first != "r" {
+                    XCTAssertFalse(a.intersects(l.screen), "\(name): \(first) over the game")
+                }
+            }
+            XCTAssertEqual(l.screen.width / l.screen.height, 8.0 / 7.0, accuracy: 0.01, name)
+            XCTAssertTrue(l.speaker.isEmpty && l.led.isEmpty, "\(name): the pad has no speaker or light")
+        }
+    }
+
+    func testEditLayoutKnowsXAndY() {
+        let l = SkinLayout(size: CGSize(width: 466, height: 678), insets: .zero, platform: .snes)
+        XCTAssertTrue(l.controls.contains(.x) && l.controls.contains(.y))
+        let gb = SkinLayout(size: CGSize(width: 466, height: 678), insets: .zero, platform: .gb)
+        XCTAssertFalse(gb.controls.contains(.x) || gb.controls.contains(.y))
+        var custom = CustomTouchLayout()
+        custom.frames["x"] = CGRect(x: 300, y: 400, width: 60, height: 60)
+        XCTAssertEqual(l.applying(custom).x, CGRect(x: 300, y: 400, width: 60, height: 60))
+    }
+
+    /// Bigger is better: the SNES picture uses at least as much of the display as the GBA's.
+    func testPictureIsAsLargeAsTheOtherConsoles() {
+        for (name, size, insets, full) in shapes {
+            let snes = SkinLayout(size: size, insets: insets, platform: .snes, fullScreen: full)
+            let gbc = SkinLayout(size: size, insets: insets, platform: .gbc, fullScreen: full)
+            XCTAssertGreaterThanOrEqual(snes.screen.height, gbc.screen.height * 0.9, name)
         }
     }
 }

@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // TEMPORARY testing tools. Compiled only when SHOW_DEV_TOOLS is set (project.yml).
 // To remove: delete this file, the two `#if SHOW_DEV_TOOLS` blocks in

@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import EmuCore
 import XCTest
@@ -83,7 +83,7 @@ final class CoreTests: XCTestCase {
 
     func testSwitchingCoresRunsTheChosenOne() throws {
         let rom = try makeROM(color: true)
-        for core in EmulationCore.allCases {
+        for core in EmulationCore.allCases where core.platforms.contains(.gbc) {
             let emu = try create(core, rom: rom, save: folder.appendingPathComponent("\(core).sav"))
             XCTAssertEqual(emu_core_kind(emu), core.kind)
             XCTAssertEqual(emu_platform(emu), EmuPlatformGB)

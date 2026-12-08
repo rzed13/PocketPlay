@@ -1,6 +1,6 @@
 // PocketPlay
 // Copyright (C) 2026 rzed13
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // Draws the game screen: nearest-neighbour scaling, plus the optional
 // display effects from Settings › Display. Written for PocketPlay.
