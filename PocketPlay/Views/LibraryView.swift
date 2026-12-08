@@ -14,6 +14,10 @@ struct LibraryView: View {
     @State private var showingSettings = false
     @State private var importProblems: [String] = []
     @State private var playing: Game?
+    /// A conflicted game tapped to play: asks which copy to keep first.
+    @State private var choosingCopy: Game?
+    /// Choosing a copy didn't work: why, and the game, to play anyway or not.
+    @State private var choiceFailed: (game: Game, message: String)?
     @State private var renaming: Game?
     @State private var newTitle = ""
     @AppStorage(LibraryPage.storageKey) private var storedPage = LibraryPage.recent.rawValue
@@ -111,6 +115,36 @@ struct LibraryView: View {
                     .environmentObject(running)
                     .environmentObject(sync)
             }
+            .confirmationDialog(choosingCopy.map { "Which copy of \($0.title)?" } ?? "",
+                                isPresented: Binding(get: { choosingCopy != nil }, set: { if !$0 { choosingCopy = nil } }),
+                                titleVisibility: .visible, presenting: choosingCopy) { game in
+                if let conflict = sync.conflict(for: game, in: library) {
+                    Button("This iPhone — saved \(SaveSyncView.savedFormatter.string(from: conflict.localSavedAt))") {
+                        choose(.keepLocal, conflict, game)
+                    }
+                    Button("\(conflict.cloudDevice) — saved \(SaveSyncView.savedFormatter.string(from: conflict.cloudSavedAt))") {
+                        choose(.keepCloud, conflict, game)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { game in
+                Text("\(game.title) was played on this iPhone and on another device since they last synced. Its save, resume point and save states stay together; the copy you don't pick goes to Saves > Sync Backups.")
+            }
+            .alert("Couldn't use that copy", isPresented: Binding(get: { choiceFailed != nil },
+                                                                 set: { if !$0 { choiceFailed = nil } }),
+                   presenting: choiceFailed) { failed in
+                Button("Play This iPhone's Copy") { playing = failed.game }
+                Button("Cancel", role: .cancel) {}
+            } message: { failed in
+                Text(failed.message + " It's still marked Conflicted, so you can choose again later.")
+            }
+            .overlay {
+                if sync.isResolving {
+                    ProgressView("Getting your saves…")
+                        .padding(20)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
             .fullScreenCover(item: $playing) { game in
                 GameView(game: game)
                     .environmentObject(library)
@@ -126,7 +160,7 @@ struct LibraryView: View {
                     GameTile(game: game, artwork: library.artwork(for: game),
                              revision: library.artworkRevision,
                              conflicted: sync.isConflicted(game, in: library))
-                        .onTapGesture { playing = game }
+                        .onTapGesture { open(game) }
                         .contextMenu { menu(for: game) }
                 }
             }
@@ -150,9 +184,30 @@ struct LibraryView: View {
         .padding(32)
     }
 
+    /// Plays a game, first asking which copy to keep if its saves are conflicted.
+    private func open(_ game: Game) {
+        if sync.conflict(for: game, in: library) != nil {
+            choosingCopy = game
+        } else {
+            playing = game
+        }
+    }
+
+    /// Keeps the chosen copy (the other goes to Sync Backups), then starts the game.
+    private func choose(_ choice: SaveSyncEngine.Choice, _ conflict: RecordConflict, _ game: Game) {
+        Task {
+            await sync.resolve(conflict, keeping: choice, library: library, running: running)
+            if sync.isConflicted(game, in: library) {
+                choiceFailed = (game, sync.lastMessage ?? "Sync didn't finish.")
+            } else {
+                playing = game
+            }
+        }
+    }
+
     @ViewBuilder
     private func menu(for game: Game) -> some View {
-        Button { playing = game } label: { Label("Play", systemImage: "play.fill") }
+        Button { open(game) } label: { Label("Play", systemImage: "play.fill") }
         Button {
             newTitle = game.title
             renaming = game

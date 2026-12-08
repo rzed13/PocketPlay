@@ -115,11 +115,15 @@ final class SaveSyncManager: ObservableObject {
         game(named: conflict.game, in: library)?.title ?? conflict.game
     }
 
-    /// True when the game's saves are waiting for the player to pick a copy.
-    func isConflicted(_ game: Game, in library: GameLibrary) -> Bool {
-        guard service != .off, !conflicts.isEmpty else { return false }
+    /// The game's conflict, if its saves are waiting for the player to pick a copy.
+    func conflict(for game: Game, in library: GameLibrary) -> RecordConflict? {
+        guard service != .off, !conflicts.isEmpty else { return nil }
         let folder = LibraryCatalog.gameFolder(forSave: library.saveURL(for: game))
-        return conflicts.contains { $0.game == folder }
+        return conflicts.first { $0.game == folder }
+    }
+
+    func isConflicted(_ game: Game, in library: GameLibrary) -> Bool {
+        conflict(for: game, in: library) != nil
     }
 
     func refreshAvailability() {
