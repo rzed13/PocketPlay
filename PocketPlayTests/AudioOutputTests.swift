@@ -14,6 +14,47 @@ final class AudioOutputTests: XCTestCase {
                        accuracy: 0.0001)
     }
 
+    /// Starting again (back from the background, or resuming) reuses the one
+    /// sound source; two would split the sound between them.
+    func testStartingTwiceKeepsOneSource() {
+        let audio = AudioOutput()
+        audio.isMuted = true
+        audio.start()
+        audio.start()
+        XCTAssertEqual(audio.sourceNodeCount, 1)
+        audio.stop()
+        XCTAssertEqual(audio.sourceNodeCount, 0)
+        audio.start()
+        XCTAssertEqual(audio.sourceNodeCount, 1)
+        audio.stop()
+    }
+
+    /// Samples come out in order across the end of the storage, and an
+    /// overfull buffer keeps the newest ones.
+    func testRingWrapsAndDropsTheOldest() {
+        let ring = SampleRing(capacityFrames: 8)
+        func write(_ values: ClosedRange<Int>) {
+            let samples = values.flatMap { [Int16($0), Int16(-$0)] }
+            samples.withUnsafeBufferPointer { ring.write($0.baseAddress!, frames: values.count) }
+        }
+        func read(_ frames: Int) -> [Int] {
+            var left = [Float](repeating: 9, count: frames), right = left
+            ring.read(into: &left, &right, frames: frames, muted: false)
+            for i in 0..<frames { XCTAssertEqual(left[i], -right[i]) }
+            return left.map { Int(($0 * 32768).rounded()) }
+        }
+        write(1...6)
+        XCTAssertEqual(read(4), [1, 2, 3, 4])
+        write(7...12)                       // wraps round the end
+        XCTAssertEqual(read(8), [5, 6, 7, 8, 9, 10, 11, 12])
+        XCTAssertEqual(read(2), [0, 0], "empty: silence")
+        write(1...5)
+        write(6...11)                       // 11 into 8: the 3 oldest go
+        XCTAssertEqual(read(10), [4, 5, 6, 7, 8, 9, 10, 11, 0, 0])
+        write(1...20)                       // more than fits in one go
+        XCTAssertEqual(read(8), Array(13...20))
+    }
+
     /// A big request with enough buffered plays without gaps.
     func testRingServesBigRequestsWithoutGaps() {
         let ring = SampleRing(capacityFrames: 24_000)

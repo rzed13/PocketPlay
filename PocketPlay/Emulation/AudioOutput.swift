@@ -20,7 +20,6 @@ final class AudioOutput {
     private let engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
     private let ring: SampleRing
-    private var format: AVAudioFormat?
     private var observers: [NSObjectProtocol] = []
 
     var isMuted = false
@@ -40,6 +39,13 @@ final class AudioOutput {
     }
 
     func start() {
+        // Already set up (e.g. back from the background after the engine stopped):
+        // just start it again. A second source would split the sound between them.
+        if sourceNode != nil {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            if !engine.isRunning { startEngine() }
+            return
+        }
         let session = AVAudioSession.sharedInstance()
         // Category and mixing follow Settings > Audio (default: play even on
         // silent, and pause music apps).
@@ -53,7 +59,6 @@ final class AudioOutput {
 
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
                                          channels: 2, interleaved: false) else { return }
-        self.format = format
         let ring = self.ring
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
             let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
@@ -65,19 +70,23 @@ final class AudioOutput {
             return noErr
         }
         engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
         sourceNode = node
-        connectAndStart()
+        startEngine()
 
         let center = NotificationCenter.default
         // The engine stops itself when the output device changes; build it again for the new one.
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
-                                            queue: .main) { [weak self] _ in self?.outputChanged() })
+                                            queue: .main) { [weak self] _ in
+            // A real device change stops the engine; a notice while it still runs needs nothing.
+            guard let self, !self.engine.isRunning else { return }
+            self.outputChanged()
+        })
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil,
                                             queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
-                  [.newDeviceAvailable, .oldDeviceUnavailable, .override, .routeConfigurationChange]
-                    .contains(reason) else { return }
+                  [.newDeviceAvailable, .oldDeviceUnavailable, .override].contains(reason) else { return }
             self?.outputChanged()
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
@@ -93,15 +102,13 @@ final class AudioOutput {
         try? session.setPreferredIOBufferDuration(0.01)
     }
 
-    /// Connects the game's sound to the mixer and the mixer to the device as it is now, then starts.
-    private func connectAndStart() {
-        guard let node = sourceNode, let format else { return }
-        engine.disconnectNodeOutput(node)
-        engine.disconnectNodeOutput(engine.mainMixerNode)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
-        // nil: the mixer converts to whatever rate and layout the device uses now.
-        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil)
+    /// Starts the engine for the device as it is now. The mixer converts the
+    /// game's 48 kHz sound to the device's rate when the engine starts.
+    private func startEngine() {
         updateTarget()
+        // While a device is coming or going the output can have no format yet; the next change starts it.
+        let output = engine.outputNode.outputFormat(forBus: 0)
+        guard output.sampleRate > 0, output.channelCount > 0 else { return }
         engine.prepare()
         do {
             try engine.start()
@@ -110,20 +117,28 @@ final class AudioOutput {
         }
     }
 
-    /// A new output device: rebuild the engine for it and start fresh, so
-    /// nothing queued at the old device's pace plays on the new one.
+    private var rebuildPending = false
+
+    /// A new output device. Several notices arrive for one change, so they're
+    /// gathered into a single restart a moment later. The restart changes no
+    /// session settings, so it can't set off another notice.
     private func outputChanged() {
-        guard sourceNode != nil else { return }
-        let session = AVAudioSession.sharedInstance()
-        let output = engine.outputNode.outputFormat(forBus: 0)
-        print(String(format: "[PocketPlay] audio output changed: %@ %.0f Hz, io %.0f ms, latency %.0f ms",
-                     session.currentRoute.outputs.first?.portType.rawValue ?? "none", output.sampleRate,
-                     session.ioBufferDuration * 1000, session.outputLatency * 1000))
-        engine.stop()
-        preferSessionSettings()
-        connectAndStart()
-        // Start the new device with its full cushion (a moment of silence) so it never runs dry.
-        ring.reset(silenceSeconds: ring.targetSeconds, sampleRate: sampleRate)
+        guard sourceNode != nil, !rebuildPending else { return }
+        rebuildPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            self.rebuildPending = false
+            guard self.sourceNode != nil else { return }
+            let session = AVAudioSession.sharedInstance()
+            print(String(format: "[PocketPlay] audio output changed: %@, io %.0f ms",
+                         session.currentRoute.outputs.first?.portType.rawValue ?? "none",
+                         session.ioBufferDuration * 1000))
+            self.engine.stop()
+            self.engine.reset()
+            self.startEngine()
+            // Start the new device with its full cushion (a moment of silence) so it never runs dry.
+            self.ring.reset(silenceSeconds: self.ring.targetSeconds, sampleRate: self.sampleRate)
+        }
     }
 
     private func updateTarget() {
@@ -131,6 +146,7 @@ final class AudioOutput {
     }
 
     func stop() {
+        rebuildPending = false
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         engine.stop()
@@ -154,6 +170,9 @@ final class AudioOutput {
     var bufferError: Double { ring.bufferError(sampleRate: sampleRate) }
 
     var isEngineRunning: Bool { engine.isRunning }
+
+    /// Sound sources attached to the engine (for the tests: there should never be more than one).
+    var sourceNodeCount: Int { engine.attachedNodes.filter { $0 is AVAudioSourceNode }.count }
 }
 
 /// Lock-protected ring buffer of interleaved stereo int16 samples.
@@ -201,33 +220,52 @@ final class SampleRing {
     }
 
     func write(_ samples: UnsafePointer<Int16>, frames: Int) {
+        guard frames > 0 else { return }
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
-        for i in 0..<frames {
-            if count == capacity {
-                // Full: drop the oldest frame so latency stays bounded.
-                readIndex = (readIndex + 1) % capacity
-                count -= 1
+        // More than fits: only the newest `capacity` frames matter.
+        let skip = max(frames - capacity, 0)
+        let source = samples + skip * 2
+        let incoming = frames - skip
+        // Full: drop the oldest frames so latency stays bounded.
+        let overflow = max(count + incoming - capacity, 0)
+        readIndex = (readIndex + overflow) % capacity
+        count -= overflow
+        // Copy in at most two blocks: up to the end of the storage, then from its start.
+        let writeIndex = (readIndex + count) % capacity
+        let first = min(incoming, capacity - writeIndex)
+        storage.withUnsafeMutableBufferPointer { buffer in
+            let base = buffer.baseAddress!
+            (base + writeIndex * 2).update(from: source, count: first * 2)
+            if incoming > first {
+                base.update(from: source + first * 2, count: (incoming - first) * 2)
             }
-            let writeIndex = (readIndex + count) % capacity
-            storage[writeIndex * 2] = samples[i * 2]
-            storage[writeIndex * 2 + 1] = samples[i * 2 + 1]
-            count += 1
         }
+        count += incoming
     }
 
     func read(into left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int, muted: Bool) {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
         let scale: Float = muted ? 0 : 1.0 / 32768.0
-        for i in 0..<frames {
-            if count > 0 {
-                left[i] = Float(storage[readIndex * 2]) * scale
-                right[i] = Float(storage[readIndex * 2 + 1]) * scale
-                readIndex = (readIndex + 1) % capacity
-                count -= 1
-            } else {
-                left[i] = 0
-                right[i] = 0
+        let available = min(frames, count)
+        storage.withUnsafeBufferPointer { buffer in
+            let base = buffer.baseAddress!
+            var done = 0
+            // At most two blocks: up to the end of the storage, then from its start.
+            while done < available {
+                let run = min(available - done, capacity - readIndex)
+                let source = base + readIndex * 2
+                for i in 0..<run {
+                    left[done + i] = Float(source[i * 2]) * scale
+                    right[done + i] = Float(source[i * 2 + 1]) * scale
+                }
+                done += run
+                readIndex = (readIndex + run) % capacity
             }
+        }
+        count -= available
+        if available < frames {
+            (left + available).update(repeating: 0, count: frames - available)
+            (right + available).update(repeating: 0, count: frames - available)
         }
     }
 }
