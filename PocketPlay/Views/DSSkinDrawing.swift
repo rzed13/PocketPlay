@@ -18,6 +18,8 @@ extension SkinView {
         var fill: UIColor
         var outline: UIColor
         var light: Bool
+        /// Compact: the lettering on the keys and the printed names: white, unless the keys are too pale.
+        var ink: UIColor { SkinStyle.luma(fill) > 0.76 ? SkinView.mix(fill, outline, 0.72) : UIColor(white: 1, alpha: 0.95) }
 
         init(style: SkinStyle, compact: Bool) {
             light = SkinStyle.luma(style.bodyTop) > 0.55
@@ -26,7 +28,8 @@ extension SkinView {
                 top = SkinView.mix(style.bodyTop, .white, 0.16)
                 bottom = SkinView.mix(style.bodyBottom, .white, 0.08)
                 let veryDark = SkinStyle.luma(style.bodyTop) < 0.2
-                fill = SkinView.mix(style.bodyTop, .white, light ? 0.65 : (veryDark ? 0.72 : 0.55))
+                // Keys a little lighter than the shell, glossy, ringed in a deep shade of it.
+                fill = SkinView.mix(style.bodyTop, .white, light ? 0.12 : (veryDark ? 0.62 : 0.36))
                 outline = SkinView.mix(SkinView.shade(style.bodyBottom, 0.36), .black, light ? 0.15 : 0.35)
             } else {
                 top = style.bodyTop
@@ -406,37 +409,31 @@ extension SkinView {
         Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(p.light ? 0.25 : 0.08), UIColor.white.withAlphaComponent(0)],
                     from: .zero, to: CGPoint(x: 0, y: bounds.height * 0.35))
 
-        // The inset panel: a little darker than the shell, sunk in with a soft bevel.
+        // The panel: a raised plate a touch lighter than the shell, with a fine rim.
         let panel = layout.panel
         guard !panel.isEmpty else { return }
-        let path = UIBezierPath(roundedRect: panel, cornerRadius: 16)
-        let lip = path.copy() as! UIBezierPath
-        lip.apply(CGAffineTransform(translationX: 0, y: 1.5))
-        UIColor.white.withAlphaComponent(p.light ? 0.7 : 0.22).setFill()
-        lip.fill()
+        let path = UIBezierPath(roundedRect: panel, cornerRadius: 18)
+        let shellAt = { (y: CGFloat) in Self.mix(p.top, p.bottom, min(max(y / max(self.bounds.height, 1), 0), 1)) }
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.withAlphaComponent(0.12).cgColor)
+        shellAt(panel.midY).setFill()
+        path.fill()
+        ctx.restoreGState()
         ctx.saveGState()
         path.addClip()
-        // The shell's own colour where the panel is, a shade darker.
-        let shellAt = { (y: CGFloat) in Self.mix(p.top, p.bottom, min(max(y / max(self.bounds.height, 1), 0), 1)) }
-        Self.linear(ctx, colors: [Self.shade(shellAt(panel.minY), 0.86), Self.shade(shellAt(panel.maxY), 0.9)],
+        Self.linear(ctx, colors: [Self.mix(shellAt(panel.minY), .white, 0.12), Self.mix(shellAt(panel.maxY), .white, 0.05)],
                     from: CGPoint(x: 0, y: panel.minY), to: CGPoint(x: 0, y: panel.maxY))
-        // Inner shadow under the top edge.
-        let surround = UIBezierPath(rect: panel.insetBy(dx: -20, dy: -20))
-        surround.append(path)
-        surround.usesEvenOddFillRule = true
-        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 5, color: UIColor.black.withAlphaComponent(0.35).cgColor)
-        UIColor.black.setFill()
-        surround.fill()
         ctx.restoreGState()
+        let rim = UIBezierPath(roundedRect: panel.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 17.5)
+        rim.lineWidth = 1
+        p.outline.withAlphaComponent(0.28).setStroke()
+        rim.stroke()
 
-        // Each screen in a thin dark frame.
+        // Each screen in a thin frame, a deep shade of the shell.
         for frame in [layout.upperBezel, layout.lowerBezel] where !frame.isEmpty {
-            let bezel = UIBezierPath(roundedRect: frame, cornerRadius: 5)
-            UIColor(white: 0.1, alpha: 1).setFill()
+            let bezel = UIBezierPath(roundedRect: frame, cornerRadius: 3)
+            Self.mix(p.outline, .black, 0.35).setFill()
             bezel.fill()
-            bezel.lineWidth = 1
-            p.outline.withAlphaComponent(0.6).setStroke()
-            bezel.stroke()
         }
     }
 
@@ -449,25 +446,36 @@ extension SkinView {
         for (rect, letter) in [(layout.x, "X"), (layout.y, "Y"), (layout.a, "A"), (layout.b, "B")] {
             drawChunkyKey(ctx, rect, letter: letter, p)
         }
-        let small = Self.mix(p.fill, p.top, 0.35)
-        drawRoundKey(ctx, layout.menu, label: "MENU", fill: small, outline: p.outline, glyph: "≡")
-        drawRoundKey(ctx, layout.start, label: "START", fill: small, outline: p.outline, glyph: nil)
-        drawRoundKey(ctx, layout.select, label: "SELECT", fill: small, outline: p.outline, glyph: nil)
+        for rect in [layout.menu, layout.start, layout.select] where !rect.isEmpty {
+            chunky(ctx, UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)), rect, p, lineWidth: 1.8)
+        }
+        let printed = SkinStyle.luma(p.bottom) > 0.74 ? Self.mix(p.bottom, p.outline, 0.7) : UIColor(white: 1, alpha: 0.92)
+        for label in layout.keyLabels {
+            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont, color: printed, kern: SkinLayout.dsLabelKern)
+        }
     }
 
-    /// Fill, a soft highlight over the top, then a thick dark outline.
-    private func chunky(_ ctx: CGContext, _ path: UIBezierPath, _ rect: CGRect, _ p: DSPalette, lineWidth: CGFloat = 3) {
+    /// Glossy: the fill, a bright sheen over the top half, a shadow beneath, a dark ring.
+    private func chunky(_ ctx: CGContext, _ path: UIBezierPath, _ rect: CGRect, _ p: DSPalette, lineWidth: CGFloat = 2.5) {
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 2.5), blur: 3, color: UIColor.black.withAlphaComponent(0.22).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 2.5), blur: 3.5, color: UIColor.black.withAlphaComponent(0.28).cgColor)
         p.fill.setFill()
         path.fill()
         ctx.restoreGState()
         ctx.saveGState()
         path.addClip()
-        Self.linear(ctx, colors: [Self.shade(p.fill, 1.12), p.fill, Self.shade(p.fill, 0.88)],
+        Self.linear(ctx, colors: [Self.shade(p.fill, 1.08), p.fill, Self.shade(p.fill, 0.84)],
                     from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
-        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.4), UIColor.white.withAlphaComponent(0)],
-                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.minY + rect.height * 0.42))
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.5), UIColor.white.withAlphaComponent(0.12)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.minY + rect.height * 0.48))
+        // A soft rim of shade along the bottom edge.
+        let inner = path.copy() as! UIBezierPath
+        inner.apply(CGAffineTransform(translationX: 0, y: -2))
+        let rim = UIBezierPath(rect: rect.insetBy(dx: -10, dy: -10))
+        rim.append(inner)
+        rim.usesEvenOddFillRule = true
+        Self.shade(p.fill, 0.78).withAlphaComponent(0.6).setFill()
+        rim.fill()
         ctx.restoreGState()
         path.lineWidth = lineWidth
         path.lineJoinStyle = .round
@@ -475,30 +483,30 @@ extension SkinView {
         path.stroke()
     }
 
-    /// L or R: a tab under the panel's corner, its outer corner rounded, its inner one square.
+    /// L or R: a tab under the touch screen's corner, rounded on its outer bottom and inner top.
     private func drawTab(_ ctx: CGContext, _ rect: CGRect, _ label: String, leftSide: Bool, _ p: DSPalette) {
         guard !rect.isEmpty else { return }
-        let round = min(rect.height * 0.6, 16)
-        let path = Self.roundedPath(rect.insetBy(dx: 1.5, dy: 1.5), tl: 0, tr: 0,
-                                    br: leftSide ? 3 : round, bl: leftSide ? round : 3)
-        chunky(ctx, path, rect, p)
-        drawText(label, in: rect.offsetBy(dx: 0, dy: 0.5), size: min(rect.height * 0.55, 16), color: p.outline, weight: .heavy)
+        let round = min(rect.height * 0.7, 18)
+        let body = rect.insetBy(dx: 1.2, dy: 1.2)
+        let path = leftSide
+            ? Self.roundedPath(body, tl: 2, tr: round, br: 3, bl: round)
+            : Self.roundedPath(body, tl: round, tr: 2, br: round, bl: 3)
+        chunky(ctx, path, rect, p, lineWidth: 2.2)
+        drawText(label, in: rect.offsetBy(dx: 0, dy: -0.5), size: min(rect.height * 0.55, 16),
+                 color: Self.mix(p.fill, p.outline, 0.6), weight: .semibold)
     }
 
     private func drawChunkyDPad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette) {
         guard !rect.isEmpty else { return }
-        let cross = Self.crossPath(rect.insetBy(dx: 1.5, dy: 1.5), radius: 7)
-        chunky(ctx, cross, rect, p, lineWidth: 3.5)
-        drawTicks(rect, color: p.outline.withAlphaComponent(0.8), shadow: nil, width: 3)
-        let arm = rect.width / 3
-        let centre = CGRect(x: rect.midX - arm * 0.17, y: rect.midY - arm * 0.17, width: arm * 0.34, height: arm * 0.34)
-        p.outline.withAlphaComponent(0.25).setFill()
-        UIBezierPath(ovalIn: centre).fill()
+        let cross = Self.crossPath(rect.insetBy(dx: 1.5, dy: 1.5), radius: 6)
+        chunky(ctx, cross, rect, p, lineWidth: 3)
+        drawTicks(rect, color: p.ink, shadow: p.outline.withAlphaComponent(0.45), width: 3)
     }
 
     private func drawChunkyKey(_ ctx: CGContext, _ rect: CGRect, letter: String, _ p: DSPalette) {
         guard !rect.isEmpty else { return }
         chunky(ctx, UIBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5)), rect, p)
-        drawText(letter, in: rect, size: rect.width * 0.42, color: p.outline, weight: .heavy)
+        drawText(letter, in: rect, size: rect.width * 0.44, color: p.ink, weight: .medium,
+                 shadow: (p.outline.withAlphaComponent(0.55), CGSize(width: 0, height: 1)))
     }
 }

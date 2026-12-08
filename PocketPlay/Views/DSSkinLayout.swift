@@ -152,6 +152,23 @@ extension SkinLayout {
 
     // MARK: Compact, upright
 
+    /// The font Menu, Start and Select are named in on the compact pad.
+    static let dsLabelFont = UIFont.systemFont(ofSize: 12, weight: .semibold)
+    static let dsLabelKern: CGFloat = 0.6
+
+    /// How wide a key's printed name is.
+    static func dsLabelWidth(_ text: String) -> CGFloat {
+        let width = (text as NSString).size(withAttributes: [.font: dsLabelFont, .kern: dsLabelKern]).width
+        return ceil(width) + 2
+    }
+
+    /// A key's name beside it: to its right, or to its left when `before`.
+    private static func label(_ text: String, beside key: CGRect, before: Bool = false) -> KeyLabel {
+        let width = dsLabelWidth(text), height: CGFloat = 16
+        let x = before ? key.minX - 6 - width : key.maxX + 6
+        return KeyLabel(text: text, frame: CGRect(x: x, y: key.midY - height / 2, width: width, height: height))
+    }
+
     private mutating func layoutCompactDSPortrait(size: CGSize, insets: UIEdgeInsets) {
         dsLook = .compact
         let w = size.width, h = size.height
@@ -159,17 +176,19 @@ extension SkinLayout {
         let inside = { (rect: CGRect) in Self.insideCorners(rect, size: size, radius: corner) }
         let camera = Self.coverCamera(size: size, insets: insets)
         let top = insets.top + 6, bottom = h - max(insets.bottom, 8)
-        let margin: CGFloat = 8, pad: CGFloat = 7, frame: CGFloat = 4, gap: CGFloat = 8
+        let margin: CGFloat = 8, pad: CGFloat = 8, frame: CGFloat = 3, gap: CGFloat = 8
         let dpadSide = (min(w * 0.36, h * 0.17, 170)).rounded()
-        let tabHeight: CGFloat = 30, key: CGFloat = 28
-        let below = tabHeight + 10 + dpadSide + 12 + key + Self.dsKeyLabel
+        let tabHeight: CGFloat = 28, key: CGFloat = 24
+        let below = 12 + dpadSide + 14 + key + 6
 
-        // Both screens in the panel, as wide as the controls below leave room for.
+        // Both screens in the panel, as wide as the controls below leave room for;
+        // L and R sit in the panel under the touch screen's corners.
         func panelRect(_ s: CGFloat) -> CGRect {
             let width = s * 4 / 3 + 2 * frame + 2 * pad
-            return CGRect(x: (w - width) / 2, y: top, width: width, height: 2 * (s + 2 * frame) + gap + 2 * pad)
+            return CGRect(x: (w - width) / 2, y: top, width: width,
+                          height: pad + 2 * (s + 2 * frame) + gap + tabHeight + 4)
         }
-        var s = min((bottom - below - top - 2 * pad - 4 * frame - gap) / 2,
+        var s = min((bottom - below - top - pad - 4 * frame - gap - tabHeight - 4) / 2,
                     (w - 2 * margin - 2 * pad - 2 * frame) * 3 / 4).rounded(.down)
         // Clear of the folded foldable's camera.
         if let camera {
@@ -182,18 +201,21 @@ extension SkinLayout {
         lowerBezel = upperBezel.offsetBy(dx: 0, dy: upperBezel.height + gap)
         lowerScreen = lowerBezel.insetBy(dx: frame, dy: frame)
 
-        // L and R hang from the panel's bottom corners, under the touch screen's.
-        let tabWidth = max(panel.width * 0.27, 74)
-        l = CGRect(x: panel.minX, y: panel.maxY, width: tabWidth, height: tabHeight)
-        r = CGRect(x: panel.maxX - tabWidth, y: panel.maxY, width: tabWidth, height: tabHeight)
+        let tabWidth = max(lowerBezel.width * 0.34, 74)
+        l = CGRect(x: lowerBezel.minX, y: lowerBezel.maxY, width: tabWidth, height: tabHeight)
+        r = CGRect(x: lowerBezel.maxX - tabWidth, y: lowerBezel.maxY, width: tabWidth, height: tabHeight)
 
-        // Menu, Start and Select in a row along the bottom; the d-pad and keys between.
-        let rowY = bottom - Self.dsKeyLabel - key / 2
-        let spacing = min(w * 0.2, 84)
-        menu = Self.square(center: CGPoint(x: w / 2 - spacing, y: rowY), side: key)
-        start = Self.square(center: CGPoint(x: w / 2, y: rowY), side: key)
-        select = Self.square(center: CGPoint(x: w / 2 + spacing, y: rowY), side: key)
-        let bandTop = l.maxY + 10, bandBottom = rowY - key / 2 - 12
+        // Menu at the left, Start in the middle, Select at the right, each named beside it.
+        let rowY = bottom - 6 - key / 2
+        let edge = margin + 14
+        menu = Self.square(center: CGPoint(x: edge + key / 2, y: rowY), side: key)
+        let startGroup = key + 6 + Self.dsLabelWidth("START")
+        start = Self.square(center: CGPoint(x: (w - startGroup) / 2 + key / 2, y: rowY), side: key)
+        select = Self.square(center: CGPoint(x: w - edge - key / 2, y: rowY), side: key)
+        keyLabels = [Self.label("MENU", beside: menu), Self.label("START", beside: start),
+                     Self.label("SELECT", beside: select, before: true)]
+
+        let bandTop = panel.maxY + 12, bandBottom = rowY - key / 2 - 14
         dpad = inside(Self.square(center: CGPoint(x: margin + 14 + dpadSide / 2, y: (bandTop + bandBottom) / 2), side: dpadSide))
         placeDiamond(camera: camera)
     }
@@ -211,40 +233,48 @@ extension SkinLayout {
         let sideMargin = camera == nil ? max(insets.left, insets.right, 10) : 10
         let left = sideMargin, right = w - sideMargin
         let top = max(insets.top, 6), bottom = h - max(insets.bottom, 8)
-        let pad: CGFloat = 6, frame: CGFloat = 4, gap: CGFloat = 8
+        let pad: CGFloat = 6, frame: CGFloat = 3, gap: CGFloat = 8
         let dpadSide = (min(h * 0.30, 140)).rounded()
-        let key: CGFloat = 26, tabHeight: CGFloat = 26
+        let key: CGFloat = 22, tabHeight: CGFloat = 24
 
         // The d-pad and keys in the bottom corners.
         dpad = inside(Self.square(center: CGPoint(x: left + 8 + dpadSide / 2, y: bottom - 4 - dpadSide / 2), side: dpadSide))
         placeDiamond(camera: camera)
-        // Menu, Start and Select in a row along the bottom, centred.
-        let rowY = bottom - Self.dsKeyLabel - key / 2
-        let spacing: CGFloat = 66
-        menu = Self.square(center: CGPoint(x: w / 2 - spacing, y: rowY), side: key)
-        start = Self.square(center: CGPoint(x: w / 2, y: rowY), side: key)
-        select = Self.square(center: CGPoint(x: w / 2 + spacing, y: rowY), side: key)
-        let row = menu.union(select).union(CGRect(x: menu.minX - 14, y: menu.maxY, width: select.maxX - menu.minX + 28,
-                                                  height: Self.dsKeyLabel))
+        // Menu, Start and Select in a row along the bottom, centred, each named to its right.
+        let rowY = bottom - 4 - key / 2
+        let names = ["MENU", "START", "SELECT"], spacing: CGFloat = 22
+        let widths = names.map { key + 6 + Self.dsLabelWidth($0) }
+        var cursor = (w - widths.reduce(0, +) - spacing * CGFloat(names.count - 1)) / 2
+        var keys: [CGRect] = []
+        for width in widths {
+            keys.append(Self.square(center: CGPoint(x: cursor + key / 2, y: rowY), side: key))
+            cursor += width + spacing
+        }
+        (menu, start, select) = (keys[0], keys[1], keys[2])
+        keyLabels = zip(names, keys).map { Self.label($0, beside: $1) }
+        let row = keyLabels.reduce(menu.union(select)) { $0.union($1.frame) }
 
-        // The screens side by side in one panel at the top, as large as fits clear of the rest.
-        let keys = [a, b, x, y].reduce(CGRect.null) { $0.union($1) }
-        var obstacles = [dpad, keys, row].map { $0.insetBy(dx: -8, dy: -8) }
+        // The screens side by side in one panel at the top, as large as fits clear of the rest,
+        // with L and R in the panel under the screens' inner corners.
+        let face = [a, b, self.x, self.y].reduce(CGRect.null) { $0.union($1) }
+        var obstacles = [dpad, face, row].map { $0.insetBy(dx: -8, dy: -8) }
         if let camera { obstacles.append(camera.insetBy(dx: -4, dy: -4)) }
         // Centred, unless the folded foldable's camera is in the way: then moved off it.
         var shift: CGFloat = 0
         func parts(_ s: CGFloat) -> (panel: CGRect, l: CGRect, r: CGRect) {
             let sw = s * 4 / 3
             let width = 2 * (sw + 2 * frame) + gap + 2 * pad
-            let panel = CGRect(x: (w - width) / 2 + shift, y: top, width: width, height: s + 2 * frame + 2 * pad)
-            let tabWidth = max(width * 0.17, 72)
-            return (panel, CGRect(x: panel.minX, y: panel.maxY, width: tabWidth, height: tabHeight),
-                    CGRect(x: panel.maxX - tabWidth, y: panel.maxY, width: tabWidth, height: tabHeight))
+            let panel = CGRect(x: (w - width) / 2 + shift, y: top, width: width,
+                               height: pad + s + 2 * frame + tabHeight + 3)
+            let tabWidth = max((sw + 2 * frame) * 0.4, 72)
+            let tabTop = panel.minY + pad + s + 2 * frame
+            return (panel, CGRect(x: panel.midX - gap / 2 - tabWidth, y: tabTop, width: tabWidth, height: tabHeight),
+                    CGRect(x: panel.midX + gap / 2, y: tabTop, width: tabWidth, height: tabHeight))
         }
         func fits(_ s: CGFloat) -> Bool {
             let p = parts(s)
             return p.panel.minX >= left && p.panel.maxX <= right
-                && !obstacles.contains { $0.intersects(p.panel) || $0.intersects(p.l) || $0.intersects(p.r) }
+                && !obstacles.contains { $0.intersects(p.panel) }
                 && Self.insideCorners(p.panel, size: size, radius: corner) == p.panel
         }
         let widest = ((((right - left) - 2 * pad - gap) / 2 - 2 * frame) * 3 / 4).rounded(.down)

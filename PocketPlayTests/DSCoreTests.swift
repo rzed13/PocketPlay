@@ -307,6 +307,7 @@ final class DSLayoutTests: XCTestCase {
                 XCTAssertTrue(l.home.isEmpty, "\(name): Home is in the pause menu")
                 XCTAssertEqual(l.touchScreen, l.lowerScreen, name)
                 XCTAssertEqual(l.screen, l.upperScreen.union(l.lowerScreen), name)
+                named += l.keyLabels.map { ($0.text, $0.frame) }
             }
             for (i, (first, a)) in named.enumerated() {
                 XCTAssertFalse(a.isEmpty, "\(name): no \(first)")
@@ -332,11 +333,22 @@ final class DSLayoutTests: XCTestCase {
             XCTAssertEqual(l.l.minY, l.r.minY, accuracy: 0.5, "\(name): L and R level")
             XCTAssertEqual(l.l.width, l.r.width, accuracy: 0.5, name)
             if l.dsLook == .compact {
-                // L and R hang from the panel's bottom corners; Menu, Start, Select in a row.
-                XCTAssertEqual(l.l.minY, l.panel.maxY, accuracy: 0.5, name)
-                XCTAssertEqual(l.l.minX, l.panel.minX, accuracy: 0.5, name)
-                XCTAssertEqual(l.r.maxX, l.panel.maxX, accuracy: 0.5, name)
+                // L and R in the panel, right under the screens; Menu, Start, Select in a row.
+                XCTAssertTrue(l.panel.contains(l.l) && l.panel.contains(l.r), "\(name): L and R in the panel")
+                XCTAssertEqual(l.l.minY, l.lowerBezel.maxY, accuracy: 0.5, name)
+                if size.width < size.height {
+                    XCTAssertEqual(l.l.minX, l.lowerBezel.minX, accuracy: 0.5, "\(name): L under the touch screen's corner")
+                    XCTAssertEqual(l.r.maxX, l.lowerBezel.maxX, accuracy: 0.5, name)
+                } else {
+                    XCTAssertEqual(l.l.maxX, l.upperBezel.maxX, accuracy: 0.5, "\(name): L under the top screen's inner corner")
+                    XCTAssertEqual(l.r.minX, l.lowerBezel.minX, accuracy: 0.5, name)
+                }
                 XCTAssertTrue(l.panel.contains(l.upperScreen) && l.panel.contains(l.lowerScreen), name)
+                XCTAssertEqual(l.keyLabels.map(\.text), ["MENU", "START", "SELECT"], name)
+                for (label, key) in zip(l.keyLabels, [l.menu, l.start, l.select]) {
+                    XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, "\(name): \(label.text) beside its key")
+                    XCTAssertTrue(label.frame.minX >= key.maxX || label.frame.maxX <= key.minX, name)
+                }
                 XCTAssertEqual(l.menu.midY, l.start.midY, accuracy: 0.5, name)
                 XCTAssertEqual(l.start.midY, l.select.midY, accuracy: 0.5, name)
                 XCTAssertTrue(l.menu.midX < l.start.midX && l.start.midX < l.select.midX, "\(name): Menu, Start, Select")
@@ -344,7 +356,8 @@ final class DSLayoutTests: XCTestCase {
                     XCTAssertGreaterThan(l.menu.minY, max(l.dpad.maxY, l.b.maxY) - 1, "\(name): the row along the bottom")
                 } else {
                     XCTAssertTrue(l.menu.minX > l.dpad.maxX && l.select.maxX < l.y.minX, "\(name): the row between the d-pad and keys")
-                    XCTAssertEqual(l.start.midX, size.width / 2, accuracy: 0.5, "\(name): the row centred")
+                    XCTAssertEqual((l.menu.minX + l.keyLabels[2].frame.maxX) / 2, size.width / 2, accuracy: 0.5,
+                                   "\(name): the row centred")
                 }
             } else if size.width < size.height {
                 // Lid, hinge, lower half; the touch screen between L/d-pad and R/keys.
@@ -419,8 +432,13 @@ final class DSLayoutTests: XCTestCase {
                     XCTAssertTrue(safe.contains(control), "\(name): \(control) outside the safe area")
                     XCTAssertFalse(control.intersects(l.upperScreen) || control.intersects(l.lowerScreen), "\(name): over a screen")
                 }
-                // Labels under the round keys stay on the display too.
-                XCTAssertLessThanOrEqual(l.menu.maxY + SkinLayout.dsKeyLabel, size.height - insets.bottom + 0.5, name)
+                // The keys' names stay in the safe area, clear of everything else.
+                for label in l.keyLabels {
+                    XCTAssertTrue(safe.contains(label.frame), "\(name): \(label.text) outside the safe area")
+                    for control in [l.dpad, l.a, l.b, l.x, l.y, l.l, l.r, l.menu, l.start, l.select, l.upperScreen, l.lowerScreen] {
+                        XCTAssertFalse(label.frame.intersects(control), "\(name): \(label.text) overlaps a control")
+                    }
+                }
             }
         }
     }

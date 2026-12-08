@@ -8,7 +8,7 @@ import UIKit
 /// Body colours for the controller skins. One choice applies to every console;
 /// the shape still follows the game (original, colour or advance model).
 enum SkinColor: String, CaseIterable, Identifiable {
-    case classic, cherry, lime, lagoon, sunflower, smoke, midnight, snow, coral, ocean
+    case classic, cherry, lime, lagoon, sunflower, smoke, midnight, snow, coral, blossom, ocean
 
     static let storageKey = "skinColor"
     static var current: SkinColor {
@@ -28,6 +28,7 @@ enum SkinColor: String, CaseIterable, Identifiable {
         case .midnight: return "Midnight"
         case .snow: return "Snow"
         case .coral: return "Coral"
+        case .blossom: return "Blossom"
         case .ocean: return "Ocean"
         }
     }
@@ -45,6 +46,7 @@ enum SkinColor: String, CaseIterable, Identifiable {
         case .midnight: return (rgb(0.14, 0.14, 0.17), rgb(0.07, 0.07, 0.09))
         case .snow: return (rgb(0.96, 0.96, 0.95), rgb(0.86, 0.86, 0.85))
         case .coral: return (rgb(0.98, 0.50, 0.42), rgb(0.88, 0.36, 0.30))
+        case .blossom: return (rgb(0.97, 0.77, 0.82), rgb(0.90, 0.64, 0.71))
         case .ocean: return (rgb(0.17, 0.38, 0.78), rgb(0.10, 0.26, 0.60))
         }
     }

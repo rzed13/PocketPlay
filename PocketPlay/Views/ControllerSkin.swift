@@ -229,6 +229,9 @@ struct SkinLayout {
     var speakers: [CGRect] = []
     /// Clamshell: the power and charge lights, with their labels.
     var ledRow: CGRect = .zero
+    /// Compact: the names of Menu, Start and Select, printed beside their keys.
+    struct KeyLabel { var text: String; var frame: CGRect }
+    var keyLabels: [KeyLabel] = []
 
     var landscape: Bool { mode == .landscape }
 
