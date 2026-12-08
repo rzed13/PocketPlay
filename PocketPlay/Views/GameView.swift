@@ -13,6 +13,8 @@ struct GameView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controllers: GameControllerInput
+    /// A TV or external display showing the game in place of the phone's screen.
+    @ObservedObject private var tv = TVOutput.shared
     @State private var session: EmulatorSession?
     @State private var states: SaveStateStore?
     /// Chosen in Settings › Skins; changes show straight away, even on a paused game.
@@ -62,6 +64,12 @@ struct GameView: View {
                         .frame(width: layout.screen.width, height: layout.screen.height)
                         .offset(x: layout.screen.minX, y: layout.screen.minY)
                         .allowsHitTesting(false)
+                    if tv.isPlayingOnTV {
+                        PlayingOnTVView()
+                            .frame(width: layout.screen.width, height: layout.screen.height)
+                            .offset(x: layout.screen.minX, y: layout.screen.minY)
+                            .allowsHitTesting(false)
+                    }
                     ControllerSkin(layout: layout, style: SkinStyle(platform: detectedPlatform ?? game.platform,
                                                                     color: SkinColor(rawValue: skinColor) ?? .classic),
                                    input: session.input, onHome: quit) {

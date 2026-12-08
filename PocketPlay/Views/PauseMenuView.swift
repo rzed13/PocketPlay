@@ -111,6 +111,11 @@ struct PauseMenuView: View {
                 }
                 .accessibilityHint("Saves your place and returns to the library")
                 Spacer()
+                // Picks a TV or speaker: a TV shows the game, the phone keeps the controls.
+                AirPlayButton(activeTint: UIColor(accent))
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.12), in: Circle())
+                Spacer()
                 Button(action: onResume) {
                     Label("Resume", systemImage: "play.fill")
                         .font(.headline)

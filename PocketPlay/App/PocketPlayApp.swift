@@ -7,6 +7,8 @@ import SwiftUI
 @main
 struct PocketPlayApp: App {
     @StateObject private var library = GameLibrary()
+    /// Takes TV and external-display scenes for `TVOutput`.
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var running = RunningGame()
     @StateObject private var sync = SaveSyncManager()
     @Environment(\.scenePhase) private var scenePhase

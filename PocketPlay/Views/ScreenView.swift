@@ -43,12 +43,22 @@ struct ScreenView: UIViewRepresentable {
     func makeUIView(context: Context) -> ScreenUIView {
         let view = ScreenUIView()
         view.platform = platform
-        session.onFrame = { [weak view] frame in view?.show(frame) }
+        view.followsTV = true
+        // Each frame is drawn once: on the TV while one shows the game, otherwise here.
+        session.onFrame = { [weak view] frame in
+            if !TVOutput.shared.show(frame) { view?.show(frame) }
+        }
+        TVOutput.shared.beginGame(platform: platform)
         return view
     }
 
     func updateUIView(_ uiView: ScreenUIView, context: Context) {
         uiView.platform = platform
+        TVOutput.shared.beginGame(platform: platform)
+    }
+
+    static func dismantleUIView(_ uiView: ScreenUIView, coordinator: ()) {
+        TVOutput.shared.endGame()
     }
 }
 
@@ -69,6 +79,9 @@ final class ScreenUIView: UIView {
     private var lastFrame: VideoFrame?
     private var filter = ScreenFilter.current
     private var defaultsObserver: NSObjectProtocol?
+    private var tvObserver: NSObjectProtocol?
+    /// The phone's game screen: when the TV lets go of the game, it shows the newest frame.
+    var followsTV = false
 
     override init(frame: CGRect) {
         pipe = ScreenPipe(layer: metalLayer)
@@ -100,12 +113,19 @@ final class ScreenUIView: UIView {
             self.filter = .current
             self.pipe.set(filter: self.filter, platform: self.platform)
         }
+        tvObserver = NotificationCenter.default.addObserver(
+            forName: .tvOutputChanged, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.followsTV, !TVOutput.shared.isPlayingOnTV,
+                  let frame = TVOutput.shared.lastFrame else { return }
+            self.show(frame)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     deinit {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if let tvObserver { NotificationCenter.default.removeObserver(tvObserver) }
     }
 
     func show(_ frame: VideoFrame) {
