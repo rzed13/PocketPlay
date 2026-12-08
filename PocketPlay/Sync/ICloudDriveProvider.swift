@@ -6,8 +6,10 @@ import Foundation
 
 /// Saves in the app's iCloud Drive folder (iCloud Drive > PocketPlay > Saves).
 ///
-/// Needs the iCloud capability, which only a paid developer team can sign.
-/// Until then `containerURL()` returns nil and the option shows as unavailable.
+/// Uses the app's iCloud container (the iCloud capability in
+/// PocketPlay.entitlements). When the device isn't signed in to iCloud, or
+/// iCloud Drive is off, `containerURL()` returns nil and the option shows as
+/// unavailable.
 final class ICloudDriveProvider: SaveSyncProvider {
     /// "iCloud." plus the app's bundle ID, the name Xcode gives the container
     /// when the capability is added, so it follows the bundle ID if that changes.
@@ -32,7 +34,7 @@ final class ICloudDriveProvider: SaveSyncProvider {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey]
         guard let walker = fm.enumerator(at: folder, includingPropertiesForKeys: keys) else { return [] }
         var saves: [RemoteSave] = []
-        for case let url as URL in walker {
+        for case let url as URL in walker.allObjects {
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { continue }
             let name = url.lastPathComponent
             if name.hasPrefix(".") {

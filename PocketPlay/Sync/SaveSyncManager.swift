@@ -140,7 +140,7 @@ final class SaveSyncManager: ObservableObject {
         case .off: return nil
         case .iCloud:
             return iCloudAvailable ? nil
-                : "Needs iCloud on this iPhone and the app's iCloud permission, which comes with the paid developer account."
+                : "Sign in to iCloud and turn on iCloud Drive in the Settings app (your name › iCloud › iCloud Drive), then come back here."
         case .googleDrive:
             if !GoogleDriveConfig.isConfigured { return "Not configured in this build yet." }
             return googleSignedIn ? nil : "Sign in to Google to start syncing."
