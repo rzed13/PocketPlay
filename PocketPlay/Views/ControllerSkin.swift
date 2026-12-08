@@ -102,6 +102,10 @@ struct SkinLayout {
     }
 
     var mode: Mode = .portrait
+    /// The area laid out: the whole display.
+    var size: CGSize = .zero
+    /// How solid the controls are drawn (Edit Layout's opacity), 0.2–1.
+    var controlOpacity: Double = 1
     var screen: CGRect = .zero
     var bezel: CGRect = .zero
     var wordmark: CGRect = .zero
@@ -149,6 +153,7 @@ struct SkinLayout {
 
     init(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, fullScreen: Bool = false) {
         let aspect: CGFloat = platform == .gba ? 3.0 / 2.0 : 10.0 / 9.0
+        self.size = size
         hasShoulders = platform == .gba
         roundStartSelect = platform == .gba
         if size.width > size.height {
@@ -902,7 +907,7 @@ final class SkinView: UIView {
         }
         overScreen(ctx, layout.dpad) { drawDPad(ctx) }
         if style.kind == .classic && !layout.a.union(layout.b).insetBy(dx: -10, dy: -10).intersects(layout.screen) {
-            drawButtonWell(ctx)
+            faded(ctx, layout.controlOpacity) { drawButtonWell(ctx) }
         }
         overScreen(ctx, layout.a) { drawDomeKey(ctx, layout.a, letter: "A", isPressed: false) }
         overScreen(ctx, layout.b) { drawDomeKey(ctx, layout.b, letter: "B", isPressed: false) }
@@ -928,7 +933,10 @@ final class SkinView: UIView {
         UIColor.black.setFill()
         UIRectFill(bounds)
         ctx.restoreGState()
+        faded(ctx, layout.controlOpacity) { drawOverlayControls() }
+    }
 
+    private func drawOverlayControls() {
         // Dark enough to read over a white screen, light outline to read over a black one.
         let fill = Self.shade(style.bodyBottom, 0.55).withAlphaComponent(0.5)
         let line = UIColor.white.withAlphaComponent(0.55)
@@ -981,18 +989,21 @@ final class SkinView: UIView {
         pill(layout.home, "HOME", size: 9)
     }
 
+    /// Draws a control, half see-through where it lies over the game screen, and
+    /// at the opacity set in Edit Layout.
     private func overScreen(_ ctx: CGContext, _ rect: CGRect, _ body: () -> Void) {
         let overlaps = rect.insetBy(dx: -4, dy: -4).intersects(layout.screen)
-        if overlaps {
-            ctx.saveGState()
-            ctx.setAlpha(0.7)
-            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        }
+        faded(ctx, (overlaps ? 0.7 : 1) * layout.controlOpacity, body)
+    }
+
+    private func faded(_ ctx: CGContext, _ alpha: Double, _ body: () -> Void) {
+        guard alpha < 1 else { return body() }
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         body()
-        if overlaps {
-            ctx.endTransparencyLayer()
-            ctx.restoreGState()
-        }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 
     private func drawBody(_ ctx: CGContext) {

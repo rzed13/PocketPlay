@@ -32,6 +32,11 @@ struct GameView: View {
     }
     @State private var loadError: String?
     @State private var showingMenu = false
+    /// Edit Layout's changes while it's open, and the layout it's editing.
+    @State private var editingLayout: CustomTouchLayout?
+    @State private var editingLayoutID: String?
+    /// Bumped when a custom layout is saved, so the controls redraw with it.
+    @State private var layoutRevision = 0
     @State private var showingStates = false
     @State private var toast: String?
     /// Bumped after a quick save so the menu re-checks whether Quick Load can run.
@@ -51,11 +56,14 @@ struct GameView: View {
         GeometryReader { safe in
           GeometryReader { geo in
             let insets = safe.safeAreaInsets
-            let layout = SkinLayout(size: geo.size,
-                                    insets: UIEdgeInsets(top: insets.top, left: insets.leading,
-                                                         bottom: insets.bottom, right: insets.trailing),
-                                    platform: detectedPlatform ?? game.platform,
-                                    fullScreen: fullScreenLandscape)
+            let platform = detectedPlatform ?? game.platform
+            let defaultLayout = SkinLayout(size: geo.size,
+                                           insets: UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                                bottom: insets.bottom, right: insets.trailing),
+                                           platform: platform,
+                                           fullScreen: fullScreenLandscape)
+            let editing = editingLayoutID == defaultLayout.layoutID ? editingLayout : nil
+            let layout = defaultLayout.applying(editing ?? savedLayout(platform, defaultLayout.layoutID))
             ZStack(alignment: .topLeading) {
                 if let session {
                     // The game screen sits under the skin, which leaves a hole for it
@@ -75,6 +83,16 @@ struct GameView: View {
                                    input: session.input, onHome: quit) {
                         openMenu()
                     }
+                    if editing != nil {
+                        TouchLayoutEditor(defaultLayout: defaultLayout,
+                                          custom: Binding(get: { editingLayout ?? CustomTouchLayout() },
+                                                          set: { editingLayout = $0 }),
+                                          accent: Color(SkinStyle(platform: platform,
+                                                                  color: SkinColor(rawValue: skinColor) ?? .classic).accent),
+                                          onCancel: { endEditing(save: false, platform: platform, layoutID: defaultLayout.layoutID) },
+                                          onDone: { endEditing(save: true, platform: platform, layoutID: defaultLayout.layoutID) })
+                            .zIndex(1)
+                    }
                     if showingMenu {
                         PauseMenuView(title: game.title,
                                       accent: Color(SkinStyle(platform: detectedPlatform ?? game.platform,
@@ -86,6 +104,7 @@ struct GameView: View {
                                       onQuickLoad: quickLoad,
                                       onScreenshot: takeScreenshot,
                                       onSaveStates: { showingStates = true },
+                                      onEditLayout: { beginEditing(platform: platform, layoutID: defaultLayout.layoutID) },
                                       onRestart: {
                                           session.reset()
                                           closeMenu()
@@ -117,6 +136,10 @@ struct GameView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .onChange(of: defaultLayout.layoutID) { _ in
+                // Turned the phone or opened the fold mid-edit: that's a different layout.
+                if editingLayoutID != nil { endEditing(save: false, platform: platform, layoutID: "") }
+            }
           }
           .ignoresSafeArea()
         }
@@ -132,7 +155,8 @@ struct GameView: View {
                 return
             }
             // Leaving the app always pauses: write the resume slot and show the menu for when you return.
-            if !session.isPaused {
+            // (Edit Layout already has the game paused, and stays open.)
+            if !session.isPaused && editingLayoutID == nil {
                 session.setPaused(true)
                 autosave()
                 openMenu()
@@ -247,6 +271,31 @@ struct GameView: View {
             OpenGames.shared.remove(saveURL: library.saveURL(for: game))
             loadError = error.localizedDescription
         }
+    }
+
+    // MARK: Edit Layout
+
+    private func savedLayout(_ platform: GamePlatform, _ layoutID: String) -> CustomTouchLayout? {
+        _ = layoutRevision
+        return CustomTouchLayout.load(platform: platform, layoutID: layoutID)
+    }
+
+    /// Swaps the pause menu for the layout editor; the game stays paused.
+    private func beginEditing(platform: GamePlatform, layoutID: String) {
+        editingLayout = CustomTouchLayout.load(platform: platform, layoutID: layoutID) ?? CustomTouchLayout()
+        editingLayoutID = layoutID
+        withAnimation(.easeOut(duration: 0.2)) { showingMenu = false }
+    }
+
+    /// Done saves and plays on; Cancel throws the changes away and goes back to the menu.
+    private func endEditing(save: Bool, platform: GamePlatform, layoutID: String) {
+        if save, let editingLayout {
+            editingLayout.save(platform: platform, layoutID: layoutID)
+            layoutRevision += 1
+        }
+        editingLayout = nil
+        editingLayoutID = nil
+        if save { closeMenu() } else { openMenu() }
     }
 
     // MARK: Menu

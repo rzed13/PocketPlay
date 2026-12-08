@@ -16,6 +16,7 @@ struct PauseMenuView: View {
     let onQuickLoad: () -> Void
     let onScreenshot: () -> Void
     let onSaveStates: () -> Void
+    let onEditLayout: () -> Void
     let onRestart: () -> Void
     let onHome: () -> Void
     let onResume: () -> Void
@@ -26,7 +27,7 @@ struct PauseMenuView: View {
 
     init(title: String, accent: Color, landscape: Bool, session: EmulatorSession, canQuickLoad: Bool,
          onQuickSave: @escaping () -> Void, onQuickLoad: @escaping () -> Void, onScreenshot: @escaping () -> Void,
-         onSaveStates: @escaping () -> Void, onRestart: @escaping () -> Void,
+         onSaveStates: @escaping () -> Void, onEditLayout: @escaping () -> Void, onRestart: @escaping () -> Void,
          onHome: @escaping () -> Void, onResume: @escaping () -> Void) {
         self.title = title
         self.accent = accent
@@ -37,6 +38,7 @@ struct PauseMenuView: View {
         self.onQuickLoad = onQuickLoad
         self.onScreenshot = onScreenshot
         self.onSaveStates = onSaveStates
+        self.onEditLayout = onEditLayout
         self.onRestart = onRestart
         self.onHome = onHome
         self.onResume = onResume
@@ -62,7 +64,7 @@ struct PauseMenuView: View {
     }
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: landscape ? 4 : 2)
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
     }
 
     private var panel: some View {
@@ -99,6 +101,8 @@ struct PauseMenuView: View {
                 }
                 tile("Screenshot", symbol: "camera.fill", action: onScreenshot)
                     .accessibilityHint("Saves the game screen to Photos and the Files app")
+                tile("Edit Layout", symbol: "rectangle.and.hand.point.up.left", action: onEditLayout)
+                    .accessibilityHint("Move and resize the on-screen controls")
                 tile("Restart", symbol: "arrow.counterclockwise", action: onRestart)
             }
 
@@ -146,7 +150,7 @@ struct PauseMenuView: View {
                     .minimumScaleFactor(0.8)
             }
             .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: landscape ? 74 : 86)
+            .frame(maxWidth: .infinity, minHeight: landscape ? 70 : 86)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(isOn == true ? accent : Color.white.opacity(0.10)))
         }
