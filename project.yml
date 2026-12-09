@@ -40,6 +40,12 @@ targets:
         # Vendor/melonDS.xcframework and Vendor/Azahar.xcframework by scripts/build-bsnes.sh,
         # build-melonds.sh and build-azahar.sh.
         excludes: ["include/module.modulemap", "snes/**", "nds/**", "n3ds/**"]
+      # The LZMA SDK (public domain) from mGBA's source, for importing .7z archives.
+      - path: Vendor/mgba/src/third-party/lzma
+        includes: ["7zAlloc.c", "7zArcIn.c", "7zBuf.c", "7zBuf2.c", "7zCrc.c", "7zCrcOpt.c", "7zDec.c",
+                   "CpuArch.c", "Delta.c", "LzmaDec.c", "Lzma2Dec.c", "Bra.c", "Bra86.c", "BraIA64.c",
+                   "Bcj2.c", "Ppmd7.c", "Ppmd7Dec.c", "7zFile.c", "7zStream.c"]
+        compilerFlags: ["-D_7ZIP_PPMD_SUPPPORT", "-w"]
     dependencies:
       - framework: Vendor/mGBA.xcframework
         embed: false
@@ -66,7 +72,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/EmuCore/include
-        HEADER_SEARCH_PATHS: $(SRCROOT)/EmuCore/include
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/EmuCore/include", "$(SRCROOT)/Vendor/mgba/src/third-party/lzma"]
         GCC_C_LANGUAGE_STANDARD: gnu11
         # Silence mGBA header warnings in our wrapper only.
         WARNING_CFLAGS: "-Wno-documentation"

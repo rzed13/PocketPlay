@@ -1,0 +1,150 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+/// Favorites, per-game settings and ROM patches (GameExtras), and importing
+/// folders and archives.
+extension GameLibrary {
+    // MARK: Import
+
+    /// Imports what the player picked: game files, save files, folders (with
+    /// everything in them) and .zip and .7z archives. Says what happened.
+    func importItems(_ urls: [URL]) -> ImportSummary {
+        var summary = ImportSummary()
+        let fm = FileManager.default
+        let scratch = incomingFolder.appendingPathComponent("Extract-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: scratch) }
+        for url in urls {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            if url.deletingLastPathComponent().standardizedFileURL.path == romsFolder.standardizedFileURL.path {
+                // Tapped inside our own ROMs folder: the Files folder is looked at anyway.
+                continue
+            }
+            GameFileFinder.walk(url, scratch: scratch, skip: { summary.skipped.append($0) }) { file, name in
+                do {
+                    if file.pathExtension.lowercased() == "sav" {
+                        try importSave(file, move: false)
+                        return
+                    }
+                    let count = games.count
+                    let game = try importGame(file, move: false, title: (name as NSString).deletingPathExtension)
+                    if games.count > count {
+                        summary.imported.append(game.title)
+                    } else {
+                        summary.duplicates.append(game.title)
+                    }
+                } catch {
+                    summary.skipped.append(error.localizedDescription)
+                }
+            }
+        }
+        save()
+        refreshFilesFolder()
+        fetchMissingArtwork()
+        return summary
+    }
+
+    // MARK: Extras
+
+    func extrasFolder(for game: Game) -> URL { statesFolderURL(for: game) }
+
+    func extras(for game: Game) -> GameExtras {
+        let folder = extrasFolder(for: game)
+        let url = GameExtras.url(in: folder)
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        if let cached = extrasCache[folder.path], cached.modified == modified { return cached.extras }
+        let extras = GameExtras.load(from: folder)
+        extrasCache[folder.path] = (modified, extras)
+        return extras
+    }
+
+    /// Changes a game's extras and writes them (they sync with the game).
+    func updateExtras(of game: Game, _ change: (inout GameExtras) -> Void) {
+        var extras = extras(for: game)
+        let before = extras
+        change(&extras)
+        guard extras != before else { return }
+        let folder = statesFolder(for: game)
+        extras.save(to: folder)
+        extrasCache[folder.path] = nil
+        objectWillChange.send()
+    }
+
+    func isFavorite(_ game: Game) -> Bool { extras(for: game).favorite }
+
+    func setFavorite(_ game: Game, _ favorite: Bool) {
+        updateExtras(of: game) { $0.favorite = favorite }
+    }
+
+    var favoriteIDs: Set<UUID> { Set(games.filter { isFavorite($0) }.map(\.id)) }
+
+    // MARK: Patches
+
+    func patchURL(_ patch: GamePatch, of game: Game) -> URL {
+        GameExtras.patchesURL(in: extrasFolder(for: game)).appendingPathComponent(patch.fileName)
+    }
+
+    /// Adds a patch file to a game, after checking it applies (and, for BPS and
+    /// UPS, that it's for this version of the game).
+    @discardableResult
+    func addPatch(_ url: URL, to game: Game) throws -> GamePatch {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        guard let format = ROMPatcher.format(of: data) else { throw ROMPatcher.PatchError.unknownFormat }
+        _ = try ROMPatcher.apply(data, to: Data(contentsOf: romURL(for: game)))
+        let patch = GamePatch(name: url.deletingPathExtension().lastPathComponent, format: format)
+        let folder = GameExtras.patchesURL(in: statesFolder(for: game))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: folder.appendingPathComponent(patch.fileName), options: .atomic)
+        updateExtras(of: game) { $0.patches.append(patch) }
+        return patch
+    }
+
+    /// Takes a patch off a game. Its own save, if it had one, goes to Sync Backups.
+    func removePatch(_ patch: GamePatch, from game: Game) {
+        let fm = FileManager.default
+        let folder = GameExtras.patchesURL(in: extrasFolder(for: game))
+        let save = folder.appendingPathComponent(patch.saveFileName)
+        if fm.fileExists(atPath: save.path) {
+            let backup = backupsFolder.appendingPathComponent(SyncEngine.stampFormatter.string(from: Date()) + " Deleted",
+                                                              isDirectory: true)
+            try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
+            try? fm.copyItem(at: save, to: backup.appendingPathComponent(GameLibrary.safeName("\(game.title) - \(patch.name)") + ".sav"))
+            try? fm.removeItem(at: save)
+        }
+        try? fm.removeItem(at: folder.appendingPathComponent(patch.fileName))
+        updateExtras(of: game) { $0.patches.removeAll { $0.id == patch.id } }
+    }
+
+    /// The game file and battery save to play: the game's own, or with its
+    /// patches applied (in memory, written to a cache file; the game's file is
+    /// never changed). A patch can ask for a save of its own.
+    func launchFiles(for game: Game) throws -> (rom: URL, save: URL) {
+        let extras = extras(for: game)
+        let active = extras.activePatches
+        guard !active.isEmpty else { return (romURL(for: game), saveURL(for: game)) }
+        let folder = GameExtras.patchesURL(in: extrasFolder(for: game))
+        let ext = (game.romFileName as NSString).pathExtension.lowercased()
+        let name = ([game.sha1 ?? game.id.uuidString] + active.map(\.id.uuidString)).joined(separator: "-")
+        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Patched", isDirectory: true)
+        let patched = cache.appendingPathComponent("\(FileHash.sha256(Data(name.utf8)).prefix(24)).\(ext)")
+        if !FileManager.default.fileExists(atPath: patched.path) {
+            // Only one patched game is kept: they can be large.
+            try? FileManager.default.removeItem(at: cache)
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            var rom = try Data(contentsOf: romURL(for: game))
+            for patch in active {
+                rom = try ROMPatcher.apply(Data(contentsOf: folder.appendingPathComponent(patch.fileName)), to: rom)
+            }
+            try rom.write(to: patched, options: .atomic)
+        }
+        let save = extras.separateSavePatch.map { folder.appendingPathComponent($0.saveFileName) } ?? saveURL(for: game)
+        return (patched, save)
+    }
+}

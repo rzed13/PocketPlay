@@ -101,7 +101,7 @@ struct GameView: View {
                             .allowsHitTesting(false)
                     }
                     ControllerSkin(layout: layout, style: SkinStyle(platform: detectedPlatform ?? game.platform,
-                                                                    color: SkinColor(rawValue: skinColor) ?? .classic),
+                                                                    color: currentSkinColor),
                                    input: session.input, onHome: quit, onTouch: showMenuKey) {
                         openMenu()
                     }
@@ -119,7 +119,7 @@ struct GameView: View {
                                           custom: Binding(get: { editingLayout ?? CustomTouchLayout() },
                                                           set: { editingLayout = $0 }),
                                           accent: Color(SkinStyle(platform: platform,
-                                                                  color: SkinColor(rawValue: skinColor) ?? .classic).accent),
+                                                                  color: currentSkinColor).accent),
                                           onCancel: { endEditing(save: false, platform: platform, layoutID: defaultLayout.layoutID) },
                                           onDone: { endEditing(save: true, platform: platform, layoutID: defaultLayout.layoutID) })
                             .zIndex(1)
@@ -127,7 +127,7 @@ struct GameView: View {
                     if showingMenu {
                         PauseMenuView(title: game.title,
                                       accent: Color(SkinStyle(platform: detectedPlatform ?? game.platform,
-                                                                        color: SkinColor(rawValue: skinColor) ?? .classic).accent),
+                                                                        color: currentSkinColor).accent),
                                       landscape: geo.size.width > geo.size.height,
                                       session: session,
                                       canQuickLoad: quickRevision >= 0 && states?.latestQuickSaveSlot != nil,
@@ -190,7 +190,7 @@ struct GameView: View {
             }
             .overlay {
                 if duoLid.pausedByLid {
-                    ClosedLid(style: SkinStyle(platform: platform, color: SkinColor(rawValue: skinColor) ?? .classic))
+                    ClosedLid(style: SkinStyle(platform: platform, color: currentSkinColor))
                         .ignoresSafeArea().zIndex(10)
                 }
             }
@@ -203,6 +203,7 @@ struct GameView: View {
         // A thumb on a key by the bottom edge mustn't swipe home (a second swipe still does).
         .defersSystemGestures(on: .all)
         .onAppear(perform: start)
+        .onDisappear { DisplayOptions.gameOverride = nil }
         // Settings › Gameplay › Automatic Save States: one every few minutes of play.
         .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in automaticState() }
         .onChange(of: scenePhase) { phase in
@@ -267,8 +268,16 @@ struct GameView: View {
 
     // MARK: Session
 
+    /// This game's skin colour (its own settings), else the one in Settings.
+    private var currentSkinColor: SkinColor {
+        library.extras(for: game).settings.skinColor.flatMap(SkinColor.init(rawValue:))
+            ?? SkinColor(rawValue: skinColor) ?? .classic
+    }
+
     private func start() {
         guard session == nil else { return }
+        let settings = library.extras(for: game).settings
+        DisplayOptions.gameOverride = settings.screenEffect.map { ($0.options, game.platform) }
         if let current = running.current {
             if current.game.id == game.id {
                 // Back from the library: carry on exactly where it was.
@@ -309,13 +318,23 @@ struct GameView: View {
         // Nothing else is playing now (a waiting game was ended first): close any session
         // still open, so a console that runs one game at a time is free for this one.
         EmulatorSession.closeAll(except: running.current?.session)
-        // Mark the save as open before the emulator opens it, so sync won't replace it.
-        OpenGames.shared.insert(saveURL: library.saveURL(for: game))
+        let settings = library.extras(for: game).settings
+        // The game's patches applied (a copy; its file is untouched), and their save if they have their own.
+        var files = (rom: library.romURL(for: game), save: library.saveURL(for: game))
         do {
-            let session = try EmulatorSession(game: game,
-                                              romURL: library.romURL(for: game),
-                                              saveURL: library.saveURL(for: game),
-                                              core: CoreSetting.core(for: platform ?? game.platform))
+            files = try library.launchFiles(for: game)
+        } catch {
+            showToast("Patches not applied: \(error.localizedDescription)")
+        }
+        let core = settings.core.flatMap(EmulationCore.init(rawValue:))
+            .flatMap { $0.platforms.contains(platform ?? game.platform) ? $0 : nil }
+            ?? CoreSetting.core(for: platform ?? game.platform)
+        // Mark the save as open before the emulator opens it, so sync won't replace it.
+        OpenGames.shared.insert(saveURL: files.save)
+        do {
+            let session = try EmulatorSession(game: game, romURL: files.rom, saveURL: files.save, core: core)
+            if let speed = settings.speed, EmulatorSession.speeds.contains(speed) { session.speed = speed }
+            if let volume = settings.volume { session.audio.volume = Float(volume) }
             let states = SaveStateStore(folder: library.statesFolder(for: game))
             controllers.fourFaceButtons = (platform ?? game.platform).hasFourFaceButtons
             controllers.analogStick = (platform ?? game.platform).hasCirclePad
@@ -344,7 +363,7 @@ struct GameView: View {
                 }
             }
         } catch {
-            OpenGames.shared.remove(saveURL: library.saveURL(for: game))
+            OpenGames.shared.remove(saveURL: files.save)
             loadError = error.localizedDescription
         }
     }

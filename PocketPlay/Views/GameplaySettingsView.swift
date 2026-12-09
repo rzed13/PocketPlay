@@ -40,3 +40,23 @@ struct GameplaySettingsView: View {
         .navigationTitle("Gameplay")
     }
 }
+
+/// Settings › Library: which pages the library shows.
+struct LibrarySettingsView: View {
+    @AppStorage(LibraryPage.showRecentKey) private var showRecent = true
+    @AppStorage(LibraryPage.showFavoritesKey) private var showFavorites = true
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Show Recent", isOn: $showRecent)
+                Toggle("Show Favorites", isOn: $showFavorites)
+            } header: {
+                Text("Pages")
+            } footer: {
+                Text("Recent lists every game, most recently played first. Favorites shows the games you star (touch and hold a game). Each console has a page of its own.")
+            }
+        }
+        .navigationTitle("Library")
+    }
+}

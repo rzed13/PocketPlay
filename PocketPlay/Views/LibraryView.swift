@@ -12,7 +12,7 @@ struct LibraryView: View {
     @EnvironmentObject fileprivate var sync: SaveSyncManager
     @State private var showingImporter = false
     @State private var showingSettings = false
-    @State private var importProblems: [String] = []
+    @State private var importSummary: ImportSummary?
     @State fileprivate var playing: Game?
     /// A conflicted game tapped to play: asks which copy to keep first.
     @State private var choosingCopy: Game?
@@ -42,6 +42,12 @@ struct LibraryView: View {
     @State private var renaming: Game?
     @State private var newTitle = ""
     @AppStorage(LibraryPage.storageKey) private var storedPage = LibraryPage.recent.rawValue
+    @AppStorage(LibraryPage.showRecentKey) private var showRecent = true
+    @AppStorage(LibraryPage.showFavoritesKey) private var showFavorites = true
+    @State private var search = ""
+    /// Bumped when a page's sort changes, so the page redraws.
+    @State private var sortRevision = 0
+    @State private var showingInfo: Game?
     @State private var artworkTarget: Game?
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var artworkMessage: String?
@@ -49,12 +55,21 @@ struct LibraryView: View {
     // Top-aligned, so a one-line title doesn't push its cover below the one beside it.
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 16, alignment: .top)]
 
-    private var pages: [LibraryPage] { LibraryPage.pages(for: library.games) }
+    private var favorites: Set<UUID> { library.favoriteIDs }
 
-    /// The page on screen; a page whose console has no games left falls back to Recent.
+    private var pages: [LibraryPage] {
+        LibraryPage.pages(for: library.games, favorites: favorites, showRecent: showRecent, showFavorites: showFavorites)
+    }
+
+    /// The page on screen; a page that's gone (no games, or turned off) falls back to the first.
     private var page: Binding<LibraryPage> {
-        Binding(get: { LibraryPage.resolve(storedPage, games: library.games) },
+        Binding(get: { LibraryPage.resolve(storedPage, pages: pages) },
                 set: { storedPage = $0.rawValue })
+    }
+
+    private func sortBinding(_ page: LibraryPage) -> Binding<LibrarySort> {
+        Binding(get: { _ = sortRevision; return page.sort() },
+                set: { UserDefaults.standard.set($0.rawValue, forKey: page.sortKey); sortRevision += 1 })
     }
 
     var body: some View {
@@ -64,17 +79,25 @@ struct LibraryView: View {
                     emptyState
                 } else {
                     // Swipe sideways between Recent and one page per console, like the Home Screen.
+                    let favorites = self.favorites
                     TabView(selection: page) {
                         ForEach(pages, id: \.self) { page in
-                            grid(page.games(from: library.games))
+                            grid(page.games(from: library.games, favorites: favorites, search: search,
+                                            sort: sortBinding(page).wrappedValue), searching: !search.isEmpty)
                                 .tag(page)
                         }
                     }
-                    .tabViewStyle(.page(indexDisplayMode: pages.count > 1 ? .always : .never))
-                    .indexViewStyle(.page(backgroundDisplayMode: .always))
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .overlay(alignment: .bottom) {
+                        if pages.count > 1 {
+                            LibraryPageDots(pages: pages, selection: page)
+                                .padding(.bottom, 6)
+                        }
+                    }
                 }
             }
             .navigationTitle(library.games.isEmpty ? "Library" : page.wrappedValue.title)
+            .searchable(text: $search, prompt: "Search \(library.games.isEmpty ? "Library" : page.wrappedValue.title)")
             .safeAreaInset(edge: .bottom) {
                 if let current = running.current, running.isSuspended {
                     ResumeBar(game: current.game, artwork: library.artwork(for: current.game),
@@ -89,22 +112,36 @@ struct LibraryView: View {
                     Button { showingSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if !library.games.isEmpty {
+                        Menu {
+                            Picker("Sort By", selection: sortBinding(page.wrappedValue)) {
+                                ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
+                        .accessibilityLabel("Sort")
+                    }
                     Button { showingImporter = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Import games")
                 }
             }
-            .fileImporter(isPresented: $showingImporter, allowedContentTypes: UTType.gameFiles,
+            .fileImporter(isPresented: $showingImporter, allowedContentTypes: UTType.importable,
                           allowsMultipleSelection: true) { result in
                 switch result {
-                case .success(let urls): importProblems = library.importFiles(urls)
-                case .failure(let error): importProblems = [error.localizedDescription]
+                case .success(let urls): importSummary = library.importItems(urls)
+                case .failure(let error): importSummary = ImportSummary(skipped: [error.localizedDescription])
                 }
             }
-            .alert("Some files weren't imported", isPresented: .constant(!importProblems.isEmpty)) {
-                Button("OK") { importProblems = [] }
+            .alert(importSummary?.title ?? "", isPresented: Binding(get: { importSummary != nil },
+                                                                     set: { if !$0 { importSummary = nil } })) {
+                Button("OK") { importSummary = nil }
             } message: {
-                Text(importProblems.joined(separator: "\n"))
+                Text(importSummary?.message ?? "")
+            }
+            .sheet(item: $showingInfo) { game in
+                GameInfoView(game: game).environmentObject(library)
             }
             .alert("Rename game", isPresented: .constant(renaming != nil)) {
                 TextField("Title", text: $newTitle)
@@ -229,19 +266,25 @@ struct LibraryView: View {
         }
     }
 
-    private func grid(_ games: [Game]) -> some View {
+    private func grid(_ games: [Game], searching: Bool) -> some View {
         ScrollView {
+            if games.isEmpty && searching {
+                Text("No games match \u{201C}\(search)\u{201D}.")
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 40)
+            }
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(games) { game in
                     GameTile(game: game, artwork: library.artwork(for: game),
                              revision: library.artworkRevision,
-                             conflicted: sync.isConflicted(game, in: library))
+                             conflicted: sync.isConflicted(game, in: library),
+                             favorite: library.isFavorite(game))
                         .onTapGesture { open(game) }
                         .contextMenu { menu(for: game) }
                 }
             }
             .padding()
-            .padding(.bottom, 32)   // clear of the page dots
+            .padding(.bottom, 48)   // clear of the page dots
         }
     }
 
@@ -251,7 +294,7 @@ struct LibraryView: View {
                 .font(.system(size: 56))
                 .foregroundStyle(.secondary)
             Text("No games yet").font(.title2.bold())
-            Text("Import game files you own (.gb, .gbc, .gba, .sfc, .smc, .nds, .3ds, .cia) from the Files app.")
+            Text("Import game files you own (.gb, .gbc, .gba, .sfc, .smc, .nds, .3ds, .cia) from the Files app: one at a time, whole folders, or .zip and .7z archives.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Button("Import Games") { showingImporter = true }
@@ -347,6 +390,11 @@ struct LibraryView: View {
     @ViewBuilder
     private func menu(for game: Game) -> some View {
         Button { open(game) } label: { Label("Play", systemImage: "play.fill") }
+        let favorite = library.isFavorite(game)
+        Button { library.setFavorite(game, !favorite); syncNow() } label: {
+            Label(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "star.slash" : "star")
+        }
+        Button { showingInfo = game } label: { Label("Game Info", systemImage: "info.circle") }
         Button {
             newTitle = game.title
             renaming = game
@@ -411,6 +459,7 @@ private struct GameTile: View {
     let revision: Int
     /// Its saves changed here and on another device; chosen in Settings › Save Sync.
     let conflicted: Bool
+    let favorite: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -438,6 +487,17 @@ private struct GameTile: View {
                         .background(.orange, in: Capsule())
                         .padding(6)
                         .accessibilityLabel("Sync conflict: choose a copy in Settings, Save Sync")
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if favorite {
+                    Image(systemName: "star.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(.yellow)
+                        .padding(5)
+                        .background(.black.opacity(0.35), in: Circle())
+                        .padding(6)
+                        .accessibilityLabel("Favorite")
                 }
             }
             Text(game.title)

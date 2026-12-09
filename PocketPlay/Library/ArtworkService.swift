@@ -407,10 +407,11 @@ struct GameHeader {
     }
 }
 
-/// Standard CRC-32 (the one No-Intro lists use).
+/// Standard CRC-32 (the one No-Intro lists, zip files and BPS/UPS patches use).
 enum CRC32 {
-    static func checksum<D: DataProtocol>(_ data: D) -> UInt32 {
-        var crc: uLong = 0
+    /// `start` carries on from an earlier part's checksum.
+    static func checksum<D: DataProtocol>(_ data: D, start: UInt32 = 0) -> UInt32 {
+        var crc = uLong(start)
         for region in data.regions {
             region.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
                 var offset = 0

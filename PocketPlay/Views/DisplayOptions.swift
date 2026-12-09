@@ -84,8 +84,17 @@ struct DisplayOptions: Equatable {
         self.smooth = smooth
     }
 
-    /// What Settings › Display asks for on `platform`.
+    /// The game on screen's own screen effect (its settings), for its console.
+    static var gameOverride: (options: DisplayOptions, platform: GamePlatform)? {
+        didSet { NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: nil) }
+    }
+
+    /// What Settings › Display asks for on `platform` (or the game on screen's own choice).
     static func current(for platform: GamePlatform, defaults: UserDefaults = .standard) -> DisplayOptions {
+        if defaults === UserDefaults.standard, let override = gameOverride,
+           override.platform == platform || (override.platform.isGameBoy && platform.isGameBoy) {
+            return override.options
+        }
         switch platform {
         case .gb, .gbc, .gba:
             let filter = defaults.string(forKey: ScreenFilter.key).flatMap(ScreenFilter.init(rawValue:)) ?? .none

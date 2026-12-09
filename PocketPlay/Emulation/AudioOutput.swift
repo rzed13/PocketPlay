@@ -23,6 +23,8 @@ final class AudioOutput {
     private var observers: [NSObjectProtocol] = []
 
     var isMuted = false
+    /// This game's volume (its own settings), 0...1.
+    var volume: Float = 1 { didSet { sourceNode?.volume = volume } }
 
     /// Half a second of room; the frame loop keeps it filled to `targetSeconds`.
     static let capacitySeconds = 0.5
@@ -71,6 +73,7 @@ final class AudioOutput {
         }
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
+        node.volume = volume
         sourceNode = node
         startEngine()
 

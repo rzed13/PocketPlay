@@ -41,6 +41,8 @@ final class GameLibrary: ObservableObject {
     /// Decoded covers kept in memory, so the library never blinks while
     /// images are re-read from disk when it redraws.
     private var artworkCache: [UUID: UIImage] = [:]
+    /// Each game's extras as last read, with its file's date (see GameLibrary+Extras).
+    var extrasCache: [String: (modified: Date?, extras: GameExtras)] = [:]
     private var artworkAttempted = Set<UUID>()
 
     enum ImportError: LocalizedError {
@@ -153,6 +155,7 @@ final class GameLibrary: ObservableObject {
         for slot in SaveStateStore.slotIDs(in: folder) {
             keys.append(.state(sha1, slot: slot))
         }
+        if FileManager.default.fileExists(atPath: GameExtras.url(in: folder).path) { keys.append(.extras(sha1)) }
         return keys
     }
 
@@ -285,8 +288,9 @@ final class GameLibrary: ObservableObject {
         let fm = FileManager.default
         let folder = statesFolderURL(for: game)
         let slots = stateSlots(game)
-        // The game's cheats live in the same folder: they stay.
-        guard let names = try? fm.contentsOfDirectory(atPath: folder.path).filter({ $0 != CheatStore.fileName }),
+        // The game's cheats, settings and patches live in the same folder: they stay.
+        let kept: Set<String> = [CheatStore.fileName, GameExtras.fileName, GameExtras.patchesFolder]
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path).filter({ !kept.contains($0) }),
               !names.isEmpty else { return }
         let backup = deletedBackupFolder(for: game).appendingPathComponent("States", isDirectory: true)
         try? fm.createDirectory(at: backup, withIntermediateDirectories: true)

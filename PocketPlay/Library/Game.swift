@@ -34,6 +34,9 @@ enum GamePlatform: String, Codable, CaseIterable {
         }
     }
 
+    /// GB or GBC (a GBC game can also be run as a GB game, and the other way round).
+    var isGameBoy: Bool { self == .gb || self == .gbc }
+
     /// Has X and Y as well as A and B.
     var hasFourFaceButtons: Bool { self == .snes || self == .nds || self == .n3ds }
 
@@ -120,4 +123,6 @@ extension UTType {
     static let n3dsROM = UTType(importedAs: "com.pocketplayw5k99ft74j.3ds-rom")
 
     static let gameFiles: [UTType] = [.gbROM, .gbcROM, .gbaROM, .snesROM, .ndsROM, .n3dsROM]
+    /// What the import button takes: game files, folders and archives.
+    static let importable: [UTType] = gameFiles + [.folder, .zip] + [UTType(filenameExtension: "7z")].compactMap { $0 }
 }

@@ -4,5 +4,6 @@
 
 module EmuCore {
     header "EmuCore.h"
+    header "Archive7z.h"
     export *
 }

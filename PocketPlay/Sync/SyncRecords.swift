@@ -19,15 +19,15 @@ import Foundation
 // blob, so an older version of a record can always be restored.
 
 enum RecordKind: String, Codable, CaseIterable, Comparable {
-    case game, save, state, cheats
+    case game, save, state, cheats, extras
 
     /// Games first, so a game fetched in a sync has its saves fetched in the same sync.
-    private var order: Int { [.game: 0, .save: 1, .state: 2, .cheats: 3][self]! }
+    private var order: Int { [.game: 0, .save: 1, .state: 2, .cheats: 3, .extras: 4][self]! }
     static func < (a: RecordKind, b: RecordKind) -> Bool { a.order < b.order }
 
     /// The cloud folder its files go in, named as in the Files app.
-    var cloudFolder: String { [.game: "ROMs", .save: "Saves", .state: "States", .cheats: "Cheats"][self]! }
-    static let cloudFolders: Set<String> = ["ROMs", "Saves", "States", "Cheats"]
+    var cloudFolder: String { [.game: "ROMs", .save: "Saves", .state: "States", .cheats: "Cheats", .extras: "Extras"][self]! }
+    static let cloudFolders: Set<String> = ["ROMs", "Saves", "States", "Cheats", "Extras"]
 }
 
 /// "game-<sha1>", "save-<sha1>", "state-<sha1>-<slot>".
@@ -51,6 +51,8 @@ struct RecordKey: Hashable, Codable, Comparable, CustomStringConvertible {
     static func save(_ sha1: String) -> RecordKey { RecordKey(.save, sha1) }
     static func state(_ sha1: String, slot: Int) -> RecordKey { RecordKey(.state, "\(sha1)-\(slot)") }
     static func cheats(_ sha1: String) -> RecordKey { RecordKey(.cheats, sha1) }
+    /// Favorite, settings and patches (GameExtras).
+    static func extras(_ sha1: String) -> RecordKey { RecordKey(.extras, sha1) }
 
     var description: String { "\(kind.rawValue)-\(identifier)" }
     /// The game this record belongs to.
@@ -70,6 +72,7 @@ struct RecordKey: Hashable, Codable, Comparable, CustomStringConvertible {
         case .save: name = "save-\(hash.prefix(12)).\(file)"
         case .state: name = "slot-\(slot ?? 0)-\(hash.prefix(12)).\(file)"
         case .cheats: name = "cheats-\(hash.prefix(12)).\(file)"
+        case .extras: name = "extras-\(hash.prefix(12)).\(file)"
         }
         return "\(kind.cloudFolder)/\(folder)/\(name)"
     }
