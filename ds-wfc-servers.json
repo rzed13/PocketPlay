@@ -1,0 +1,20 @@
+[
+  {
+    "name": "Wiimmfi",
+    "address": "167.235.229.36",
+    "about": "The longest-running service, with the most supported games and players.",
+    "website": "https://wiimmfi.de"
+  },
+  {
+    "name": "WiiLink WFC",
+    "address": "5.161.56.11",
+    "about": "A newer service from the WiiLink team, run separately from Wiimmfi.",
+    "website": "https://wfc.wiilink.ca"
+  },
+  {
+    "name": "AltWFC",
+    "address": "172.104.88.237",
+    "about": "An independent service built on the open-source AltWFC server.",
+    "website": "https://github.com/barronwaffles/dwc_network_server_emulator"
+  }
+]

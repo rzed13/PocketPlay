@@ -27,6 +27,8 @@ struct OnlineMultiplayerView: View {
         }
         .navigationTitle("Online Multiplayer")
         .navigationBarTitleDisplayMode(.inline)
+        // Picks up changed server addresses (at most once a day).
+        .task { await DSOnline.refreshList() }
         .confirmationDialog("Reset Online Settings?", isPresented: $confirmingReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) {
                 resetFailed = !DSOnline.reset()
