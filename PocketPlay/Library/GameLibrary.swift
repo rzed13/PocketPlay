@@ -225,10 +225,24 @@ final class GameLibrary: ObservableObject {
         save()
     }
 
+    /// Renames a game. Its files in the Files app (ROMs, Saves, States) take the
+    /// new name too; with Sync Games on, so do its files on the other devices.
     func rename(_ game: Game, to title: String) {
         guard let index = games.firstIndex(where: { $0.id == game.id }) else { return }
         games[index].title = title
+        nameFiles(at: index)
         save()
+        refreshFilesFolder()
+    }
+
+    /// A game kept in the store is shown in the Files app under its title.
+    /// (One not moved to the store yet keeps its file's own name.)
+    private func nameFiles(at index: Int) {
+        let game = games[index]
+        guard let sha1 = game.sha1 else { return }
+        let ext = (game.romFileName as NSString).pathExtension
+        let name = uniqueFileName(base: game.title, ext: ext, for: game.id, sha1: sha1)
+        if name != game.romFileName { games[index].romFileName = name }
     }
 
     /// Deletes a game, its save and its states. Copies of the save and states
@@ -311,11 +325,19 @@ final class GameLibrary: ObservableObject {
         guard let index = games.firstIndex(where: { $0.sha1 == sha1 }), let title = metadata["title"],
               games[index].title != title else { return }
         games[index].title = title
+        nameFiles(at: index)
         save()
+        refreshFilesFolder()
     }
 
-    static func safeName(_ name: String) -> String {
-        name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    /// A name the Files app (and iCloud Drive and Google Drive) accept.
+    nonisolated static func safeName(_ name: String) -> String {
+        var cleaned = name
+        for character in ["/", ":", "\\", "?", "*", "\"", "<", ">", "|"] {
+            cleaned = cleaned.replacingOccurrences(of: character, with: "-")
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return cleaned.isEmpty ? "Game" : String(cleaned.prefix(200))
     }
 
     // MARK: Box art
@@ -398,6 +420,16 @@ final class GameLibrary: ObservableObject {
     // MARK: Names
 
     /// A file name for the Files app that no other game in the library has.
+    /// A file name for a game: its title, and if another game here has that
+    /// name, the start of its SHA-1 too ("Quest (a1b2c3).gb"), the same on every device.
+    func uniqueFileName(base: String, ext: String, for id: UUID, sha1: String) -> String {
+        let cleaned = Self.safeName(base)
+        let taken = Set(games.filter { $0.id != id }.map { $0.romFileName.lowercased() })
+        let plain = "\(cleaned).\(ext)"
+        if !taken.contains(plain.lowercased()) { return plain }
+        return uniqueFileName(base: "\(cleaned) (\(sha1.prefix(6)))", ext: ext)
+    }
+
     func uniqueFileName(base: String, ext: String) -> String {
         let cleaned = Self.safeName(base)
         let taken = Set(games.map { $0.romFileName.lowercased() })

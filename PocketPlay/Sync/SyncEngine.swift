@@ -307,6 +307,78 @@ private final class Run {
         return false
     }
 
+    // MARK: Folders named after games
+
+    /// The folder a game's files go in: where its files already are (so a device
+    /// that hasn't heard of a rename yet doesn't start a second folder), or one
+    /// named after its title.
+    func folderName(for gameID: String, title: String) -> String {
+        for (key, cached) in store.records where key.gameID == gameID && cached.record.deletedAt == nil {
+            for file in cached.record.files.values {
+                let parts = file.blob.split(separator: "/")
+                if parts.count == 3, RecordKind.cloudFolders.contains(String(parts[0])) { return String(parts[1]) }
+            }
+        }
+        return RecordKey.folderName(title: title, sha1: gameID)
+    }
+
+    /// A file a record names; if its folder has been renamed since, found by its
+    /// name in the game's folder now.
+    func lookUpBlob(_ path: String, gameID: String) async throws -> RemoteSave? {
+        if let file = try await lookUp(path) { return file }
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 3, RecordKind.cloudFolders.contains(parts[0]) else { return nil }
+        let title = games[gameID]?.title ?? store.records[.game(gameID)]?.record.metadata["title"] ?? parts[1]
+        let current = folderName(for: gameID, title: title)
+        var candidates = [current, RecordKey.folderName(title: title, sha1: gameID)]
+        candidates.removeAll { $0 == parts[1] }
+        for folder in candidates {
+            if let file = try await lookUp("\(parts[0])/\(folder)/\(parts[2])") { return file }
+        }
+        return nil
+    }
+
+    /// Renames a game's cloud folders after its title, then rewrites its records
+    /// to say where their files are now. Contents are moved, never copied.
+    /// Records that change meanwhile keep their old paths, which still resolve.
+    func rehome(_ gameID: String, title: String) async throws {
+        let target = RecordKey.folderName(title: title, sha1: gameID)
+        var records: [(RemoteRecord, RemoteSave)] = []
+        for key in remoteKeys(of: nil) where key.gameID == gameID {
+            guard let file = listing[key.recordPath], let record = try await record(at: file, for: key),
+                  record.deletedAt == nil else { continue }
+            records.append((record, file))
+        }
+        var moves: Set<[String]> = []
+        for (record, _) in records {
+            for file in record.files.values {
+                let parts = file.blob.split(separator: "/").map(String.init)
+                if parts.count == 3, RecordKind.cloudFolders.contains(parts[0]), parts[1] != target { moves.insert([parts[0], parts[1]]) }
+            }
+        }
+        guard !moves.isEmpty else { return }
+        for move in moves.sorted(by: { $0.joined() < $1.joined() }) {
+            try await engine.cloud.move("\(move[0])/\(move[1])", to: "\(move[0])/\(target)")
+        }
+        // Moved files are looked up afresh.
+        listing = listing.filter { path, _ in !moves.contains { path.hasPrefix("\($0[0])/\($0[1])/") } }
+        for (record, file) in records {
+            var moved = record
+            for (name, entry) in record.files {
+                let parts = entry.blob.split(separator: "/").map(String.init)
+                guard parts.count == 3, moves.contains([parts[0], parts[1]]) else { continue }
+                moved.files[name]?.blob = "\(parts[0])/\(target)/\(parts[2])"
+            }
+            guard moved != record else { continue }
+            moved.version += 1
+            moved.device = engine.deviceName
+            if try await write(moved, over: file, previous: record) {
+                store.markerOwed = true
+                store.seenMarker = nil
+            }
+        }
+    }
+
     /// A cloud file, from the listing or (after a partial one) looked up.
     func lookUp(_ path: String) async throws -> RemoteSave? {
         if let file = listing[path] { return file }
@@ -337,6 +409,17 @@ private final class Run {
         engine.deletions.prune(now: now)
         let pending = engine.deletions.all
         let kinds: [RecordKind] = engine.includeGames ? [.game, .save, .state] : [.save, .state]
+        await loadGames()
+        // Renamed here since the last sync: its cloud folders take the new name.
+        for game in games.values.sorted(by: { $0.sha1 < $1.sha1 }) where only?.contains(game.sha1) ?? true {
+            guard let last = store.titles[game.sha1] else {
+                store.titles[game.sha1] = game.title
+                continue
+            }
+            if last != game.title, (try? await rehome(game.sha1, title: game.title)) != nil {
+                store.titles[game.sha1] = game.title
+            }
+        }
         let total = remoteKeys(of: nil).filter { kinds.contains($0.kind) && (only?.contains($0.gameID) ?? true) }.count
         var done = 0
         engine.recordProgress(0, total)
@@ -493,7 +576,7 @@ private final class Run {
         if localDigest == remote.digest {
             if key.kind == .game, remote.metadata != local.metadata {
                 // Same game; only the title differs, and the cloud's is newer.
-                await engine.library.updateGame(sha1: key.identifier, metadata: remote.metadata)
+                await adoptTitle(of: remote)
             }
             store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest)
             store.conflicts[key] = nil
@@ -505,7 +588,9 @@ private final class Run {
             return
         }
         let localChanged = localDigest != agreed.digest
-        let remoteChanged = remote.version != agreed.version || remote.digest != agreed.digest
+        // Only content counts: a record rewritten for a renamed folder has a new
+        // version and the same contents.
+        let remoteChanged = remote.digest != agreed.digest
         switch (localChanged, remoteChanged) {
         case (true, false):
             if try await send(key, local: local, version: remote.version + 1, over: remoteFile, previous: remote) {
@@ -713,7 +798,7 @@ private final class Run {
         for (file, url) in local.files.sorted(by: { $0.key < $1.key }) {
             let hash = try hash(of: url, key: key, file: file)
             let size = Int64((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
-            let blob = key.blobPath(file: file, hash: hash)
+            let blob = key.blobPath(file: file, hash: hash, folder: folderName(for: key.gameID, title: local.game.title))
             files[file] = RecordFile(hash: hash, size: size, blob: blob)
             guard try await lookUp(blob) == nil else { continue }
             if isGame && !engine.gameTransfersAllowed {
@@ -784,7 +869,7 @@ private final class Run {
         for (_, path) in versions.dropFirst(engine.historyLength) {
             if let old = try await historyRecord(at: path) {
                 for blob in Set(old.files.values.map(\.blob)).subtracting(kept) {
-                    if let file = try await lookUp(blob) { try await engine.cloud.delete(file) }
+                    if let file = try await lookUpBlob(blob, gameID: key.gameID) { try await engine.cloud.delete(file) }
                     listing[blob] = nil
                 }
             }
@@ -849,7 +934,7 @@ private final class Run {
                (try? hash(of: destination, key: key, file: file)) == entry.hash { continue }
             // The record can get here before its files (iCloud brings them down
             // separately, Drive can list them late): tried again next sync.
-            guard let blob = try await lookUp(entry.blob) else { throw SyncError.notYetHere }
+            guard let blob = try await lookUpBlob(entry.blob, gameID: key.gameID) else { throw SyncError.notYetHere }
             let url = scratch.appendingPathComponent(UUID().uuidString)
             try await engine.cloud.get(blob, to: url) { _ in }
             guard try FileHash.sha256(of: url) == entry.hash else {
@@ -886,13 +971,22 @@ private final class Run {
         report.received.insert(title(of: key))
     }
 
+    /// A game renamed on another device: renamed here, and its cloud folders
+    /// follow (if that device couldn't move them, or two renames crossed).
+    func adoptTitle(of remote: RemoteRecord) async {
+        await engine.library.updateGame(sha1: remote.key.identifier, metadata: remote.metadata)
+        guard let title = remote.metadata["title"] else { return }
+        store.titles[remote.key.identifier] = title
+        try? await rehome(remote.key.identifier, title: title)
+    }
+
     func fetchGame(_ remote: RemoteRecord, here: Bool) async throws {
         let key = remote.key
         let title = remote.metadata["title"] ?? "a game"
         if here {
-            await engine.library.updateGame(sha1: key.identifier, metadata: remote.metadata)
+            await adoptTitle(of: remote)
         } else {
-            guard let entry = remote.files["rom"], let blob = try await lookUp(entry.blob) else {
+            guard let entry = remote.files["rom"], let blob = try await lookUpBlob(entry.blob, gameID: key.gameID) else {
                 throw SyncError.notYetHere
             }
             guard engine.gameTransfersAllowed else {

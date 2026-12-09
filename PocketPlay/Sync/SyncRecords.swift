@@ -24,6 +24,10 @@ enum RecordKind: String, Codable, CaseIterable, Comparable {
     /// Games first, so a game fetched in a sync has its saves fetched in the same sync.
     private var order: Int { [.game: 0, .save: 1, .state: 2][self]! }
     static func < (a: RecordKind, b: RecordKind) -> Bool { a.order < b.order }
+
+    /// The cloud folder its files go in, named as in the Files app.
+    var cloudFolder: String { [.game: "ROMs", .save: "Saves", .state: "States"][self]! }
+    static let cloudFolders: Set<String> = ["ROMs", "Saves", "States"]
 }
 
 /// "game-<sha1>", "save-<sha1>", "state-<sha1>-<slot>".
@@ -54,7 +58,24 @@ struct RecordKey: Hashable, Codable, Comparable, CustomStringConvertible {
 
     var recordPath: String { "Records/\(self).json" }
     var historyFolder: String { "History/\(self)" }
-    func blobPath(file: String, hash: String) -> String { "Files/\(self)-\(file)-\(hash.prefix(20))" }
+    /// Where a file of this record goes in the cloud, in folders named as in the
+    /// Files app: "Saves/Quest (a1b2c3)/save-<hash>.sav". The folder name is only
+    /// for people looking; records say where each file is, and everything is
+    /// matched by SHA-1. (Records from before this were kept in "Files/".)
+    func blobPath(file: String, hash: String, folder: String) -> String {
+        let name: String
+        switch kind {
+        case .game: name = "game-\(hash.prefix(12)).\(file == "rom" ? "rom" : file)"
+        case .save: name = "save-\(hash.prefix(12)).\(file)"
+        case .state: name = "slot-\(slot ?? 0)-\(hash.prefix(12)).\(file)"
+        }
+        return "\(kind.cloudFolder)/\(folder)/\(name)"
+    }
+
+    /// A game's folder name in the cloud.
+    static func folderName(title: String, sha1: String) -> String {
+        "\(GameLibrary.safeName(title)) (\(sha1.prefix(6)))"
+    }
 
     static func < (a: RecordKey, b: RecordKey) -> Bool {
         a.kind != b.kind ? a.kind < b.kind : a.identifier < b.identifier
@@ -159,6 +180,8 @@ struct SyncStore: Codable {
     var setUp = false
     /// Something was sent and Changes.json hasn't been rewritten for it yet.
     var markerOwed = false
+    /// Each game's title as of the last sync here, to tell when it was renamed here.
+    var titles: [String: String] = [:]
 
     struct CachedRecord: Codable { var revision: String; var record: RemoteRecord }
     struct CachedHash: Codable { var modified: Date; var size: Int64; var hash: String }
@@ -180,7 +203,7 @@ struct SyncStore: Codable {
     init() {}
 
     // Dictionaries keyed by RecordKey are stored with string keys.
-    private enum CodingKeys: String, CodingKey { case agreed, conflicts, records, hashes, seenMarker, registeredAs, setUp, markerOwed }
+    private enum CodingKeys: String, CodingKey { case agreed, conflicts, records, hashes, seenMarker, registeredAs, setUp, markerOwed, titles }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -196,6 +219,7 @@ struct SyncStore: Codable {
         registeredAs = try c.decodeIfPresent(String.self, forKey: .registeredAs)
         setUp = try c.decodeIfPresent(Bool.self, forKey: .setUp) ?? false
         markerOwed = try c.decodeIfPresent(Bool.self, forKey: .markerOwed) ?? false
+        titles = try c.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
     }
 
     func encode(to encoder: Encoder) throws {
@@ -211,6 +235,7 @@ struct SyncStore: Codable {
         try c.encodeIfPresent(registeredAs, forKey: .registeredAs)
         try c.encode(setUp, forKey: .setUp)
         try c.encode(markerOwed, forKey: .markerOwed)
+        try c.encode(titles, forKey: .titles)
     }
 }
 

@@ -162,6 +162,36 @@ final class GoogleDriveProvider: NSObject {
         }
     }
 
+    /// Moves or renames a file or folder by changing its name and parent: its
+    /// contents stay where Drive keeps them, nothing is uploaded again.
+    func moveItem(_ path: String, to newPath: String) async throws {
+        let id: String
+        var isFolder = false
+        if let folderID = try await folder(at: path, create: false) {
+            id = folderID
+            isFolder = true
+        } else if let file = try await remoteFile(at: path) {
+            id = file.id
+        } else {
+            return
+        }
+        if isFolder, try await folder(at: newPath, create: false) != nil {
+            for child in try await children(of: id) {
+                guard let name = child["name"] as? String else { continue }
+                try await moveItem(path + "/" + name, to: newPath + "/" + name)
+            }
+            return
+        }
+        let oldParent = try await folder(at: (path as NSString).deletingLastPathComponent)
+        let newParent = try await folder(at: (newPath as NSString).deletingLastPathComponent)
+        let body = try JSONSerialization.data(withJSONObject: ["name": (newPath as NSString).lastPathComponent])
+        var endpoint = "drive/v3/files/\(id)?fields=id"
+        if oldParent != newParent { endpoint += "&addParents=\(newParent)&removeParents=\(oldParent)" }
+        _ = try await json(request(path: endpoint, method: "PATCH", body: body, contentType: "application/json"))
+        for key in folderIDs.keys where key == path || key.hasPrefix(path + "/") { folderIDs[key] = nil }
+        if isFolder { folderIDs[newPath] = id }
+    }
+
     private func children(of folder: String) async throws -> [[String: Any]] {
         let query = "'\(folder)' in parents and trashed=false"
         var files: [[String: Any]] = []

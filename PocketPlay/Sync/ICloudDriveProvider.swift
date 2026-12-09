@@ -180,6 +180,35 @@ final class ICloudDriveProvider {
                           revision: "\(date.timeIntervalSince1970)-\(size)", size: size)
     }
 
+    /// Moves or renames a file or folder in place (iCloud moves it on the other devices too).
+    func moveItem(_ path: String, to newPath: String) throws {
+        let root = try folder()
+        let source = root.appendingPathComponent(path), destination = root.appendingPathComponent(newPath)
+        let fm = FileManager.default
+        let placeholder = source.deletingLastPathComponent().appendingPathComponent(".\(source.lastPathComponent).icloud")
+        guard fm.fileExists(atPath: source.path) || fm.fileExists(atPath: placeholder.path) else { return }
+        var isFolder: ObjCBool = false
+        if fm.fileExists(atPath: destination.path, isDirectory: &isFolder), isFolder.boolValue {
+            for name in (try? fm.contentsOfDirectory(atPath: source.path)) ?? [] {
+                let real = name.hasPrefix(".") && name.hasSuffix(".icloud") ? String(name.dropFirst().dropLast(".icloud".count)) : name
+                try moveItem(path + "/" + real, to: newPath + "/" + real)
+            }
+            if (try? fm.contentsOfDirectory(atPath: source.path))?.isEmpty == true { try? fm.removeItem(at: source) }
+            return
+        }
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var moveError: Error?
+        var coordinatorError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: source, options: .forMoving,
+                                       writingItemAt: destination, options: .forReplacing, error: &coordinatorError) { from, to in
+            do {
+                try fm.moveItem(at: from, to: to)
+                NSFileCoordinator().item(at: from, didMoveTo: to)
+            } catch { moveError = error }
+        }
+        if let error = coordinatorError ?? moveError { throw error }
+    }
+
     private func coordinate(writing url: URL, _ body: (URL) throws -> Void) throws {
         var writeError: Error?
         var coordinatorError: NSError?

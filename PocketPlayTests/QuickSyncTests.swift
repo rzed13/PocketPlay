@@ -210,8 +210,7 @@ final class QuickSyncTests: XCTestCase {
         let mine = try phone.addGame("Quest.gb", title: "QUEST")
         try phone.writeSave([7, 7], for: mine)
         _ = try await phone.sync(cloud)
-        let blobs = cloud.files(in: "Files").map { "Files/" + $0 }
-        cloud.notArrived = Set(blobs)
+        cloud.notArrived = Set(cloud.blobs)
 
         let theirs = try tablet.addGame("Quest.gb", title: "QUEST")
         let report = try await tablet.sync(cloud)

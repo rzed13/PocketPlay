@@ -91,6 +91,35 @@ final class FolderCloud: SyncCloud {
         generations[remote.name, default: 0] += 1
     }
 
+    var moves: [(String, String)] = []
+
+    func move(_ path: String, to newPath: String) async throws {
+        moves.append((path, newPath))
+        await wait()
+        let fm = FileManager.default
+        let source = folder.appendingPathComponent(path), destination = folder.appendingPathComponent(newPath)
+        guard fm.fileExists(atPath: source.path) else { return }
+        var isFolder: ObjCBool = false
+        if fm.fileExists(atPath: destination.path, isDirectory: &isFolder), isFolder.boolValue {
+            for name in try fm.contentsOfDirectory(atPath: source.path) {
+                try await move(path + "/" + name, to: newPath + "/" + name)
+            }
+            try? fm.removeItem(at: source)
+            return
+        }
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: source, to: destination)
+    }
+
+    /// Every content file (under ROMs, Saves and States), as paths.
+    var blobs: [String] {
+        ["ROMs", "Saves", "States"].flatMap { top -> [String] in
+            guard let walker = FileManager.default.enumerator(atPath: folder.appendingPathComponent(top).path) else { return [] }
+            return (walker.allObjects as? [String] ?? []).map { "\(top)/\($0)" }
+                .filter { (try? folder.appendingPathComponent($0).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == false }
+        }.sorted()
+    }
+
     /// Writes a file as another device would.
     func write(_ data: Data, at path: String) throws {
         let url = folder.appendingPathComponent(path)
@@ -429,6 +458,7 @@ final class SyncTests: XCTestCase {
             var record = cloud!.record(key)!
             record.version += 1
             record.device = "Phone"
+            record.metadata["changed"] = "elsewhere"   // different contents, as another device's save
             try cloud!.write(try record.encoded(), at: key.recordPath)
         }
         let report = try await tabletEngine.run()
@@ -503,8 +533,9 @@ final class SyncTests: XCTestCase {
         let key = RecordKey.save(game.sha1!)
         XCTAssertEqual(cloud.record(key)?.version, 8)
         XCTAssertEqual(cloud.files(in: "History/\(key)"), ["v3.json", "v4.json", "v5.json", "v6.json", "v7.json"])
-        let blobs = cloud.files(in: "Files").filter { $0.hasPrefix("\(key)-") }
+        let blobs = cloud.blobs.filter { $0.hasPrefix("Saves/") }
         XCTAssertEqual(blobs.count, 6, "the current file and the five before it")
+        XCTAssertTrue(blobs.allSatisfy { $0.hasPrefix("Saves/Quest (\(game.sha1!.prefix(6)))/save-") }, "\(blobs)")
     }
 
     // MARK: Moving from the earlier layout

@@ -41,6 +41,10 @@ protocol SyncCloud: AnyObject {
     func get(_ remote: RemoteSave, to local: URL, progress: @escaping (Int64) -> Void) async throws
     /// Removes a file (to the service's bin, where it has one).
     func delete(_ remote: RemoteSave) async throws
+    /// Moves or renames a file or folder, without copying its contents. Into a
+    /// folder that exists already, the contents are moved in one by one.
+    /// Nothing there: nothing happens.
+    func move(_ path: String, to newPath: String) async throws
 }
 
 enum SyncError: LocalizedError {
@@ -77,6 +81,7 @@ extension GoogleDriveProvider: SyncCloud {
     }
 
     func delete(_ remote: RemoteSave) async throws { try await deleteFile(remote) }
+    func move(_ path: String, to newPath: String) async throws { try await moveItem(path, to: newPath) }
 }
 
 extension ICloudDriveProvider: SyncCloud {
@@ -94,6 +99,7 @@ extension ICloudDriveProvider: SyncCloud {
     }
 
     func delete(_ remote: RemoteSave) async throws { try await deleteFile(remote) }
+    func move(_ path: String, to newPath: String) async throws { try moveItem(path, to: newPath) }
 }
 
 // MARK: Hashing
