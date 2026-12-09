@@ -50,6 +50,15 @@ final class SkinsPreviewTests: XCTestCase {
             XCTAssertLessThanOrEqual(landscapeRow, width + 0.5, "landscape row at \(width)")
             XCTAssertGreaterThan(portrait, 0)
         }
+        // A phone's pair: full size where there's room, scaled down together where there isn't.
+        let phone = PreviewDevice.make(window: CGSize(width: 393, height: 852), safe: UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0))
+        for width in [200.0, 280, 329, 361, 600] as [CGFloat] {
+            let (portrait, landscape) = SkinsView.phoneRowHeights(width: width, device: phone)
+            let row = portrait * 393 / 852 + landscape * 852 / 393 + 12
+            XCTAssertLessThanOrEqual(row, max(width, 72) + 0.5, "phone row at \(width)")
+            XCTAssertLessThanOrEqual(portrait, 220)
+            XCTAssertEqual(portrait / landscape, 2.2, accuracy: 0.001, "the pair scales together")
+        }
         // The same width gives the same sizes, however many times it's worked out.
         XCTAssertEqual(SkinsView.foldableRowHeights(width: 426).portrait, SkinsView.foldableRowHeights(width: 426).portrait)
     }

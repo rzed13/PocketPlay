@@ -156,7 +156,8 @@ struct SkinsView: View {
             #if SHOW_DEV_TOOLS
             if showAllPreviews {
                 Section("All Devices (Developer)") {
-                    AllDevicePreviews(platform: platform, color: color)
+                    AllDevicePreviews(platform: platform, color: color, width: measuredWidth)
+                        .id(layoutPass)
                         .padding(.vertical, 6)
                 }
             }
@@ -214,6 +215,15 @@ struct SkinsView: View {
         layoutPass += 1
     }
 
+    /// A phone's two previews side by side: 220 and 100 pt tall, scaled down together until
+    /// the row (their widths plus the gap) fits `width`.
+    static func phoneRowHeights(width: CGFloat, device: PreviewDevice) -> (portrait: CGFloat, landscape: CGFloat) {
+        let p = device.portrait.size, l = device.landscape.size
+        let full = 220 * p.width / p.height + 100 * l.width / l.height
+        let scale = min(1, max(width - 12, 60) / full)
+        return (220 * scale, 100 * scale)
+    }
+
     /// The foldable's preview heights for a row `width` wide: each pair (portrait, then
     /// landscape) shares a row, so their widths plus the gap fill it, never more.
     static func foldableRowHeights(width: CGFloat) -> (portrait: CGFloat, landscape: CGFloat) {
@@ -224,10 +234,43 @@ struct SkinsView: View {
 
     /// This device's shapes: closed, open and open landscape on the foldable;
     /// portrait and landscape on other iPhones.
-    @ViewBuilder private var previews: some View {
+    /// The previews' row width, or a phone's until it has been measured.
+    private var measuredWidth: CGFloat { previewWidth > 0 ? previewWidth : 300 }
+
+    /// The previews, sized from the width the list row offers. A GeometryReader always
+    /// takes exactly that width, whatever is inside it, so the previews can never widen the
+    /// row they are measured from: measuring their own size let a wide moment (iOS lays the
+    /// window out sideways for its snapshot while the app is away) stick, the bigger
+    /// previews holding the row wide after coming back.
+    private var previews: some View {
+        GeometryReader { geo in
+            previewRows(width: geo.size.width)
+                .frame(width: geo.size.width)
+                .onAppear { previewWidth = geo.size.width }
+                .onChange(of: geo.size.width) { previewWidth = $0 }
+        }
+        .frame(height: Self.previewsHeight(width: measuredWidth, device: device))
+    }
+
+    /// The caption under each preview: its height and the space above it.
+    static let captionHeight: CGFloat = 16, captionGap: CGFloat = 4
+
+    /// How tall the previews are at `width`: the row's height is set from it, since a
+    /// GeometryReader has no height of its own.
+    static func previewsHeight(width: CGFloat, device: PreviewDevice) -> CGFloat {
+        let caption = captionHeight + captionGap
+        if device.isFoldable {
+            let (portrait, landscape) = foldableRowHeights(width: width)
+            return portrait + caption + 12 + landscape + caption
+        }
+        let (portrait, landscape) = phoneRowHeights(width: width, device: device)
+        return max(portrait, landscape) + caption
+    }
+
+    @ViewBuilder private func previewRows(width: CGFloat) -> some View {
         if device.isFoldable {
             // Sized to the width there is, so nothing is cut off on the narrow closed screen.
-            let (portrait, landscape) = Self.foldableRowHeights(width: previewWidth)
+            let (portrait, landscape) = Self.foldableRowHeights(width: width)
             VStack(spacing: 12) {
                 HStack(alignment: .bottom, spacing: 12) {
                     captioned("Closed") { SkinPreview(platform: platform, color: color, shape: .foldableClosed, height: portrait) }
@@ -238,30 +281,21 @@ struct SkinsView: View {
                     captioned("Open, Landscape") { SkinPreview(platform: platform, color: color, shape: .foldableOpenLandscape, height: landscape) }
                 }
             }
-            .frame(maxWidth: .infinity)
-            .background(GeometryReader { geo in
-                Color.clear
-                    .onAppear { previewWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { previewWidth = $0 }
-            })
         } else {
-            // The largest size whose row fits the width there is.
-            ViewThatFits(in: .horizontal) {
-                ForEach([1.0, 0.85, 0.7, 0.55], id: \.self) { scale in
-                    HStack(alignment: .center, spacing: 12) {
-                        captioned("Portrait") { SkinPreview(platform: platform, color: color, shape: device.portrait, height: 220 * scale) }
-                        captioned("Landscape") { SkinPreview(platform: platform, color: color, shape: device.landscape, height: 100 * scale) }
-                    }
-                }
+            // The largest size whose row fits the width there is, worked out from that width.
+            let (portrait, landscape) = Self.phoneRowHeights(width: width, device: device)
+            HStack(alignment: .center, spacing: 12) {
+                captioned("Portrait") { SkinPreview(platform: platform, color: color, shape: device.portrait, height: portrait) }
+                captioned("Landscape") { SkinPreview(platform: platform, color: color, shape: device.landscape, height: landscape) }
             }
-            .frame(maxWidth: .infinity)
         }
     }
 
     private func captioned<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: Self.captionGap) {
             content()
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .frame(height: Self.captionHeight)
         }
     }
 }

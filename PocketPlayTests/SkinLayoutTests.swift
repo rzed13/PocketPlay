@@ -178,7 +178,8 @@ final class SkinLayoutTests: XCTestCase {
                 }
                 // The skinned game picture stays clear too; full screen lets the camera sit
                 // over the picture's corner, as on a punch-hole phone.
-                if !fullScreen {
+                // The DS and 3DS run their top screen under the camera, as asked, to make it bigger.
+                if !fullScreen && !platform.hasTouchScreen {
                     XCTAssertFalse(l.screen.intersects(hole), "\(platform) picture under the camera at \(size)")
                 }
             }

@@ -63,13 +63,13 @@ final class ScreenRendererTests: XCTestCase {
         XCTAssertGreaterThan(c.r, c.g * 2)
     }
 
-    /// The screen effects are for GBA games only: every other console is drawn exactly as the game drew it.
+    /// The screen effects are for the GB, GBC and GBA only: the SNES, DS and 3DS are drawn exactly as the game drew them.
     func testEffectsLeaveEveryOtherConsolePlain() throws {
         let renderer = try XCTUnwrap(ScreenRenderer())
         let red = frame([(255, 0, 0)], width: 1, height: 1)
         renderer.upload(red)
         renderer.upload(red)
-        for platform in GamePlatform.allCases where platform != .gba {
+        for platform in GamePlatform.allCases where ![.gb, .gbc, .gba].contains(platform) {
             XCTAssertFalse(ScreenFilter.applies(to: platform), "\(platform)")
             for filter in ScreenFilter.allCases {
                 let out = try render(renderer, filter, platform, width: 1, height: 1)
@@ -78,7 +78,15 @@ final class ScreenRendererTests: XCTestCase {
                 }
             }
         }
-        XCTAssertTrue(ScreenFilter.applies(to: .gba))
+        for platform in [GamePlatform.gb, .gbc, .gba] {
+            XCTAssertTrue(ScreenFilter.applies(to: platform), "\(platform)")
+            // The LCD grid darkens the pixel edges on all three.
+            let grid = try render(renderer, .lcdGrid, platform, width: 1, height: 1)
+            XCTAssertFalse(pixel(grid, x: 0, y: 0, width: 10) == (255, 0, 0), "\(platform) grid")
+        }
+        // Colour correction changes the Color's and the GBA's colours, not the original Game Boy's shades.
+        XCTAssertFalse(pixel(try render(renderer, .colorCorrection, .gbc, width: 1, height: 1), x: 5, y: 5, width: 10) == (255, 0, 0))
+        XCTAssertTrue(pixel(try render(renderer, .colorCorrection, .gb, width: 1, height: 1), x: 5, y: 5, width: 10) == (255, 0, 0))
     }
 
     /// The DS skins draw the two screens apart: the top half of the frame into one

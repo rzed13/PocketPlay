@@ -85,8 +85,13 @@ extension SkinLayout {
     }
 
     /// Names printed to the right of Menu, Start and Select.
+    /// All three the same size, small enough that the longest ends a margin in from the edge;
+    /// Start's and Select's start in one column, each centred on its key.
     private mutating func labelClamshellKeys(size: CGFloat) {
-        keyLabels = [("MENU", menu), ("START", start), ("SELECT", select)].map { Self.label($0, beside: $1, size: size) }
+        var size = size
+        func make() -> [KeyLabel] { [("MENU", menu), ("START", start), ("SELECT", select)].map { Self.label($0, beside: $1, size: size) } }
+        while make().contains(where: { $0.frame.maxX > displaySize.width - 8 }), size > 7 { size -= 0.5 }
+        keyLabels = make()
     }
 
     /// The 3DS's left column: the circle pad where the DS has its d-pad, the d-pad under it,
@@ -104,52 +109,40 @@ extension SkinLayout {
         dsLook = .clamshell
         let open = min(size.width, size.height) >= 560
         let ref = Reference(image: open ? CGSize(width: 1615, height: 2296) : CGSize(width: 1398, height: 2034), size: size)
-        let camera = Self.coverCamera(size: size, insets: insets)
         let topAspect = Self.topScreenAspect(threeDS: threeDS)
         let bottom = size.height - insets.bottom
 
-        // Lid, hinge (with its two seams) and lower half.
+        // Lid, hinge (with its two seams) and lower half, edge to edge across the display:
+        // the lid from the top, the lower half to the bottom, the hinge between.
         if open {
-            lid = ref.rect(30, 25, 1585, 1100)
-            hinge = ref.rect(20, 1115, 1595, 1180)
+            hinge = ref.rect(0, 1115, 1615, 1180)
             hingeSeams = [ref.x(287), ref.x(1329)]
-            base = ref.rect(30, 1195, 1585, 2270)
         } else {
-            lid = ref.rect(22, 18, 1376, 975)
-            hinge = ref.rect(16, 990, 1382, 1045)
+            hinge = ref.rect(0, 990, 1398, 1045)
             hingeSeams = [ref.x(248), ref.x(1150)]
-            base = ref.rect(22, 1060, 1376, 2016)
         }
+        lid = CGRect(x: 0, y: 0, width: size.width, height: hinge.minY - 2)
+        base = CGRect(x: 0, y: hinge.maxY + 2, width: size.width, height: size.height - hinge.maxY - 2)
         wordmark = CGRect(x: hinge.midX - 90, y: hinge.minY + 2, width: 180, height: hinge.height - 4)
 
-        // The top screen, kept clear of the status area and the folded foldable's camera:
-        // narrowed from the camera's side only as far as it needs.
-        var topSlot = open ? ref.rect(120, 40, 1495, 1072) : ref.rect(100, 55, 1298, 955)
+        // The top screen, centred and as large as the lid allows; on the folded foldable it
+        // runs up under the camera (the lid there has room for a bigger screen than the
+        // reference's), clear of the status area on the open one.
+        var topSlot = open ? ref.rect(120, 40, 1495, 1072) : ref.rect(70, 25, 1328, 965)
         if topSlot.minY < insets.top { topSlot = CGRect(x: topSlot.minX, y: insets.top, width: topSlot.width, height: topSlot.maxY - insets.top) }
         upperScreen = Self.fit(topAspect, in: topSlot)
-        // The 3DS's wide screen is shorter than its slot: it moves down past the camera if it can.
-        if let camera, upperScreen.intersects(camera.insetBy(dx: -4, dy: -4)), camera.maxY + 4 + upperScreen.height <= topSlot.maxY {
-            upperScreen.origin.y = camera.maxY + 4
-        }
-        if let camera, upperScreen.intersects(camera.insetBy(dx: -4, dy: -4)) {
-            let room = camera.midX > size.width / 2
-                ? CGRect(x: topSlot.minX, y: topSlot.minY, width: camera.minX - 4 - topSlot.minX, height: topSlot.height)
-                : CGRect(x: camera.maxX + 4, y: topSlot.minY, width: topSlot.maxX - camera.maxX - 4, height: topSlot.height)
-            upperScreen = Self.fit(topAspect, in: room)
-            // Level with where it would have been, so it stays centred in the lid's height.
-            upperScreen.origin.y = Self.fit(topAspect, in: topSlot).midY - upperScreen.height / 2
-        }
         let frame = 10 * ref.k
         upperBezel = upperScreen.insetBy(dx: -frame, dy: -frame)
 
-        // Speaker grilles beside it, a small mark under each.
-        let grille = open ? (xs: [68.0, 1547.0], top: 530.0, bottom: 585.0, mark: 890.0)
-                          : (xs: [59.0, 1339.0], top: 480.0, bottom: 525.0, mark: 795.0)
-        speakers = grille.xs.map { centre in
-            let height = ref.y(CGFloat(grille.bottom - grille.top)), width = height * 0.62
-            return CGRect(x: ref.x(CGFloat(centre)) - width / 2, y: ref.y(CGFloat(grille.top)), width: width, height: height)
+        // Speaker grilles beside it, in the middle of the strip of lid each side, a small
+        // mark under each.
+        let grille = open ? (top: 530.0, bottom: 585.0, mark: 890.0) : (top: 480.0, bottom: 525.0, mark: 795.0)
+        let grilleX = [upperBezel.minX / 2, (upperBezel.maxX + size.width) / 2]
+        speakers = grilleX.map { centre in
+            let height = ref.y(CGFloat(grille.bottom - grille.top)), width = min(height * 0.62, upperBezel.minX - 6)
+            return CGRect(x: centre - width / 2, y: ref.y(CGFloat(grille.top)), width: width, height: height)
         }
-        speakerMarks = grille.xs.map { ref.round(CGFloat($0), CGFloat(grille.mark), 14) }
+        speakerMarks = grilleX.map { SkinLayout.square(center: CGPoint(x: $0, y: ref.y(CGFloat(grille.mark))), side: 14 * ref.k) }
 
         // Power and charge lights with the holes between, named below.
         let leds = open ? (power: 647.0, charge: 967.0, y: 1280.0) : (power: 560.0, charge: 837.0, y: 1132.0)
@@ -188,6 +181,7 @@ extension SkinLayout {
             }
         }
         labelClamshellKeys(size: open ? 11 : 10)
+        keepClearOfTouchScreen(gap: 5)
         // Above the home indicator.
         let lowest = ([menu, start, select] + keyLabels.map(\.frame)).map(\.maxY).max() ?? 0
         if lowest > bottom - 2 {
@@ -217,9 +211,19 @@ extension SkinLayout {
         ledRow = inside(CGRect(x: led.x - 62, y: led.y - 8, width: 66, height: 16))
 
         // The screens side by side, the divider between them where the reference has it.
-        let area = open ? ref.rect(42, 165, 2255, 988) : ref.rect(52, 185, 1982, 860)
+        let screenArea = open ? ref.rect(42, 165, 2255, 988) : ref.rect(52, 185, 1982, 860)
         let divider = ref.x(open ? 1148 : 1017)
         let gap = ref.x(open ? 37 : 146)
+        // L and R under the outer ends of the screens.
+        let shoulders = open ? (l: ref.rect(108, 1000, 418, 1113), r: ref.rect(1862, 1000, 2172, 1113))
+                             : (l: ref.rect(67, 865, 390, 955), r: ref.rect(1615, 865, 1938, 955))
+        l = shoulders.l
+        r = shoulders.r
+        let frame = 10 * ref.k
+        // The screens, and the glass round them, stop a small gap short of L and R.
+        let shoulderTop = min(l.minY, r.minY) - 5 - frame
+        let area = CGRect(x: screenArea.minX, y: screenArea.minY, width: screenArea.width,
+                          height: min(screenArea.maxY, shoulderTop) - screenArea.minY)
         func placeScreens(_ area: CGRect) {
             if threeDS {
                 // The 3DS's wide top screen and 4:3 touch screen across the same width.
@@ -234,23 +238,9 @@ extension SkinLayout {
                                                              height: area.height))
             }
         }
+        // Centred and full size even where the folded foldable's camera sits over a corner.
         placeScreens(area)
-        // The folded foldable's camera: the screens shrink towards the divider and down, just clear of it.
-        if let camera {
-            var shrunk = area
-            while [upperScreen, lowerScreen].contains(where: { $0.intersects(camera.insetBy(dx: -4, dy: -4)) }),
-                  shrunk.height > area.height * 0.6 {
-                shrunk = CGRect(x: shrunk.minX + 4.0 / 3.0, y: shrunk.minY + 1, width: shrunk.width - 8.0 / 3.0, height: shrunk.height - 1)
-                placeScreens(shrunk)
-            }
-        }
-        // L and R under the outer ends, the d-pad and keys below; Menu right of the d-pad,
-        // Start over Select left of the keys. The glass round the screens stops short of L and R.
-        let shoulders = open ? (l: ref.rect(108, 1000, 418, 1113), r: ref.rect(1862, 1000, 2172, 1113))
-                             : (l: ref.rect(67, 865, 390, 955), r: ref.rect(1615, 865, 1938, 955))
-        l = shoulders.l
-        r = shoulders.r
-        let frame = max(2, min(10 * ref.k, l.minY - 1 - upperScreen.maxY))
+        // The d-pad and keys below; Menu right of the d-pad, Start over Select left of the keys.
         upperBezel = upperScreen.insetBy(dx: -frame, dy: -frame)
         lowerBezel = lowerScreen.insetBy(dx: -frame, dy: -frame)
         panel = upperBezel.union(lowerBezel)
@@ -297,6 +287,26 @@ extension SkinLayout {
             select.origin.x -= shift
         }
         labelClamshellKeys(size: open ? 11 : 10)
+    }
+
+    /// The gap between two rectangles (0 where they touch or overlap).
+    static func gap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        max(a.minX - b.maxX, b.minX - a.maxX, a.minY - b.maxY, b.minY - a.maxY, 0)
+    }
+
+    /// The controls round the touch screen, with their names.
+    var controlsBesideScreens: [CGRect] {
+        ([l, r, dpad, circlePad, a, b, x, y, start, select, menu] + keyLabels.map(\.frame)).filter { !$0.isEmpty }
+    }
+
+    /// Upright: the touch screen shrinks, about its centre, until its glass is `gap` clear of
+    /// every control beside it.
+    private mutating func keepClearOfTouchScreen(gap: CGFloat) {
+        let frame = lowerScreen.minX - lowerBezel.minX
+        while controlsBesideScreens.contains(where: { Self.gap($0, lowerBezel) < gap }), lowerScreen.width > 120 {
+            lowerScreen = Self.fit(4.0 / 3.0, in: lowerScreen.insetBy(dx: 1, dy: 0.75))
+            lowerBezel = lowerScreen.insetBy(dx: -frame, dy: -frame)
+        }
     }
 
     // MARK: Compact, upright

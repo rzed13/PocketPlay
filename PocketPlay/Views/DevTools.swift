@@ -32,6 +32,8 @@ struct DeveloperSection: View {
 struct AllDevicePreviews: View {
     let platform: GamePlatform
     let color: SkinColor
+    /// The list row's width: each preview is sized from it.
+    let width: CGFloat
 
     private struct Entry: Identifiable {
         let label: String
@@ -67,13 +69,9 @@ struct AllDevicePreviews: View {
         VStack(spacing: 16) {
             ForEach(Self.entries) { entry in
                 VStack(spacing: 4) {
-                    // The largest size that fits the width there is.
-                    ViewThatFits(in: .horizontal) {
-                        ForEach([1.0, 0.8, 0.6, 0.45], id: \.self) { scale in
-                            SkinPreview(platform: platform, color: color, shape: entry.shape,
-                                        height: (entry.landscape ? 150 : 260) * scale)
-                        }
-                    }
+                    // As big as it may be, but no wider than the row.
+                    SkinPreview(platform: platform, color: color, shape: entry.shape,
+                                height: min(entry.landscape ? 150 : 260, width * entry.shape.size.height / entry.shape.size.width))
                     Text(entry.label).font(.caption).foregroundStyle(.secondary)
                     Text("\(Int(entry.shape.size.width))×\(Int(entry.shape.size.height)) · insets \(describe(entry.shape.insets))")
                         .font(.caption2).foregroundStyle(.tertiary)

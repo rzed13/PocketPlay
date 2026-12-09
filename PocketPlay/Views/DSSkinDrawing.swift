@@ -98,10 +98,14 @@ extension SkinView {
             return
         }
 
-        // The lid and the lower half: glossy, rounded, set on black.
+        // The lid and the lower half, glossy, edge to edge (the display rounds the outer
+        // corners), rounded where they meet the hinge, a dark seam between.
+        Self.shade(p.bottom, 0.35).setFill()
+        UIRectFill(bounds)
         let radius = min(layout.lid.width, layout.lid.height) * 0.05
-        for part in [layout.lid, layout.base] where !part.isEmpty {
-            let path = UIBezierPath(roundedRect: part, cornerRadius: radius)
+        for (i, part) in [layout.lid, layout.base].enumerated() where !part.isEmpty {
+            let path = i == 0 ? Self.roundedPath(part, tl: 0, tr: 0, br: radius, bl: radius)
+                              : Self.roundedPath(part, tl: radius, tr: radius, br: 0, bl: 0)
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 4, color: UIColor.black.withAlphaComponent(0.5).cgColor)
             p.bottom.setFill()

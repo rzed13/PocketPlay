@@ -241,6 +241,20 @@ private extension LibraryView {
     }
 }
 
+/// A game's cover filling a square, cropped evenly where its shape differs (DS and 3DS
+/// boxes are taller than they are wide, cartridge boxes about square), so every tile in the
+/// library is the same size whatever the console.
+struct CoverArt: View {
+    let image: UIImage
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay(Image(uiImage: image).resizable().scaledToFill())
+            .clipped()
+    }
+}
+
 private struct GameTile: View {
     let game: Game
     let artwork: UIImage?
@@ -253,11 +267,8 @@ private struct GameTile: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 if let artwork {
-                    // Just the cover, no coloured frame around it.
-                    Image(uiImage: artwork)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    // Just the cover, filling the same square as every other tile.
+                    CoverArt(image: artwork)
                 } else {
                     RoundedRectangle(cornerRadius: 12)
                         .fill(tint.gradient)
@@ -312,7 +323,7 @@ private struct ResumeBar: View {
         HStack(spacing: 12) {
             Group {
                 if let artwork {
-                    Image(uiImage: artwork).resizable().scaledToFit()
+                    CoverArt(image: artwork)
                 } else {
                     Image(systemName: "gamecontroller.fill").foregroundStyle(.secondary)
                 }

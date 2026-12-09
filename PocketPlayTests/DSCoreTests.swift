@@ -540,25 +540,61 @@ final class DSLayoutTests: XCTestCase {
             near(n3ds.r, c.r, "3DS R")
             XCTAssertGreaterThanOrEqual(n3ds.circlePad.width, 70, "\(c.name): circle pad big enough for a thumb")
         }
-        // Folded, the camera sits over the top screen's right corner: the screen narrows
-        // away from it, keeping the reference's left edge and height centre.
-        let folded = SkinLayout(size: CGSize(width: 466, height: 678), insets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
-                                platform: .nds)
-        let camera = SkinLayout.coverCamera(size: CGSize(width: 466, height: 678), insets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84))!
-        XCTAssertFalse(folded.upperScreen.intersects(camera), "top screen clear of the camera")
-        XCTAssertEqual(folded.upperScreen.minX, 100.0 / 3, accuracy: 3, "top screen's left edge where the reference has it")
-        XCTAssertEqual(folded.upperScreen.midY, 505.0 / 3, accuracy: 3, "top screen level where the reference has it")
-        XCTAssertGreaterThanOrEqual(folded.upperScreen.width, 1198.0 / 3 * 0.88, "narrowed by about a tenth at most")
-        // Folded on its side, either way round, the screens keep clear of the camera.
+        // Folded upright, the top screen is centred and as large as the display allows,
+        // running under the camera, with the touch screen centred below it.
+        let foldedSize = CGSize(width: 466, height: 678), foldedInsets = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+        for platform in [GamePlatform.nds, .n3ds] {
+            let folded = SkinLayout(size: foldedSize, insets: foldedInsets, platform: platform)
+            XCTAssertEqual(folded.upperScreen.midX, foldedSize.width / 2, accuracy: 0.5, "\(platform): top screen centred")
+            XCTAssertEqual(folded.lowerScreen.midX, foldedSize.width / 2, accuracy: 0.5, "\(platform): touch screen centred")
+            XCTAssertGreaterThanOrEqual(folded.upperScreen.width, 1198.0 / 3, "\(platform): top screen at least the reference's size")
+        }
+        // Folded on its side, either way round, the screens stay large and the controls in place.
         for insets in [UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)] {
             let size = CGSize(width: 678, height: 466)
             let side = SkinLayout(size: size, insets: insets, platform: .nds)
-            let hole = SkinLayout.coverCamera(size: size, insets: insets)!
             XCTAssertEqual(side.dsLook, .clamshell)
-            XCTAssertFalse(side.upperScreen.intersects(hole) || side.lowerScreen.intersects(hole), "screens clear of the camera")
             XCTAssertGreaterThanOrEqual(side.upperScreen.height, 675.0 / 3 * 0.85, "screens large")
             XCTAssertEqual(side.dpad.midX, 228.0 / 3, accuracy: 4, "d-pad where the reference has it")
             XCTAssertEqual(side.l.midY, 910.0 / 3, accuracy: 3, "L where the reference has it")
+        }
+    }
+
+    /// In every clamshell layout the controls keep a small gap from the touch screen's bezel,
+    /// the shell reaches every edge of the display, and the key labels line up.
+    func testClamshellGapsEdgesAndLabels() {
+        let layouts: [(CGSize, UIEdgeInsets)] = [
+            (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)),
+            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)),
+            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)),
+            (CGSize(width: 669, height: 951), UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0)),
+            (CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 20, bottom: 16, right: 20)),
+        ]
+        for (size, insets) in layouts {
+            for platform in [GamePlatform.nds, .n3ds] {
+                let l = SkinLayout(size: size, insets: insets, platform: platform)
+                guard l.dsLook == .clamshell else { XCTFail("\(platform) \(size) not a clamshell"); continue }
+                let name = "\(platform) \(size)"
+                for control in l.controlsBesideScreens {
+                    XCTAssertGreaterThanOrEqual(SkinLayout.gap(control, l.lowerBezel), 4, "\(name): gap to the touch screen")
+                }
+                for label in l.keyLabels {
+                    XCTAssertGreaterThanOrEqual(label.frame.minX, 0, "\(name): \(label.text) on screen")
+                    XCTAssertLessThanOrEqual(label.frame.maxX, size.width, "\(name): \(label.text) on screen")
+                }
+                let byText = Dictionary(uniqueKeysWithValues: l.keyLabels.map { ($0.text, $0.frame) })
+                if let start = byText["START"], let select = byText["SELECT"] {
+                    XCTAssertEqual(start.minX, select.minX, accuracy: 0.5, "\(name): START and SELECT in a column")
+                    XCTAssertEqual(start.midY, l.start.midY, accuracy: 0.5, "\(name): START centred on its key")
+                    XCTAssertEqual(select.midY, l.select.midY, accuracy: 0.5, "\(name): SELECT centred on its key")
+                }
+                if size.width < size.height {
+                    XCTAssertEqual(l.lid.minX, 0, "\(name): lid to the left edge")
+                    XCTAssertEqual(l.lid.maxX, size.width, "\(name): lid to the right edge")
+                    XCTAssertEqual(l.lid.minY, 0, "\(name): lid to the top")
+                    XCTAssertEqual(l.base.maxY, size.height, accuracy: 0.5, "\(name): base to the bottom")
+                }
+            }
         }
     }
 
