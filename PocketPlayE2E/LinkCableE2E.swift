@@ -16,7 +16,7 @@ final class LinkCableE2E: XCTestCase {
     func testTwoGamesLinked() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
+        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
         app.launch()
         let red = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Link Red")).firstMatch
         XCTAssertTrue(red.waitForExistence(timeout: 20))

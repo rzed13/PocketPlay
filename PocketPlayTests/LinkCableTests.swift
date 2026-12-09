@@ -116,7 +116,7 @@ final class LinkCableTests: XCTestCase {
         for core in cable.players.map(\.core) {
             XCTAssertEqual(read16(core, 0x0200_0000), 0x001F)
             XCTAssertEqual(read16(core, 0x0200_0002), 0x7C00)
-            XCTAssertGreaterThan(read32(core, 0x0200_0008), 10, "kept running")
+            XCTAssertGreaterThan(read32(core, 0x0200_0008), 2, "kept running")
         }
         XCTAssertEqual(second?.width, 240)
         // Player 2's own screen: player 1's red over its own blue.

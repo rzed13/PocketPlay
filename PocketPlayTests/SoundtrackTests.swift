@@ -39,6 +39,11 @@ final class SoundtrackTests: XCTestCase {
         return Double(crossings) / 2
     }
 
+    /// The simulator plays through the Mac's speakers: tests must never be heard.
+    func testTestsAreSilent() {
+        XCTAssertTrue(AudioOutput.silentForTests)
+    }
+
     func testCatalogueFindsBothSoundtracks() throws {
         let all = SoundtrackCatalogue.scan(music)
         XCTAssertEqual(all.count, 2)

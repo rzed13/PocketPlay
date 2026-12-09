@@ -15,8 +15,14 @@
 struct GBSPlayer {
     GB_gameboy_t *gb;
     int16_t ring[GBS_RING * 2];
+    uint32_t pixels[256 * 224];   // nothing is shown, but the Game Boy still draws its frames
     size_t read, count;
 };
+
+static uint32_t encode(GB_gameboy_t *gb, uint8_t r, uint8_t g, uint8_t b) {
+    (void) gb;
+    return (uint32_t) r | ((uint32_t) g << 8) | ((uint32_t) b << 16);
+}
 
 static void sample(GB_gameboy_t *gb, GB_sample_t *s) {
     GBSPlayer *p = GB_get_user_data(gb);
@@ -34,6 +40,8 @@ GBSPlayer *gbs_open(const uint8_t *data, size_t size, unsigned sample_rate, GBSI
     // A Game Boy Color: plays everything a GBS holds, double-speed ones too.
     GB_init(gb, GB_MODEL_CGB_E);
     GB_set_user_data(gb, p);
+    GB_set_rgb_encode_callback(gb, encode);
+    GB_set_pixels_output(gb, p->pixels);
     GB_set_sample_rate(gb, sample_rate ? sample_rate : 48000);
     GB_apu_set_sample_callback(gb, sample);
     GB_set_highpass_filter_mode(gb, GB_HIGHPASS_ACCURATE);
@@ -60,13 +68,29 @@ void gbs_start_track(GBSPlayer *p, unsigned track) {
     p->read = p->count = 0;
 }
 
+static void render_some(GBSPlayer *p, int16_t *out, size_t frames);
+
 void gbs_render(GBSPlayer *p, int16_t *out, size_t frames) {
     if (!p) { memset(out, 0, frames * 4); return; }
+    // In pieces the ring can hold.
+    while (frames > 0) {
+        size_t n = frames < 4096 ? frames : 4096;
+        render_some(p, out, n);
+        out += n * 2;
+        frames -= n;
+    }
+}
+
+static void render_some(GBSPlayer *p, int16_t *out, size_t frames) {
     // GB_run is one instruction or one halted stretch. A track that stops making
-    // samples mustn't hang here: give up after twice the time asked for
-    // (8 MHz covers double speed; the clock counts in those units).
-    uint64_t limit = (uint64_t) frames * 8388608 / 48000 * 2 + 70224, ran = 0;
-    while (p->count < frames && ran < limit) ran += GB_run(p->gb);
+    // sound mustn't hang here: give up after two seconds of Game Boy time
+    // without a new sample (GB_run counts in 8 MHz units).
+    uint64_t quiet = 0;
+    size_t seen = p->count;
+    while (p->count < frames && quiet < 16777216) {
+        quiet += GB_run(p->gb);
+        if (p->count != seen) { seen = p->count; quiet = 0; }
+    }
     size_t n = p->count < frames ? p->count : frames;
     for (size_t i = 0; i < n; i++) {
         out[i * 2] = p->ring[p->read * 2];

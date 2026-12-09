@@ -41,7 +41,7 @@ struct SoundtrackListView: View {
                                 .font(.footnote).foregroundColor(.secondary)
                         }
                     }
-                    .accessibilityIdentifier("soundtrack.\(soundtrack.title)")
+                    .accessibilityIdentifier("soundtrack.\(soundtrack.console).\(soundtrack.title)")
                 }
             }
             .navigationTitle("Soundtracks")

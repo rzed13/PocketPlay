@@ -35,7 +35,7 @@ final class PlayE2E: XCTestCase {
 
     func testPlayFeatures() {
         let app = XCUIApplication()
-        app.launchArguments = ["-audioFollowSilentMode", "YES", "-rewind.enabled", "YES", "-autoStates.enabled", "YES",
+        app.launchArguments = ["-silentAudio", "YES", "-audioFollowSilentMode", "YES", "-rewind.enabled", "YES", "-autoStates.enabled", "YES",
                                "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
         app.launch()
         tap(app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", env["E2E_TITLE"] ?? "Smoke Test")).firstMatch,
