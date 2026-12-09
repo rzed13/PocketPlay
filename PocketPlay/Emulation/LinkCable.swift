@@ -103,6 +103,8 @@ final class LinkCable: ObservableObject {
         closed = true
         players[0].stop()
         players[1].audio.stop()
+        // Both games have stopped: write their battery saves before anything closes.
+        players.forEach { _ = emu_flush_save($0.core) }
         emu_link_destroy(link)
         players[0].linkedRun = nil
         players.forEach { $0.close() }

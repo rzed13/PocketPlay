@@ -37,5 +37,12 @@ final class LinkCableE2E: XCTestCase {
         XCTAssertTrue(app.staticTexts["Player 2"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1.5)
         shot("3-player2")
+        // Home unplugs the cable and goes back to the library.
+        let home = app.descendants(matching: .any)["link.home"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "the Home key")
+        home.tap()
+        XCTAssertTrue(red.waitForExistence(timeout: 10), "back in the library")
+        XCTAssertFalse(app.staticTexts["link.player"].exists)
+        shot("4-home")
     }
 }

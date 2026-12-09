@@ -82,8 +82,20 @@ struct LinkPlayView: View {
                         .frame(width: layout.screen.width, height: layout.screen.height)
                         .offset(x: layout.screen.minX, y: layout.screen.minY)
                         .allowsHitTesting(false)
-                    ControllerSkin(layout: layout, style: SkinStyle(platform: .gba), input: main.input) {
+                    ControllerSkin(layout: layout, style: SkinStyle(platform: .gba), input: main.input, onHome: quit) {
                         showingMenu = true
+                    }
+                    if !layout.home.isEmpty {
+                        // The skin draws Home itself; this names it for VoiceOver and the walk-throughs.
+                        Color.clear
+                            .frame(width: layout.home.width, height: layout.home.height)
+                            .offset(x: layout.home.minX, y: layout.home.minY)
+                            .allowsHitTesting(false)
+                            .accessibilityElement()
+                            .accessibilityLabel("Home")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("link.home")
+                            .accessibilityAction { quit() }
                     }
                     let small = CGSize(width: layout.screen.width * 0.34, height: layout.screen.width * 0.34 * 2 / 3)
                     Button { switchPlayers() } label: {
@@ -128,7 +140,7 @@ struct LinkPlayView: View {
         .statusBarHidden()
         .confirmationDialog("Link Cable", isPresented: $showingMenu, titleVisibility: .visible) {
             Button("Switch to Player \(2 - active)") { switchPlayers() }
-            Button("Unplug and Quit", role: .destructive) { quit() }
+            Button("Unplug and Go Home", role: .destructive) { quit() }
             Button("Keep Playing", role: .cancel) {}
         }
         .onAppear(perform: start)
@@ -169,9 +181,13 @@ struct LinkPlayView: View {
         controllers.retarget(to: cable.players[active].input)
     }
 
-    /// Closes both games, writing their saves. (Dropping the view closes them too.)
+    /// Home: unplugs the cable and closes both games, writing their saves. No
+    /// resume point is kept: a game stopped mid-link would wake up alone, still
+    /// waiting for the other one.
     private func quit() {
-        cable?.close()
+        guard let cable else { return dismiss() }
+        cable.close()
+        self.cable = nil
         dismiss()
     }
 }
