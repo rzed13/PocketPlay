@@ -21,6 +21,8 @@ struct LibraryView: View {
     /// Dropped saves the player put off choosing for until next launch.
     @State private var postponedImports: Set<String> = []
     private var nextImport: SaveImport? { library.pendingSaveImports.first { !postponedImports.contains($0.id) } }
+    /// Shown for a few seconds over a game started with no network.
+    @State private var showOfflineNote = false
     /// The cloud couldn't be checked before a game started: why, and the game.
     @State private var prepareWarning: (game: Game, message: String)?
     @State private var renaming: Game?
@@ -144,7 +146,7 @@ struct LibraryView: View {
             } message: { failed in
                 Text(failed.message + " It's still marked Conflicted, so you can choose again later.")
             }
-            .alert("Save not checked", isPresented: Binding(get: { prepareWarning != nil },
+            .alert("Couldn't reach the cloud", isPresented: Binding(get: { prepareWarning != nil },
                                                             set: { if !$0 { prepareWarning = nil } }),
                    presenting: prepareWarning) { warning in
                 Button("Play") { playing = warning.game }
@@ -173,6 +175,22 @@ struct LibraryView: View {
                 GameView(game: game)
                     .environmentObject(library)
                     .environmentObject(running)
+                    .overlay(alignment: .top) {
+                        if showOfflineNote {
+                            Label("Offline, will sync later", systemImage: "icloud.slash")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(.regularMaterial, in: Capsule())
+                                .padding(.top, 12)
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
+                                .task {
+                                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                    withAnimation(.easeOut(duration: 0.6)) { showOfflineNote = false }
+                                }
+                        }
+                    }
             }
         }
     }
@@ -220,12 +238,13 @@ struct LibraryView: View {
             return
         }
         Task {
-            let warning = await sync.prepare(game, library: library)
+            let outcome = await sync.prepare(game, library: library)
             if sync.conflict(for: game, in: library) != nil {
                 choosingCopy = game
-            } else if let warning {
-                prepareWarning = (game, warning)
+            } else if case .warning(let message) = outcome {
+                prepareWarning = (game, message)
             } else {
+                showOfflineNote = outcome == .offline
                 playing = game
             }
         }

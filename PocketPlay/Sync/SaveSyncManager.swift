@@ -260,10 +260,12 @@ final class SaveSyncManager: ObservableObject {
 
     /// Before a game starts: brings in its save and states if the cloud has
     /// newer ones, so a game never starts on an old or blank save that then gets
-    /// sent. Returns a warning when the cloud couldn't be checked.
-    func prepare(_ game: Game, library: GameLibrary) async -> String? {
+    /// sent. With no network at all it starts straight away (sync catches up
+    /// later); with a network but no answer from the cloud, the player is asked.
+    func prepare(_ game: Game, library: GameLibrary) async -> StartCheck.Outcome {
         guard service != .off, problem(with: service) == nil, let sha1 = game.sha1,
-              let engine = engine(library: library) else { return nil }
+              let engine = engine(library: library) else { return .ready }
+        if network.isOffline { return .offline }
         isPreparing = true
         defer { isPreparing = false }
         // A sync already running brings it in anyway.
@@ -271,35 +273,12 @@ final class SaveSyncManager: ObservableObject {
         while isSyncing || isResolving {
             try? await Task.sleep(nanoseconds: 200_000_000)
             waited += 1
-            if waited > 75 { return "Sync is still running, so this game starts with the save on this iPhone." }
+            if waited > 50 { return .warning("Sync is still running. Play the copy on this iPhone?") }
         }
-        let outcome = await Self.withTimeout(seconds: 15) { try await engine.run(only: [sha1]) }
+        let outcome = await StartCheck.run(offline: network.isOffline) { try await engine.run(only: [sha1]) }
         reloadConflicts()
         library.refreshFilesFolder()
-        switch outcome {
-        case .some(.success(let report)):
-            if !report.failed.isEmpty { return "Couldn't get the cloud's save: \(report.failed[0].1). Playing the copy on this iPhone." }
-            return nil
-        case .some(.failure(let error)):
-            return "Couldn't check the cloud for a newer save (\(error.localizedDescription)). Playing the copy on this iPhone."
-        case .none:
-            return "The cloud didn't answer in time, so this game starts with the save on this iPhone."
-        }
-    }
-
-    private static func withTimeout<T>(seconds: UInt64, _ work: @escaping () async throws -> T) async -> Result<T, Error>? {
-        await withTaskGroup(of: Result<T, Error>?.self) { group in
-            group.addTask {
-                do { return .success(try await work()) } catch { return .failure(error) }
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        return outcome
     }
 
     /// Keeps one copy of everything for a conflicted game: this device's, or
@@ -448,6 +427,7 @@ final class NetworkWatcher {
     private let monitor = NWPathMonitor()
     private let lock = NSLock()
     private var expensiveOrConstrained = false
+    private var unsatisfied = false
     private var known = false
 
     init() {
@@ -455,6 +435,7 @@ final class NetworkWatcher {
             guard let self else { return }
             self.lock.withLock {
                 self.expensiveOrConstrained = path.isExpensive || path.isConstrained
+                self.unsatisfied = path.status == .unsatisfied
                 self.known = true
             }
         }
@@ -465,4 +446,58 @@ final class NetworkWatcher {
 
     /// Until the first answer comes in, assumed to be.
     var isExpensiveOrConstrained: Bool { lock.withLock { !known || expensiveOrConstrained } }
+
+    /// No network at all (Airplane Mode, no Wi-Fi or mobile data). Unknown counts as online.
+    var isOffline: Bool { lock.withLock { known && unsatisfied } }
+}
+
+/// What happens before a game starts with sync on.
+enum StartCheck {
+    enum Outcome: Equatable {
+        /// Checked (and fetched if newer): play.
+        case ready
+        /// No network: play this device's save; it's sent when there's a connection.
+        case offline
+        /// A network, but the cloud failed or didn't answer: ask before playing.
+        case warning(String)
+    }
+
+    /// How long the cloud gets to answer before the player is asked.
+    static let timeout: Double = 5
+
+    /// Runs the check, giving up after `timeout` seconds without waiting for it to stop.
+    static func run(offline: Bool, timeout: Double = timeout,
+                    _ check: @escaping () async throws -> SyncReport) async -> Outcome {
+        if offline { return .offline }
+        let result: Result<SyncReport, Error>? = await withCheckedContinuation { continuation in
+            let gate = OnceGate()
+            Task {
+                let result: Result<SyncReport, Error>
+                do { result = .success(try await check()) } catch { result = .failure(error) }
+                if gate.open() { continuation.resume(returning: result) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                if gate.open() { continuation.resume(returning: nil) }
+            }
+        }
+        switch result {
+        case .some(.success(let report)):
+            if let failure = report.failed.first {
+                return .warning("Couldn't get the cloud's save: \(failure.1). Play the copy on this iPhone?")
+            }
+            return .ready
+        case .some(.failure(let error)):
+            return .warning("Couldn't check the cloud for a newer save (\(error.localizedDescription)). Play the copy on this iPhone?")
+        case .none:
+            return .warning("The cloud didn't answer in time. Play the copy on this iPhone?")
+        }
+    }
+}
+
+/// Lets exactly one of several racers through.
+private final class OnceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    func open() -> Bool { lock.withLock { defer { opened = true }; return !opened } }
 }
