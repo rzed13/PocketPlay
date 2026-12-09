@@ -65,6 +65,7 @@ final class SaveSyncManager: ObservableObject {
         service = chosen
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? UIDevice.current.name
         googleSignedIn = google.isSignedIn
+        adoptOldStateFiles()
         loadSyncHistory()
         refreshAvailability()
         conflicts = savedConflicts()
@@ -78,16 +79,45 @@ final class SaveSyncManager: ObservableObject {
         }
     }
 
-    /// Where the engine keeps what each service last agreed with this device.
-    /// "v3": one versioned record per game. "v2" synced files one by one.
-    private func stateURL(for service: Service, version: Int = 3) -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent("Save Sync/\(service.rawValue)-v\(version).json")
+    private let stateFiles = SyncStateFiles(folder: SyncStateFiles.defaultFolder)
+
+    /// The account signed in to a service, as a short name for its state file.
+    private func accountKey(for service: Service) -> String? {
+        switch service {
+        case .off: return nil
+        case .iCloud: return ICloudDriveProvider.accountKey()
+        case .googleDrive: return google.isSignedIn ? google.accountEmail.map { SyncStateFiles.accountKey($0.lowercased()) } : nil
+        }
+    }
+
+    /// Where the engine keeps what the service's signed-in account last agreed
+    /// with this device; nil when no account is known.
+    private func stateURL(for service: Service, version: Int = 3) -> URL? {
+        guard let account = accountKey(for: service) else { return nil }
+        return stateFiles.url(service: service.rawValue, account: account, version: version)
+    }
+
+    private static func adoptedKey(_ service: Service) -> String { "saveSyncStatePerAccount.\(service.rawValue)" }
+
+    /// Once: state files from before they were kept per account go to the
+    /// account signed in now. If none is, they're left unused, as nobody can
+    /// tell whose they were.
+    private func adoptOldStateFiles() {
+        let defaults = UserDefaults.standard
+        for service in [Service.iCloud, .googleDrive] where !defaults.bool(forKey: Self.adoptedKey(service)) {
+            if let account = accountKey(for: service) {
+                stateFiles.adoptUnkeyedFiles(service: service.rawValue, account: account)
+                defaults.set(true, forKey: Self.adoptedKey(service))
+            } else if service == .iCloud || !google.isSignedIn {
+                defaults.set(true, forKey: Self.adoptedKey(service))
+            }
+            // Signed in to Google but the address isn't known yet: decided once it is.
+        }
     }
 
     private func savedConflicts() -> [RecordConflict] {
-        guard service != .off else { return [] }
-        return SyncState.load(from: stateURL(for: service)).conflicts.values.sorted { $0.game < $1.game }
+        guard let url = stateURL(for: service) else { return [] }
+        return SyncState.load(from: url).conflicts.values.sorted { $0.game < $1.game }
     }
 
     /// The name records are sent under: the one set in Save Sync, or the device's.
@@ -97,10 +127,10 @@ final class SaveSyncManager: ObservableObject {
     }
 
     private func engine(library: GameLibrary) -> SaveSyncEngine? {
-        guard let provider else { return nil }
+        guard let provider, let state = stateURL(for: service) else { return nil }
         var engine = SaveSyncEngine(catalog: LibraryCatalog(library: library),
                                     backupsFolder: library.savesFolder.appendingPathComponent("Sync Backups", isDirectory: true),
-                                    stateURL: stateURL(for: service), provider: provider,
+                                    stateURL: state, provider: provider,
                                     deviceName: effectiveDeviceName)
         engine.legacyStateURL = stateURL(for: service, version: 2)
         return engine
@@ -155,11 +185,17 @@ final class SaveSyncManager: ObservableObject {
             lastMessage = error.localizedDescription
         }
         googleSignedIn = google.isSignedIn
+        adoptOldStateFiles()
+        conflicts = savedConflicts()
     }
 
+    /// Forgets the account here, including what this device remembered of it
+    /// (that stays on disk for if it signs in again).
     func signOutOfGoogle() {
         google.signOut()
         googleSignedIn = false
+        conflicts = savedConflicts()
+        lastMessage = nil
     }
 
     /// Set when a sync is asked for while one is running, so it runs once more after.
@@ -187,7 +223,18 @@ final class SaveSyncManager: ObservableObject {
     }
 
     private func runOnce(library: GameLibrary, running: RunningGame) async {
-        guard let engine = engine(library: library) else { return }
+        if service == .googleDrive && google.accountEmail == nil {
+            // Signed in, but which account wasn't found out then.
+            await google.fetchAccountEmail()
+            adoptOldStateFiles()
+        }
+        guard let engine = engine(library: library) else {
+            if provider != nil {
+                lastMessage = "Sync failed: couldn't tell which account is signed in. Try again in a moment."
+                lastFailure = lastMessage
+            }
+            return
+        }
         // Put the open game's latest in-game save on disk so it can be sent.
         await running.flushSave()
         do {

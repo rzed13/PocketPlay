@@ -30,16 +30,18 @@ In Xcode, pick your team under Signing & Capabilities, choose a simulator or
 your iPhone, and press Run. Then tap **+** and import a `.gb`, `.gbc`, `.gba`, `.sfc`, `.smc`, `.nds`, `.3ds`, `.cci`, `.cxi`, `.cia` or `.3dsx`
 file you own (put it in iCloud Drive or On My iPhone first).
 
-Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
-`project.yml`, and the `com.example.pocketplay.*` type IDs in `Info.plist` and
-`Game.swift`.
+The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
+`project.yml`; to build under your own team, change `DEVELOPMENT_TEAM`,
+`bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` there, and the game file type IDs in
+`Info.plist` and `Game.swift` to match.
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
-| `EmuCore/` | C API over mGBA (load a game, run a frame, video, audio, save states) and our own audio resampler |
-| `PocketPlay/Library/` | Imported games, stored in Application Support |
+| `EmuCore/` | C API over the cores (load a game, run a frame, video, audio, save states) and our own audio resampler |
+| `PocketPlay/Library/` | Imported games (in the Files app's PocketPlay folder), their states and box art |
+| `PocketPlay/Sync/` | Save sync through iCloud Drive or Google Drive |
 | `PocketPlay/Emulation/` | Frame loop thread, audio output, save-state slots |
 | `PocketPlay/Input/` | Pressed-button state, game controllers and keyboards |
 | `PocketPlay/Views/` | Library, game screen, touch controls, save states, acknowledgements |
@@ -51,6 +53,7 @@ Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
 | `EmuCore/nds/` | Our melonDS frontend: generated firmware, files, threads and Wi-Fi |
 | `Vendor/azahar/` | Azahar's release source, patched by `scripts/patches/azahar-2127.1.patch` (fetched by `setup.sh`, not committed) |
 | `EmuCore/n3ds/` | Our Azahar frontend: frames, sound, buttons, circle pad, touch, saves and states |
+| `ds-wfc-servers.json` | The DS online servers offered in Settings; the app fetches it from this repository once a day (it has the same list built in) |
 
 ## What works in this first version
 
@@ -61,16 +64,19 @@ Before shipping, change `bundleIdPrefix` and `PRODUCT_BUNDLE_IDENTIFIER` in
 - 3DS through Azahar's FastInterp interpreter and its Vulkan renderer (on Metal through MoltenVK), with a circle pad on the touch controls. No console keys or system files are included, so only games that aren't encrypted open; this core is demanding, and many games run below full speed on today's iPhones
 - Battery saves, written by the core next to each game
 - 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background
-- Touch controls laid out for portrait and landscape, with haptics; L/R only for GBA games
+- Touch controls laid out for portrait and landscape, with haptics; L/R for GBA, SNES, DS and 3DS games
 - MFi, Xbox and PlayStation controllers and hardware keyboards (touch controls hide when a controller is connected)
 - Fast forward (3x), mute, restart
+- Box art found from each game's checksum, header or title
+- Save sync through iCloud Drive or Google Drive: each game's battery save, resume point and save states travel together, and a game changed on two devices waits for you to choose
+- DS online play through community-run servers (Wiimmfi, WiiLink WFC, AltWFC or an address you enter)
 - Acknowledgements screen with the mGBA credit, MPL 2.0 text and a link to the exact source version
 
 ## App Store rules this follows (Guideline 4.7)
 
 - No games, BIOS or system files are included; users bring their own.
 - No JIT or downloaded code. The cores run as interpreters (bsnes uses static, pre-compiled co-routines; melonDS and Azahar are built without their JITs), which is fine on iPhone.
-- No Nintendo names or artwork in the app's name, icon or screenshots. Platform labels in the library use "GB", "GBC" and "GBA".
+- No Nintendo names or artwork in the app's name, icon or screenshots. Platform labels in the library use "GB", "GBC", "GBA", "SNES", "DS" and "3DS".
 
 ## Licences
 

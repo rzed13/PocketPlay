@@ -26,6 +26,10 @@ struct PocketPlayApp: App {
                 .environmentObject(sync)
                 // Games opened from the Files app or shared from other apps.
                 .onOpenURL { url in if url.isFileURL { library.importFiles([url]) } }
+                .task {
+                    // Keep the DS online servers' addresses current (at most once a day).
+                    if library.games.contains(where: { $0.platform == .nds }) { await DSOnline.refreshList() }
+                }
                 .onAppear {
                     // Leaving a game (Home or close) sends what was just saved.
                     running.onLeftGame = { [weak library, weak running, weak sync] in
