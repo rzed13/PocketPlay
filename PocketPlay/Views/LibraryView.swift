@@ -21,6 +21,9 @@ struct LibraryView: View {
     /// Dropped saves the player put off choosing for until next launch.
     @State private var postponedImports: Set<String> = []
     private var nextImport: SaveImport? { library.pendingSaveImports.first { !postponedImports.contains($0.id) } }
+    /// Saves matching no game that the player put off assigning until next launch.
+    @State private var postponedUnmatched: Set<URL> = []
+    private var nextUnmatched: URL? { library.unmatchedSaves.first { !postponedUnmatched.contains($0) } }
     /// A game with no save here, waiting for the cloud's before it starts.
     @State private var waitingForSave: Game?
     @State private var showSaveWait = false
@@ -166,6 +169,35 @@ struct LibraryView: View {
                 Button("Decide Later", role: .cancel) { postponedImports.insert(pending.id) }
             } message: { pending in
                 Text("\(pending.droppedName) was added in the Files app, and \(pending.title) already has a different save. The one you don't use is kept in Saves > Sync Backups.")
+            }
+            .sheet(isPresented: Binding(get: { nextUnmatched != nil && playing == nil && nextImport == nil },
+                                        set: { if !$0, let url = nextUnmatched { postponedUnmatched.insert(url) } })) {
+                if let url = nextUnmatched {
+                    NavigationStack {
+                        List {
+                            Section {
+                                ForEach(library.games.filter { $0.sha1 != nil }.sorted { $0.title < $1.title }) { game in
+                                    Button(game.title) {
+                                        postponedUnmatched.insert(url)
+                                        library.assignSave(url, to: game)
+                                    }
+                                }
+                            } header: {
+                                Text("\(url.lastPathComponent) was added in the Files app, and its name doesn't match a game. Which game is it for?")
+                                    .textCase(nil)
+                            } footer: {
+                                Text("If the game already has a different save, you'll choose which to keep; the other goes to Saves > Sync Backups.")
+                            }
+                        }
+                        .navigationTitle("Save Added")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Not Now") { postponedUnmatched.insert(url) }
+                            }
+                        }
+                    }
+                }
             }
             .overlay {
                 if showSaveWait, let game = waitingForSave {

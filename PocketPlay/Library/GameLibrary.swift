@@ -36,6 +36,8 @@ final class GameLibrary: ObservableObject {
     /// Saves dropped into the Files app for games that already have a different
     /// save: waiting for the player to pick one.
     @Published var pendingSaveImports: [SaveImport] = []
+    /// Saves dropped in the Files app that match no game by name: the library asks which game each is for.
+    @Published var unmatchedSaves: [URL] = []
     /// Decoded covers kept in memory, so the library never blinks while
     /// images are re-read from disk when it redraws.
     private var artworkCache: [UUID: UIImage] = [:]

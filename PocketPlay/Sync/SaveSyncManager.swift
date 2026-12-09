@@ -21,12 +21,19 @@ struct GameConflict: Identifiable, Equatable {
 final class SaveSyncManager: ObservableObject {
     enum Service: String, CaseIterable, Identifiable {
         case off, iCloud, googleDrive
+        #if DEBUG
+        /// A folder on the Mac that several simulators share (debug builds only).
+        case sharedFolder
+        #endif
         var id: String { rawValue }
         var title: String {
             switch self {
             case .off: return "Off"
             case .iCloud: return "iCloud Drive"
             case .googleDrive: return "Google Drive"
+            #if DEBUG
+            case .sharedFolder: return "Shared Folder (Test)"
+            #endif
             }
         }
     }
@@ -63,6 +70,9 @@ final class SaveSyncManager: ObservableObject {
     static let deviceNameKey = "sync.deviceName"
 
     let google = GoogleDriveProvider()
+    #if DEBUG
+    let sharedFolder = SharedFolderCloud()
+    #endif
     let iCloud = ICloudDriveProvider()
 
     /// Games themselves are copied between this person's devices. Off until turned on.
@@ -111,6 +121,9 @@ final class SaveSyncManager: ObservableObject {
         case .off: return nil
         case .iCloud: return iCloud
         case .googleDrive: return google
+        #if DEBUG
+        case .sharedFolder: return sharedFolder
+        #endif
         }
     }
 
@@ -122,6 +135,9 @@ final class SaveSyncManager: ObservableObject {
         case .off: return nil
         case .iCloud: return ICloudDriveProvider.accountKey()
         case .googleDrive: return google.isSignedIn ? google.accountEmail.map { SyncStateFiles.accountKey($0.lowercased()) } : nil
+        #if DEBUG
+        case .sharedFolder: return "shared-folder"
+        #endif
         }
     }
 
@@ -196,6 +212,10 @@ final class SaveSyncManager: ObservableObject {
         case .googleDrive:
             if !GoogleDriveConfig.isConfigured { return "Not configured in this build yet." }
             return googleSignedIn ? nil : "Sign in to Google to start syncing."
+        #if DEBUG
+        case .sharedFolder:
+            return SharedFolderCloud.folderPath == nil ? "Launch with -sync.sharedFolderPath <folder>." : nil
+        #endif
         }
     }
 
@@ -430,6 +450,9 @@ final class SaveSyncManager: ObservableObject {
         case .off: return 0
         case .iCloud: old = ICloudDriveProvider(subfolder: "Saves")
         case .googleDrive: old = GoogleDriveProvider(rootName: GoogleDriveConfig.oldSavesFolderName)
+        #if DEBUG
+        case .sharedFolder: return 0
+        #endif
         }
         let files = try await old.listAll()
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("PocketPlay Old Saves \(UUID().uuidString)")
@@ -510,7 +533,12 @@ final class NetworkWatcher {
     var isExpensiveOrConstrained: Bool { lock.withLock { !known || expensiveOrConstrained } }
 
     /// No network at all (Airplane Mode, no Wi-Fi or mobile data). Unknown counts as online.
-    var isOffline: Bool { lock.withLock { known && unsatisfied } }
+    var isOffline: Bool {
+        #if DEBUG
+        if SharedFolderCloud.isOffline { return true }
+        #endif
+        return lock.withLock { known && unsatisfied }
+    }
 }
 
 /// What happens before a game starts with sync on.

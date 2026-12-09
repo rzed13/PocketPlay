@@ -170,7 +170,7 @@ extension GameLibrary {
             guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
             for case let url as URL in walker {
                 if url.standardizedFileURL.path.hasPrefix(backups) { walker.skipDescendants(); continue }
-                guard url.pathExtension.lowercased() == "sav", let inode = Self.inode(url), !ours.contains(inode),
+                guard Self.saveExtensions.contains(url.pathExtension.lowercased()), let inode = Self.inode(url), !ours.contains(inode),
                       filesState.links[relative(url)] != inode else { continue }
                 found.append(url)
             }
@@ -178,11 +178,20 @@ extension GameLibrary {
         return found.sorted { $0.path < $1.path }
     }
 
+    /// Battery saves as PocketPlay, Delta, mGBA and melonDS (.sav) and RetroArch (.srm) write them.
+    nonisolated static let saveExtensions: Set<String> = ["sav", "srm"]
+
     private func importDroppedSaves() {
+        var unmatched: [URL] = []
         for url in droppedSaves() {
-            guard let game = matchingGame(for: url) else { continue }
+            guard let game = matchingGame(for: url) else {
+                unmatched.append(url)
+                continue
+            }
             try? importSave(url, into: game, move: true)
         }
+        // Never left lying unnoticed: the library asks which game each is for.
+        if unmatchedSaves != unmatched { unmatchedSaves = unmatched }
     }
 
     /// "Pokemon Red 2", "Pokemon Red (2)" and "Pokemon Red [1a2b3c4d]" are all "pokemon red".
@@ -192,6 +201,18 @@ extension GameLibrary {
             if let range = result.range(of: pattern, options: .regularExpression) { result.removeSubrange(range) }
         }
         return result.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Looser still: "Pokémon - Platinum Version (USA) [!]" is "pokemonplatinumversion".
+    /// Tags in brackets, accents, case, spaces and punctuation don't count.
+    nonisolated static func looseName(_ name: String) -> String {
+        var result = normalizedName(name)
+        while let range = result.range(of: #"\s*[\(\[][^\)\]]*[\)\]]\s*$"#, options: .regularExpression) {
+            result.removeSubrange(range)
+        }
+        result = result.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+        let kept = result.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+        return normalizedName(String(String.UnicodeScalarView(kept)))
     }
 
     /// The one game a dropped save is named after (its own name, or the folder
@@ -209,7 +230,20 @@ extension GameLibrary {
             }
             if matches.count == 1 { return matches[0] }
         }
+        // Then loosely: region tags, accents and punctuation aside. Still exactly one game.
+        for name in names.map(Self.looseName) where !name.isEmpty {
+            let matches = games.filter {
+                $0.sha1 != nil && (Self.looseName(baseName($0)) == name || Self.looseName($0.title) == name)
+            }
+            if matches.count == 1 { return matches[0] }
+        }
         return nil
+    }
+
+    /// A dropped save the player said is for `game`.
+    func assignSave(_ url: URL, to game: Game) {
+        try? importSave(url, into: game, move: true)
+        refreshFilesFolder()
     }
 
     /// A save picked with Import: matched to its game by name.

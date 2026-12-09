@@ -178,4 +178,36 @@ final class NamingTests: XCTestCase {
         _ = try await tablet.sync(cloud)
         XCTAssertEqual(tablet.save(of: theirs), [5, 5])
     }
+
+    // MARK: Saves added in the Files app
+
+    func testSaveNamedLooselyIsStillMatched() throws {
+        let phone = device("Phone")
+        let game = try phone.addGame("Pokemon Platinum.gb", title: "PLAT")
+        try Data([8, 8]).write(to: phone.library.savesFolder.appendingPathComponent("Pokémon - Platinum (USA) [!].SAV"))
+        phone.library.refreshFilesFolder()
+        XCTAssertEqual(phone.save(of: game), [8, 8])
+        XCTAssertTrue(phone.library.unmatchedSaves.isEmpty)
+    }
+
+    func testRetroArchSaveIsMatched() throws {
+        let phone = device("Phone")
+        let game = try phone.addGame("Quest.gb", title: "QUEST")
+        try Data([6]).write(to: phone.library.savesFolder.appendingPathComponent("quest.srm"))
+        phone.library.refreshFilesFolder()
+        XCTAssertEqual(phone.save(of: game), [6])
+    }
+
+    func testSaveMatchingNoGameIsAskedAbout() throws {
+        let phone = device("Phone")
+        let game = try phone.addGame("Quest.gb", title: "QUEST")
+        let dropped = phone.library.savesFolder.appendingPathComponent("My Old Save.sav")
+        try Data([4, 2]).write(to: dropped)
+        phone.library.refreshFilesFolder()
+        XCTAssertNil(phone.save(of: game), "not guessed")
+        XCTAssertEqual(phone.library.unmatchedSaves.map(\.lastPathComponent), ["My Old Save.sav"])
+        phone.library.assignSave(phone.library.unmatchedSaves[0], to: game)
+        XCTAssertEqual(phone.save(of: game), [4, 2])
+        XCTAssertTrue(phone.library.unmatchedSaves.isEmpty)
+    }
 }
