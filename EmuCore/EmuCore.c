@@ -142,6 +142,8 @@ void emu_set_3ds_options(const char *user_dir) {
     n3ds_user_dir = user_dir ? strdup(user_dir) : NULL;
 }
 
+void emu_set_3ds_resolution(unsigned factor) { n3ds_set_resolution(factor); }
+
 void emu_touch(EmuCore *emu, int x, int y) {
     if (emu->nds) nds_touch(emu->nds, x, y);
     if (emu->n3ds) n3ds_touch(emu->n3ds, x, y);
@@ -461,7 +463,7 @@ void emu_game_title(const EmuCore *emu, char *out, size_t out_len) {
 void emu_video_size(const EmuCore *emu, unsigned *width, unsigned *height) {
     if (emu->snes) { snes_video_size(emu->snes, width, height); return; }
     if (emu->nds) { *width = NDSScreenWidth; *height = 2 * NDSScreenHeight; return; }
-    if (emu->n3ds) { *width = N3DSFrameWidth; *height = N3DSFrameHeight; return; }
+    if (emu->n3ds) { n3ds_video_size(emu->n3ds, width, height); return; }
     if (emu->sb) { sb_video_size(emu->sb, width, height); return; }
     *width = emu->width;
     *height = emu->height;
@@ -478,7 +480,7 @@ const uint32_t *emu_framebuffer(const EmuCore *emu) {
 size_t emu_video_stride(const EmuCore *emu) {
     if (emu->snes) return snes_video_stride(emu->snes);
     if (emu->nds) return NDSScreenWidth;
-    if (emu->n3ds) return N3DSFrameWidth;
+    if (emu->n3ds) { unsigned w = 0, h = 0; n3ds_video_size(emu->n3ds, &w, &h); return w; }
     if (emu->sb) return sb_video_stride(emu->sb);
     return MAX_WIDTH;
 }

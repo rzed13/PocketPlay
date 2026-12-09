@@ -20,7 +20,10 @@ struct ScreenParams {
     int lcdGrid;         // 1 = draw gaps between game pixels
     int correction;      // 0 none, 1 colour handheld LCD, 2 advance handheld LCD
     float ghosting;      // share of the previous frame mixed in (LCD response)
-    float padding;
+    int smooth;          // 1 = blend between game pixels instead of keeping them square
+    int scanlines;       // 1 = dark lines between the picture's rows, as on a CRT
+    float pad0;
+    float2 pad1;
     float4 uvRect;       // the part of the frame drawn: origin, size (0...1)
 };
 
@@ -58,10 +61,19 @@ fragment float4 screen_fragment(ScreenVertexOut in [[stage_in]],
                                 texture2d<float> previous [[texture(1)]],
                                 constant ScreenParams &p [[buffer(0)]]) {
     constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
     float2 uv = p.uvRect.xy + in.uv * p.uvRect.zw;
-    float3 c = current.sample(nearest, uv).rgb;
-    if (p.ghosting > 0) {
-        c = mix(c, previous.sample(nearest, uv).rgb, p.ghosting);
+    float3 c;
+    if (p.smooth != 0) {
+        // Blended, but never with the other piece of the frame (the DS's other screen).
+        float2 half_texel = 0.5 / p.sourceSize;
+        float2 lo = p.uvRect.xy + half_texel, hi = p.uvRect.xy + p.uvRect.zw - half_texel;
+        float2 suv = clamp(uv, lo, hi);
+        c = current.sample(linear, suv).rgb;
+        if (p.ghosting > 0) c = mix(c, previous.sample(linear, suv).rgb, p.ghosting);
+    } else {
+        c = current.sample(nearest, uv).rgb;
+        if (p.ghosting > 0) c = mix(c, previous.sample(nearest, uv).rgb, p.ghosting);
     }
     if (p.correction == 1) {
         c = correct_color_handheld(c);
@@ -86,6 +98,13 @@ fragment float4 screen_fragment(ScreenVertexOut in [[stage_in]],
             c *= mask * 1.06;
         }
         c *= grid;
+    }
+    if (p.scanlines != 0) {
+        float rows = p.outputSize.y / p.sourceSize.y;   // screen pixels per game row
+        float fy = fract(uv.y * p.sourceSize.y);
+        // The lower part of each row darkened, softly, fading out when rows are too thin to show it.
+        float line = 1.0 - 0.45 * smoothstep(0.5, 0.8, fy) * (1.0 - smoothstep(0.92, 1.0, fy) * 0.5);
+        c *= mix(1.0, line, saturate((rows - 1.5) / 1.5));
     }
     return float4(saturate(c), 1.0);
 }

@@ -104,4 +104,81 @@ final class ScreenRendererTests: XCTestCase {
             XCTAssertTrue(pixel(out, x: 8, y: y, width: 10) == (0, 0, 255), "touch screen on the right at row \(y)")
         }
     }
+
+    // MARK: Each console's own display settings
+
+    private func render(_ renderer: ScreenRenderer, options: DisplayOptions, _ platform: GamePlatform,
+                        width: Int, height: Int, parts: [ScreenPart] = []) throws -> [UInt8] {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: renderer.pixelFormat, width: width * 10, height: height * 10, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .shared
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: descriptor))
+        renderer.render(into: target, options: options, platform: platform, parts: parts)
+        var out = [UInt8](repeating: 0, count: target.width * target.height * 4)
+        target.getBytes(&out, bytesPerRow: target.width * 4,
+                        from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0)
+        return out
+    }
+
+    func testSmoothScalingBlendsWhereSharpKeepsPixelsSquare() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        renderer.upload(frame([(255, 0, 0), (0, 0, 255)], width: 2, height: 1))
+        let sharp = try render(renderer, options: .plain, .snes, width: 2, height: 1)
+        let smooth = try render(renderer, options: DisplayOptions(smooth: true), .snes, width: 2, height: 1)
+        XCTAssertTrue(pixel(sharp, x: 9, y: 5, width: 20) == (255, 0, 0), "sharp: the red pixel stays red to its edge")
+        let edge = pixel(smooth, x: 9, y: 5, width: 20)
+        XCTAssertGreaterThan(edge.b, 60, "smooth: blue blended in at the edge")
+        XCTAssertGreaterThan(edge.r, 60)
+    }
+
+    /// Smoothing the DS's two screens never blends one into the other.
+    func testSmoothDSScreensDontBleedIntoEachOther() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        renderer.upload(frame([(255, 0, 0), (0, 0, 255)], width: 1, height: 2))
+        let parts = [ScreenPart(source: CGRect(x: 0, y: 0, width: 1, height: 0.5), frame: CGRect(x: 0, y: 0, width: 10, height: 10)),
+                     ScreenPart(source: CGRect(x: 0, y: 0.5, width: 1, height: 0.5), frame: CGRect(x: 0, y: 10, width: 10, height: 10))]
+        let out = try render(renderer, options: DisplayOptions(smooth: true), .nds, width: 1, height: 2, parts: parts)
+        XCTAssertTrue(pixel(out, x: 5, y: 9, width: 10) == (255, 0, 0), "top screen's bottom row stays red")
+        XCTAssertTrue(pixel(out, x: 5, y: 10, width: 10) == (0, 0, 255), "touch screen's top row stays blue")
+    }
+
+    func testScanlinesDarkenBetweenRows() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        renderer.upload(frame([(200, 200, 200)], width: 1, height: 1))
+        let out = try render(renderer, options: DisplayOptions(scanlines: true), .snes, width: 1, height: 1)
+        let top = pixel(out, x: 5, y: 2, width: 10), low = pixel(out, x: 5, y: 8, width: 10)
+        XCTAssertGreaterThan(top.g, 190, "the row itself is left bright")
+        XCTAssertLessThan(low.g, top.g - 40, "the gap below it is dark")
+    }
+
+    /// Every console's settings read on their own, and the defaults leave each picture as it was.
+    func testEachConsoleHasItsOwnDisplaySettings() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "display-\(UUID().uuidString)"))
+        for platform in GamePlatform.allCases {
+            XCTAssertEqual(DisplayOptions.current(for: platform, defaults: defaults), .plain, "\(platform) plain by default")
+        }
+        XCTAssertEqual(DisplaySettings.aspect(for: .snes, defaults: defaults), 8.0 / 7.0)
+        XCTAssertEqual(DisplaySettings.resolution(defaults), 1)
+
+        defaults.set(ScreenFilter.lcdGridAndColor.rawValue, forKey: ScreenFilter.key)
+        defaults.set(true, forKey: DisplaySettings.snesScanlines)
+        defaults.set(SNESAspect.tv.rawValue, forKey: DisplaySettings.snesAspect)
+        defaults.set(true, forKey: DisplaySettings.ndsLCDGrid)
+        defaults.set(DisplayScaling.smooth.rawValue, forKey: DisplaySettings.n3dsScaling)
+        defaults.set(3, forKey: DisplaySettings.n3dsResolution)
+
+        for platform in [GamePlatform.gb, .gbc, .gba] {
+            let o = DisplayOptions.current(for: platform, defaults: defaults)
+            XCTAssertTrue(o.lcdGrid && o.colorCorrection && !o.scanlines && !o.smooth, "\(platform)")
+        }
+        XCTAssertEqual(DisplayOptions.current(for: .snes, defaults: defaults), DisplayOptions(scanlines: true))
+        XCTAssertEqual(DisplayOptions.current(for: .nds, defaults: defaults), DisplayOptions(lcdGrid: true))
+        XCTAssertEqual(DisplayOptions.current(for: .n3ds, defaults: defaults), DisplayOptions(smooth: true))
+        XCTAssertEqual(DisplaySettings.aspect(for: .snes, defaults: defaults), 4.0 / 3.0)
+        XCTAssertEqual(DisplaySettings.aspect(for: .gba, defaults: defaults), 3.0 / 2.0, "4:3 is the SNES's alone")
+        XCTAssertEqual(DisplaySettings.resolution(defaults), 3)
+        defaults.set(7, forKey: DisplaySettings.n3dsResolution)
+        XCTAssertEqual(DisplaySettings.resolution(defaults), 1, "an unknown resolution falls back to the console's")
+    }
 }

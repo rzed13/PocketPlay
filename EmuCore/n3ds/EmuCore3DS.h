@@ -48,6 +48,10 @@ bool n3ds_is_game(const char *path);
 N3DSCore *n3ds_create(const char *rom_path, const char *save_path, const char *user_dir,
                       unsigned sample_rate, char *error, size_t error_len);
 void n3ds_destroy(N3DSCore *core);
+/// Drawing resolution, 1-3 times the console's, for games created after this call.
+void n3ds_set_resolution(unsigned factor);
+/// The frame's size in pixels: 400x480 times the resolution the game was opened with.
+void n3ds_video_size(const N3DSCore *core, unsigned *width, unsigned *height);
 
 void n3ds_game_title(const N3DSCore *core, char *out, size_t out_len);
 /// 400x480, R,G,B,X bytes per pixel.

@@ -11,7 +11,6 @@ struct SettingsView: View {
     @EnvironmentObject private var sync: SaveSyncManager
     @AppStorage(HapticsSetting.key) private var haptics = true
     @AppStorage(ResumeSetting.key) private var resume = true
-    @AppStorage(ScreenFilter.key) private var screenFilter = ScreenFilter.none.rawValue
 
     var body: some View {
         NavigationStack {
@@ -37,11 +36,7 @@ struct SettingsView: View {
                     } label: {
                         LabeledContent("Skins", value: (SkinColor(rawValue: skinColor) ?? .classic).title)
                     }
-                    NavigationLink {
-                        DisplaySettingsView()
-                    } label: {
-                        LabeledContent("Handheld Display", value: (ScreenFilter(rawValue: screenFilter) ?? .none).title)
-                    }
+                    NavigationLink("Display") { DisplaySettingsView() }
                     NavigationLink("Audio") { AudioSettingsView() }
                     NavigationLink("Cores") { CoresView() }
                     NavigationLink("Online Multiplayer") { OnlineMultiplayerView() }
@@ -123,22 +118,73 @@ struct AudioSettingsView: View {
 
 struct DisplaySettingsView: View {
     @AppStorage(ScreenFilter.key) private var filter = ScreenFilter.none.rawValue
+    @AppStorage(DisplaySettings.snesScanlines) private var snesScanlines = false
+    @AppStorage(DisplaySettings.snesScaling) private var snesScaling = DisplayScaling.sharp.rawValue
+    @AppStorage(DisplaySettings.snesAspect) private var snesAspect = SNESAspect.pixelPerfect.rawValue
+    @AppStorage(DisplaySettings.ndsScaling) private var ndsScaling = DisplayScaling.sharp.rawValue
+    @AppStorage(DisplaySettings.ndsLCDGrid) private var ndsGrid = false
+    @AppStorage(DisplaySettings.n3dsScaling) private var n3dsScaling = DisplayScaling.sharp.rawValue
+    @AppStorage(DisplaySettings.n3dsResolution) private var n3dsResolution = 1
 
     var body: some View {
         Form {
             Section {
-                Picker("Handheld Screen Effect", selection: $filter) {
+                Picker("Screen Effect", selection: $filter) {
                     ForEach(ScreenFilter.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
             } header: {
-                Text("Handheld Screen Effects (GB/GBC/GBA)")
+                Text("Game Boy, Game Boy Color & GBA")
             } footer: {
-                Text("For Game Boy, Game Boy Color and GBA games only: the SNES, DS and 3DS are always shown plain. LCD Grid draws the gaps between pixels and a little of the slow fade of those screens. Colour Correction shows colours closer to how the Color and GBA screens looked. Screenshots and save-state pictures always use the plain image.")
+                Text("LCD Grid draws the gaps between pixels and a little of the slow fade of those screens. Colour Correction shows colours closer to how the Color and GBA screens looked.")
+            }
+
+            Section {
+                Toggle("Scanlines", isOn: $snesScanlines)
+                scalingPicker($snesScaling)
+                Picker("Aspect Ratio", selection: $snesAspect) {
+                    ForEach(SNESAspect.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+            } header: {
+                Text("SNES")
+            } footer: {
+                Text("Scanlines darken the gaps between rows, as a CRT TV did. 4:3 stretches the picture to the shape TVs showed it; 8:7 keeps every pixel square.")
+            }
+
+            Section {
+                scalingPicker($ndsScaling)
+                Toggle("LCD Grid", isOn: $ndsGrid)
+            } header: {
+                Text("DS")
+            }
+
+            Section {
+                Picker("Resolution", selection: $n3dsResolution) {
+                    ForEach(DisplaySettings.n3dsResolutions, id: \.self) { factor in
+                        Text(factor == 1 ? "1× (Console)" : "\(factor)×").tag(factor)
+                    }
+                }
+                scalingPicker($n3dsScaling)
+            } header: {
+                Text("3DS")
+            } footer: {
+                Text("Higher resolutions draw 3D games more sharply but cost speed: without a JIT the 3DS already runs near the phone's limit. The resolution applies the next time a game is opened.")
+            }
+
+            Section {
+            } footer: {
+                Text("Sharp keeps game pixels square; Smooth blends them. Each console's settings apply to that console only. Screenshots and save-state pictures always use the plain image.")
             }
         }
-        .navigationTitle("Handheld Display")
+        .navigationTitle("Display")
+    }
+
+    private func scalingPicker(_ selection: Binding<String>) -> some View {
+        Picker("Scaling", selection: selection) {
+            ForEach(DisplayScaling.allCases) { Text($0.title).tag($0.rawValue) }
+        }
+        .pickerStyle(.segmented)
     }
 }
 

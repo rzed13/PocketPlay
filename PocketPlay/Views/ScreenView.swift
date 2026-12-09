@@ -82,7 +82,13 @@ struct ScreenPart: Equatable {
 /// instead of freezing touches and animations.
 final class ScreenUIView: UIView {
     var platform: GamePlatform = .gb {
-        didSet { if oldValue != platform { pipe.set(filter: filter, platform: platform); setNeedsLayout() } }
+        didSet {
+            if oldValue != platform {
+                options = .current(for: platform)
+                pipe.set(options: options, platform: platform)
+                setNeedsLayout()
+            }
+        }
     }
     private var imageSize = CGSize(width: 240, height: 160)
     private let metalLayer = CAMetalLayer()
@@ -91,8 +97,8 @@ final class ScreenUIView: UIView {
     private let pipe: ScreenPipe
     private var usingFallback = false
     private var lastFrame: VideoFrame?
-    private var filter = ScreenFilter.current
-    private var filterWatcher: SettingWatcher?
+    private var options = DisplayOptions.current(for: .gb)
+    private var settingsObserver: NSObjectProtocol?
     private var tvObserver: NSObjectProtocol?
     /// The phone's game screen: when the TV lets go of the game, it shows the newest frame.
     var followsTV = false
@@ -123,14 +129,19 @@ final class ScreenUIView: UIView {
             metalLayer.isHidden = true
         }
         pipe.onFailure = { [weak self] in self?.useFallback() }
-        pipe.set(filter: filter, platform: platform)
+        pipe.set(options: options, platform: platform)
         isAccessibilityElement = true
         accessibilityLabel = "Game screen"
-        // A filter change shows straight away, even on a paused game.
-        filterWatcher = SettingWatcher(key: ScreenFilter.key) { [weak self] in
-            guard let self, ScreenFilter.current != self.filter else { return }
-            self.filter = .current
-            self.pipe.set(filter: self.filter, platform: self.platform)
+        // A display setting change shows straight away, even on a paused game.
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            let now = DisplayOptions.current(for: self.platform)
+            if now != self.options {
+                self.options = now
+                self.pipe.set(options: now, platform: self.platform)
+            }
+            if self.displayAspect != self.lastAspect { self.setNeedsLayout() }
         }
         tvObserver = NotificationCenter.default.addObserver(
             forName: .tvOutputChanged, object: nil, queue: .main) { [weak self] _ in
@@ -144,7 +155,14 @@ final class ScreenUIView: UIView {
 
     deinit {
         if let tvObserver { NotificationCenter.default.removeObserver(tvObserver) }
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
     }
+
+    /// The SNES can be shown at 4:3, as a TV stretched it; every other picture keeps its pixels square.
+    private var displayAspect: CGFloat? {
+        platform == .snes && DisplaySettings.snesAspect() == .tv ? SNESAspect.tv.ratio : nil
+    }
+    private var lastAspect: CGFloat?
 
     func show(_ frame: VideoFrame) {
         lastFrame = frame
@@ -185,12 +203,16 @@ final class ScreenUIView: UIView {
         // snap to a whole number so pixels stay even; above that the difference
         // can't be seen, and snapping would leave a black border.
         // A touch screen always fills its window, so a finger lands where the skin expects.
-        let fitScale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        lastAspect = displayAspect
+        // A stretched picture's width follows its height; its pixels aren't square, so it isn't snapped.
+        let shown = lastAspect.map { CGSize(width: imageSize.height * $0, height: imageSize.height) } ?? imageSize
+        let fitScale = min(bounds.width / shown.width, bounds.height / shown.height)
         let devicePixels = fitScale * displayScale
         let integerScale = floor(devicePixels) / displayScale
-        let snap = !platform.hasTouchScreen && devicePixels < 4 && integerScale >= 1 && integerScale / fitScale > 0.85
+        let snap = lastAspect == nil && !platform.hasTouchScreen && devicePixels < 4 && integerScale >= 1
+            && integerScale / fitScale > 0.85
         let scale = snap ? integerScale : fitScale
-        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        let size = CGSize(width: shown.width * scale, height: shown.height * scale)
         let rect = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                           width: size.width, height: size.height)
         CATransaction.begin()
@@ -250,7 +272,7 @@ final class ScreenPipe {
     // Shared with the main thread, under `lock`.
     private let lock = NSLock()
     private var pendingFrame: VideoFrame?
-    private var filter = ScreenFilter.none
+    private var options = DisplayOptions.plain
     private var platform = GamePlatform.gb
     private var drawableSize = CGSize.zero
     /// In drawable pixels; empty draws the frame over the whole drawable.
@@ -272,8 +294,8 @@ final class ScreenPipe {
         schedule()
     }
 
-    func set(filter: ScreenFilter, platform: GamePlatform) {
-        lock.lock(); self.filter = filter; self.platform = platform; lock.unlock()
+    func set(options: DisplayOptions, platform: GamePlatform) {
+        lock.lock(); self.options = options; self.platform = platform; lock.unlock()
         schedule()
     }
 
@@ -304,7 +326,7 @@ final class ScreenPipe {
         scheduled = false
         let frame = pendingFrame
         pendingFrame = nil
-        let filter = self.filter, platform = self.platform, size = drawableSize, parts = self.parts
+        let options = self.options, platform = self.platform, size = drawableSize, parts = self.parts
         lock.unlock()
 
         guard !failed else { return }
@@ -320,7 +342,7 @@ final class ScreenPipe {
         if layer.drawableSize != size { layer.drawableSize = size }
         guard let drawable = layer.nextDrawable() else { return }
         inFlight += 1
-        renderer.draw(to: drawable, filter: filter, platform: platform, parts: parts) { [weak self] ok in
+        renderer.draw(to: drawable, options: options, platform: platform, parts: parts) { [weak self] ok in
             self?.queue.async {
                 guard let self else { return }
                 self.inFlight -= 1
@@ -367,7 +389,10 @@ final class ScreenRenderer {
         var lcdGrid: Int32
         var correction: Int32
         var ghosting: Float
-        var padding: Float = 0
+        var smooth: Int32 = 0
+        var scanlines: Int32 = 0
+        var pad0: Float = 0
+        var pad1 = SIMD2<Float>(0, 0)
         var uvRect = SIMD4<Float>(0, 0, 1, 1)
     }
 
@@ -413,7 +438,7 @@ final class ScreenRenderer {
     }
 
     /// Draws into a layer's drawable and presents it. `completion` gets false on a GPU error.
-    func draw(to drawable: CAMetalDrawable, filter: ScreenFilter, platform: GamePlatform, parts: [ScreenPart] = [],
+    func draw(to drawable: CAMetalDrawable, options: DisplayOptions, platform: GamePlatform, parts: [ScreenPart] = [],
               completion: @escaping (Bool) -> Void) {
         guard let commands = queue.makeCommandBuffer() else { return completion(true) }
         let pass = MTLRenderPassDescriptor()
@@ -423,7 +448,7 @@ final class ScreenRenderer {
         pass.colorAttachments[0].storeAction = .store
         encode(into: commands, pass: pass,
                outputSize: CGSize(width: drawable.texture.width, height: drawable.texture.height),
-               filter: filter, platform: platform, parts: parts)
+               options: options, platform: platform, parts: parts)
         commands.present(drawable)
         commands.addCompletedHandler { buffer in completion(buffer.status != .error) }
         commands.commit()
@@ -431,22 +456,24 @@ final class ScreenRenderer {
 
     /// Draws the latest frame into any texture (used by the tests).
     func render(into target: MTLTexture, filter: ScreenFilter, platform: GamePlatform, parts: [ScreenPart] = []) {
+        render(into: target, options: DisplayOptions(filter: filter, platform: platform), platform: platform, parts: parts)
+    }
+
+    func render(into target: MTLTexture, options: DisplayOptions, platform: GamePlatform, parts: [ScreenPart] = []) {
         guard let commands = queue.makeCommandBuffer() else { return }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         encode(into: commands, pass: pass, outputSize: CGSize(width: target.width, height: target.height),
-               filter: filter, platform: platform, parts: parts)
+               options: options, platform: platform, parts: parts)
         commands.commit()
         commands.waitUntilCompleted()
     }
 
     private func encode(into commands: MTLCommandBuffer, pass: MTLRenderPassDescriptor, outputSize: CGSize,
-                        filter: ScreenFilter, platform: GamePlatform, parts: [ScreenPart] = []) {
+                        options: DisplayOptions, platform: GamePlatform, parts: [ScreenPart] = []) {
         guard let current, let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
-        // Only the GB, GBC and GBA get the screen effects; the rest are shown as the game draws them.
-        let filter = ScreenFilter.applies(to: platform) ? filter : .none
         let correction: Int32
         switch platform {
         case .gbc: correction = 1
@@ -456,9 +483,11 @@ final class ScreenRenderer {
         var params = Params(
             sourceSize: SIMD2(Float(current.width), Float(current.height)),
             outputSize: SIMD2(Float(outputSize.width), Float(outputSize.height)),
-            lcdGrid: filter.lcdGrid ? 1 : 0,
-            correction: filter.colorCorrection ? correction : 0,
-            ghosting: filter.lcdGrid ? 0.25 : 0)
+            lcdGrid: options.lcdGrid ? 1 : 0,
+            correction: options.colorCorrection ? correction : 0,
+            ghosting: options.ghosting ? 0.25 : 0,
+            smooth: options.smooth ? 1 : 0,
+            scanlines: options.scanlines ? 1 : 0)
         // Marked busy until this draw finishes, so `upload` leaves them alone.
         let used = [current, previous ?? current].map(ObjectIdentifier.init)
         busyLock.lock()

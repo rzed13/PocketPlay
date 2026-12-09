@@ -92,7 +92,10 @@ final class EmulatorSession: ObservableObject {
         let messageLength = 256
         var message = [CChar](repeating: 0, count: messageLength)
         if game.platform == .nds { DSOnline.applyToNextGame() }
-        if game.platform == .n3ds { emu_set_3ds_options(Self.n3dsDataFolder.path) }
+        if game.platform == .n3ds {
+            emu_set_3ds_options(Self.n3dsDataFolder.path)
+            emu_set_3ds_resolution(UInt32(DisplaySettings.resolution()))
+        }
         guard let core = emu_create_with_core(requested.kind, romURL.path, saveURL.path,
                                               EmulationCore.bootROMFolder?.path,
                                               UInt32(AudioOutput.defaultSampleRate),

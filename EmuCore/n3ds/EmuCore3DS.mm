@@ -183,14 +183,14 @@ public:
 /// frame back instead (see `captureFrame`).
 class Window final : public Frontend::EmuWindow {
 public:
-    Window() {
+    explicit Window(unsigned scale) {
         layer = [CAMetalLayer layer];
-        layer.drawableSize = CGSizeMake(N3DSFrameWidth, N3DSFrameHeight);
+        layer.drawableSize = CGSizeMake(N3DSFrameWidth * scale, N3DSFrameHeight * scale);
         layer.framebufferOnly = NO;
         window_info.type = Frontend::WindowSystemType::MacOS;   // a CAMetalLayer, which iOS also uses
         window_info.render_surface = (__bridge void *)layer;
         window_info.render_surface_scale = 1.0f;
-        UpdateCurrentFramebufferLayout(N3DSFrameWidth, N3DSFrameHeight);
+        UpdateCurrentFramebufferLayout(N3DSFrameWidth * scale, N3DSFrameHeight * scale);
     }
     void PollEvents() override {}
 
@@ -364,8 +364,10 @@ struct N3DSCore {
     std::string savePath;
     std::vector<std::string> saveFolders;
     std::string title;
-    std::vector<uint32_t> frame = std::vector<uint32_t>(N3DSFrameWidth * N3DSFrameHeight, 0);
-    std::vector<uint32_t> capture = std::vector<uint32_t>(N3DSFrameWidth * N3DSFrameHeight, 0);
+    /// The drawing resolution this game was opened with (1-3 times the console's).
+    unsigned scale = 1;
+    std::vector<uint32_t> frame;
+    std::vector<uint32_t> capture;
     Layout::FramebufferLayout layout;
     bool touching = false;
     /// Set by Azahar when it has copied a frame into `capture`.
@@ -373,6 +375,15 @@ struct N3DSCore {
 };
 
 static N3DSCore *active = nullptr;
+static unsigned nextScale = 1;
+
+void n3ds_set_resolution(unsigned factor) { nextScale = std::clamp(factor, 1u, 3u); }
+
+void n3ds_video_size(const N3DSCore *core, unsigned *width, unsigned *height) {
+    const unsigned scale = core ? core->scale : 1;
+    *width = N3DSFrameWidth * scale;
+    *height = N3DSFrameHeight * scale;
+}
 
 const char *n3ds_version(void) { return Common::g_build_version[0] ? Common::g_build_version : "2127.1"; }
 
@@ -414,6 +425,10 @@ N3DSCore *n3ds_create(const char *rom_path, const char *save_path, const char *u
     setUpOnce();
 
     auto core = std::make_unique<N3DSCore>();
+    core->scale = nextScale;
+    core->frame.assign(size_t(N3DSFrameWidth * core->scale) * N3DSFrameHeight * core->scale, 0);
+    core->capture.assign(core->frame.size(), 0);
+    Settings::values.resolution_factor = core->scale;
     core->savePath = save_path ? save_path : "";
     audio.outputRate = sample_rate ? sample_rate : 48000;
     audio.multiplier = 1;
@@ -446,7 +461,7 @@ N3DSCore *n3ds_create(const char *rom_path, const char *save_path, const char *u
         return nullptr;
     }
 
-    core->window = std::make_unique<Window>();
+    core->window = std::make_unique<Window>(core->scale);
     auto &system = Core::System::GetInstance();
     Frontend::RegisterDefaultApplets(system);
     system.RegisterImageInterface(std::make_shared<Frontend::ImageInterface>());
@@ -460,7 +475,7 @@ N3DSCore *n3ds_create(const char *rom_path, const char *save_path, const char *u
 
     std::string title;
     if (system.GetAppLoader().ReadTitle(title, true) == Loader::ResultStatus::Success) core->title = title;
-    core->layout = Layout::DefaultFrameLayout(N3DSFrameWidth, N3DSFrameHeight, false, false);
+    core->layout = Layout::DefaultFrameLayout(N3DSFrameWidth * core->scale, N3DSFrameHeight * core->scale, false, false);
     active = core.get();
     return core.release();
 }

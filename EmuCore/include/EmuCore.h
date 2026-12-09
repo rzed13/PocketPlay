@@ -87,6 +87,9 @@ void emu_set_ds_options(const char *firmware_path, uint32_t dns_server, bool wif
 /// Where 3DS games keep the emulated SD card and system data (shared by all
 /// 3DS games); used by games opened after this call.
 void emu_set_3ds_options(const char *user_dir);
+/// 3DS: how many times the console's resolution games are drawn at (1-3), used by
+/// games opened after this call. Higher is sharper and costs GPU time.
+void emu_set_3ds_resolution(unsigned factor);
 /// The 3DS circle pad, -1...1 on each axis (up is positive y). Other systems ignore it.
 void emu_set_analog(EmuCore *core, float x, float y);
 void emu_touch(EmuCore *core, int x, int y);

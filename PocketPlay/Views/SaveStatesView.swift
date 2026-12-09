@@ -87,7 +87,7 @@ struct SaveStatesView: View {
                 Color.secondary.opacity(0.2)
             }
         }
-        .aspectRatio(session.game.platform.screenAspect, contentMode: .fit)
+        .aspectRatio(DisplaySettings.aspect(for: session.game.platform), contentMode: .fit)
         .frame(width: 72)
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }

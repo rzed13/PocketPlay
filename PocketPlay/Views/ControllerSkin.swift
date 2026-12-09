@@ -282,7 +282,7 @@ struct SkinLayout {
     init() {}
 
     init(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, fullScreen: Bool = false) {
-        let aspect = platform.screenAspect
+        let aspect = DisplaySettings.aspect(for: platform)
         self.size = size
         hasShoulders = platform.hasShoulders
         hasTouchScreen = platform.hasTouchScreen
