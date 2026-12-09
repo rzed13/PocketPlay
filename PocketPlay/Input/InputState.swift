@@ -72,8 +72,22 @@ final class InputState {
         return sticks.max { ($0 * $0).sum() < ($1 * $1).sum() } ?? .zero
     }
 
+    /// Rewind held, by each source (the on-screen button, a controller).
+    private var rewinding = Set<Source>()
+
+    func setRewinding(_ held: Bool, source: Source) {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        if held { rewinding.insert(source) } else { rewinding.remove(source) }
+    }
+
+    var isRewinding: Bool {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        return !rewinding.isEmpty
+    }
+
     func clear() {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        rewinding.removeAll()
         for i in masks.indices { masks[i] = 0 }
         for i in sticks.indices { sticks[i] = .zero }
         touch = nil

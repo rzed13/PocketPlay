@@ -309,7 +309,7 @@ extension GameLibrary {
             let stem = (name as NSString).deletingPathExtension
             let slot: Int
             if stem == "resume" { slot = SaveStateStore.autoSlot }
-            else if stem.hasPrefix("slot-"), let n = Int(stem.dropFirst(5)), (0...8).contains(n) { slot = n }
+            else if stem.hasPrefix("slot-"), let n = Int(stem.dropFirst(5)), n >= 0 { slot = n }
             else { continue }
             guard !fm.fileExists(atPath: destination.appendingPathComponent("slot-\(slot).ss").path) else { continue }
             for ext in ["ss", "png", "json"] {

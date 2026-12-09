@@ -117,6 +117,7 @@ final class GameControllerInput: ObservableObject {
         lock.unlock()
 
         input.setAll(result.buttons, source: source)
+        input.setRewinding(result.held.contains(.rewind), source: source)
         if !result.justPressed.isEmpty {
             Task { @MainActor [weak self] in
                 if result.justPressed.contains(.menu) { self?.onMenuPressed?() }

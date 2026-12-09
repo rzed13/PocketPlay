@@ -25,6 +25,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle("Resume Where You Left Off", isOn: $resume)
+                    NavigationLink("Gameplay") { GameplaySettingsView() }
                 } header: {
                     Text("Games")
                 } footer: {

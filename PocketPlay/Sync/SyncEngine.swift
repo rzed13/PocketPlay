@@ -308,7 +308,7 @@ private final class Run {
         // The cloud is as this device last saw it. Anything new here?
         if !engine.deletions.all.isEmpty { return true }
         await loadGames()
-        for kind in [RecordKind.game, .save, .state] {
+        for kind in [RecordKind.game, .save, .state, .cheats] {
             let locals = try localRecords(of: kind)
             for (key, local) in locals {
                 // A game never sent, on a device that doesn't upload ROMs, has nothing to send.
@@ -427,7 +427,7 @@ private final class Run {
     func syncAll(only: Set<String>?, full: Bool) async throws {
         engine.deletions.prune(now: now)
         let pending = engine.deletions.all
-        let kinds: [RecordKind] = [.game, .save, .state]
+        let kinds: [RecordKind] = [.game, .save, .state, .cheats]
         await loadGames()
         // Renamed here since the last sync: its cloud folders take the new name.
         for game in games.values.sorted(by: { $0.sha1 < $1.sha1 }) where only?.contains(game.sha1) ?? true {
@@ -492,11 +492,12 @@ private final class Run {
         games = [sha1: game]
         let pending = engine.deletions.all
         var keys: [RecordKey] = []
-        for kind in [RecordKind.save, .state] {
+        for kind in [RecordKind.save, .state, .cheats] {
             keys += remoteKeys(of: kind).filter { $0.gameID == sha1 && pending[$0] == nil }
         }
         guard !keys.isEmpty else { return }
         let locals = try localRecords(of: .save).merging(try localRecords(of: .state)) { a, _ in a }
+            .merging(try localRecords(of: .cheats)) { a, _ in a }
         for key in keys.sorted() {
             do {
                 // Read again only if its file changed since last time.
@@ -732,7 +733,7 @@ private final class Run {
                     records[.save(game.sha1)] = LocalRecord(files: ["sav": game.saveURL], metadata: [:], game: game)
                 }
             case .state:
-                for slot in Self.slots {
+                for slot in SaveStateStore.slotIDs(in: game.statesFolder) {
                     let state = Self.stateURL(game, slot: slot, ext: "ss")
                     guard fm.fileExists(atPath: state.path) else { continue }
                     var files: [String: URL] = [:]
@@ -742,13 +743,22 @@ private final class Run {
                     }
                     records[.state(game.sha1, slot: slot)] = LocalRecord(files: files, metadata: [:], game: game)
                 }
+            case .cheats:
+                let url = Self.cheatsURL(game)
+                if fm.fileExists(atPath: url.path) {
+                    records[.cheats(game.sha1)] = LocalRecord(files: ["json": url], metadata: [:], game: game)
+                }
             }
         }
         return records
     }
 
-    static let slots = 0...8
     static let stateExtensions = ["ss", "png", "json"]
+
+    /// A game's cheats, kept beside its states.
+    static func cheatsURL(_ game: SyncGame) -> URL {
+        game.statesFolder.appendingPathComponent(CheatStore.fileName)
+    }
 
     static func stateURL(_ game: SyncGame, slot: Int, ext: String) -> URL {
         game.statesFolder.appendingPathComponent("slot-\(slot).\(ext)")
@@ -761,8 +771,10 @@ private final class Run {
         case .game: return file == "rom" ? game.romURL : nil
         case .save: return file == "sav" ? game.saveURL : nil
         case .state:
-            guard let slot = key.slot, Self.slots.contains(slot), Self.stateExtensions.contains(file) else { return nil }
+            guard let slot = key.slot, slot >= 0, Self.stateExtensions.contains(file) else { return nil }
             return Self.stateURL(game, slot: slot, ext: file)
+        case .cheats:
+            return file == "json" ? Self.cheatsURL(game) : nil
         }
     }
 

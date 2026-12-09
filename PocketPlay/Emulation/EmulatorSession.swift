@@ -24,7 +24,7 @@ final class EmulatorSession: ObservableObject {
 
     @Published private(set) var isPaused = false
     /// Fast-forward steps, in the order the menu cycles through them (1 = normal speed).
-    static let speeds = [1, 2, 4, 8]
+    static let speeds = [1, 2, 4]
     /// Above this the sound is switched off: at 8x it's a chirp, and the phone
     /// can't always run that fast, which would make it stutter.
     static let fastestWithSound = 4
@@ -32,6 +32,9 @@ final class EmulatorSession: ObservableObject {
     /// Game speed, one of `speeds`.
     @Published var speed = 1 {
         didSet {
+            // 8x is gone (0.5.0): anything faster than the fastest step is that step.
+            if speed > Self.speeds.last! { speed = Self.speeds.last!; return }
+            if speed < 1 { speed = 1; return }
             let multiplier = speed
             // Change the audio rate between frames, then the frame count, so
             // the two always match; drop buffered audio to avoid a latency jump.
@@ -45,11 +48,40 @@ final class EmulatorSession: ObservableObject {
 
     var fastForward: Bool { speed > 1 }
 
-    /// The speed after this one: 1 → 2 → 4 → 8 → 1.
+    /// Slow motion: half speed. The sound is off meanwhile (slowed, it's only noise).
+    @Published var slowMotion = false {
+        didSet {
+            let slow = slowMotion
+            if slow && speed > 1 { speed = 1 }
+            speedLock.locked { slowMotionOn = slow }
+            if !slow { perform { [weak self] _ in self?.audio.clearBuffer() } }
+        }
+    }
+
+    /// The speed after this one: 1 → 2 → 4 → 1.
     static func nextSpeed(after speed: Int) -> Int {
         let index = speeds.firstIndex(of: speed) ?? 0
         return speeds[(index + 1) % speeds.count]
     }
+
+    /// The recent past, for rewind (Settings › Gameplay › Rewind); nil when off
+    /// or for a console it's too heavy for.
+    let rewind: RewindBuffer?
+    private let rewindInterval: Int
+    private var framesSinceSnapshot = 0
+    private var rewindTick = 0
+    private let snapshotQueue = DispatchQueue(label: "Rewind snapshots", qos: .utility)
+    /// Published while rewinding, for the on-screen indicator.
+    @Published private(set) var isRewinding = false
+
+    /// A clip being recorded: given each frame shown and each bit of sound
+    /// played, on the emulation thread.
+    var recordingTap: ClipTap? {
+        get { tapLock.locked { tap } }
+        set { tapLock.locked { tap = newValue } }
+    }
+    private var tap: ClipTap?
+    private let tapLock = NSLock()
 
     /// Receives each finished frame on the main thread.
     var onFrame: ((VideoFrame) -> Void)?
@@ -65,6 +97,7 @@ final class EmulatorSession: ObservableObject {
     private var pendingCommands: [(OpaquePointer) -> Void] = []
     private let speedLock = NSLock()
     private var speedMultiplier = 1
+    private var slowMotionOn = false
     private let runState = NSCondition()
     private var running = false
     private var paused = false
@@ -105,6 +138,13 @@ final class EmulatorSession: ObservableObject {
         self.core = core
         self.emulationCore = EmulationCore(kind: emu_core_kind(core))
         self.fps = emu_frames_per_second(core)
+        if RewindSetting.isEnabled, let plan = RewindBuffer.plan(for: game.platform) {
+            rewind = RewindBuffer(capacity: plan.capacity, memoryLimit: plan.memory)
+            rewindInterval = plan.interval
+        } else {
+            rewind = nil
+            rewindInterval = 0
+        }
         Self.live.locked { $0.add(self) }
     }
 
@@ -250,7 +290,18 @@ final class EmulatorSession: ObservableObject {
                 return true
             }
 
-            let multiplier = speedLock.locked { speedMultiplier }
+            if let rewind, input.isRewinding {
+                stepBack(rewind)
+                nextFrame += frameInterval
+                let now = CACurrentMediaTime()
+                if nextFrame > now { Thread.sleep(forTimeInterval: nextFrame - now) } else { nextFrame = now }
+                return true
+            }
+            if isRewindingNow {
+                isRewindingNow = false
+                DispatchQueue.main.async { self.isRewinding = false }
+            }
+            let (multiplier, slow) = speedLock.locked { (speedMultiplier, slowMotionOn) }
             let keys = input.currentMask
             emu_set_keys(core, keys)
             let stick = input.analog
@@ -262,7 +313,7 @@ final class EmulatorSession: ObservableObject {
             }
             statKeys |= keys
             statFrames += multiplier
-            let withSound = multiplier <= Self.fastestWithSound
+            let withSound = multiplier <= Self.fastestWithSound && !slow
             for _ in 0..<multiplier {
                 emu_run_frame(core)
                 // At N times speed the core makes 1/N-rate audio per frame (see emu_set_speed),
@@ -271,12 +322,13 @@ final class EmulatorSession: ObservableObject {
             }
             publishFrame()
             logStats()
+            takeSnapshotIfDue(frames: multiplier)
 
             // Pace to the console's frame rate, nudged by how full the audio buffer is
             // (when there's sound to keep fed).
             // 0.08 per second off target: 60 ms short runs about half a percent faster.
             let adjust = withSound ? min(max(audio.bufferError * 0.08, -0.02), 0.02) : 0
-            nextFrame += frameInterval * (1 + adjust)
+            nextFrame += frameInterval * (1 + adjust) * (slow ? 2 : 1)
             let now = CACurrentMediaTime()
             if nextFrame > now {
                 Thread.sleep(forTimeInterval: nextFrame - now)
@@ -285,6 +337,48 @@ final class EmulatorSession: ObservableObject {
             }
         }
         return true
+    }
+
+    // MARK: Rewind
+
+    /// Set on the emulation thread while rewinding.
+    private var isRewindingNow = false
+
+    /// Every `rewindInterval` frames, a snapshot, compressed off this thread.
+    private func takeSnapshotIfDue(frames: Int) {
+        guard let rewind else { return }
+        framesSinceSnapshot += frames
+        guard framesSinceSnapshot >= rewindInterval else { return }
+        framesSinceSnapshot = 0
+        var size = 0
+        guard let raw = emu_save_state_to_memory(core, &size) else { return }
+        let state = Data(bytesNoCopy: raw, count: size, deallocator: .free)
+        snapshotQueue.async { rewind.push(state) }
+    }
+
+    /// One step of rewinding: every other frame, back to the previous snapshot,
+    /// shown by running a frame from it (silently). About 15 snapshots a second.
+    private func stepBack(_ rewind: RewindBuffer) {
+        if !isRewindingNow {
+            isRewindingNow = true
+            rewindTick = 0
+            DispatchQueue.main.async { self.isRewinding = true }
+        }
+        drainCommands()
+        rewindTick += 1
+        guard rewindTick % 2 == 0 else { return }
+        snapshotQueue.sync {}   // a snapshot still being compressed comes first
+        guard let state = rewind.pop() else { return }
+        let loaded = state.withUnsafeBytes { bytes in
+            emu_load_state_from_memory(core, bytes.bindMemory(to: UInt8.self).baseAddress, state.count)
+        }
+        guard loaded else { return }
+        emu_set_keys(core, 0)
+        emu_run_frame(core)
+        discardAudio()
+        publishFrame()
+        framesSinceSnapshot = 0
+        audio.clearBuffer()
     }
 
     private var hasCommands: Bool {
@@ -305,6 +399,7 @@ final class EmulatorSession: ObservableObject {
             let frames = emu_read_audio(core, buffer.baseAddress, buffer.count / 2)
             if frames > 0 {
                 audio.push(buffer.baseAddress!, frames: Int(frames))
+                if let tap = recordingTap { tap.audio(buffer.baseAddress!, Int(frames)) }
                 statAudioFrames += Int(frames)
             }
         }
@@ -338,6 +433,7 @@ final class EmulatorSession: ObservableObject {
 
     private func publishFrame() {
         guard let frame = makeFrame() else { return }
+        if let tap = recordingTap { tap.video(frame) }
         #if DEBUG
         if !loggedLaunch {
             loggedLaunch = true

@@ -16,6 +16,10 @@ struct PauseMenuView: View {
     let onQuickLoad: () -> Void
     let onScreenshot: () -> Void
     let onSaveStates: () -> Void
+    /// Nil where the console has no cheats here (3DS).
+    let onCheats: (() -> Void)?
+    let recording: Bool
+    let onRecord: (() -> Void)?
     let onEditLayout: () -> Void
     let onRestart: () -> Void
     let onHome: () -> Void
@@ -23,12 +27,18 @@ struct PauseMenuView: View {
 
     @State private var speed: Int
     @State private var muted: Bool
+    @State private var slow: Bool
     @AppStorage(HapticsSetting.key) private var haptics = true
+    @AppStorage(RewindButton.shownKey) private var rewindButton = true
 
     init(title: String, accent: Color, landscape: Bool, session: EmulatorSession, canQuickLoad: Bool,
          onQuickSave: @escaping () -> Void, onQuickLoad: @escaping () -> Void, onScreenshot: @escaping () -> Void,
          onSaveStates: @escaping () -> Void, onEditLayout: @escaping () -> Void, onRestart: @escaping () -> Void,
-         onHome: @escaping () -> Void, onResume: @escaping () -> Void) {
+         onHome: @escaping () -> Void, onResume: @escaping () -> Void,
+         onCheats: (() -> Void)? = nil, recording: Bool = false, onRecord: (() -> Void)? = nil) {
+        self.onCheats = onCheats
+        self.recording = recording
+        self.onRecord = onRecord
         self.title = title
         self.accent = accent
         self.landscape = landscape
@@ -44,6 +54,7 @@ struct PauseMenuView: View {
         self.onResume = onResume
         _speed = State(initialValue: session.speed)
         _muted = State(initialValue: session.audio.isMuted)
+        _slow = State(initialValue: session.slowMotion)
     }
 
     var body: some View {
@@ -83,13 +94,26 @@ struct PauseMenuView: View {
                     .opacity(canQuickLoad ? 1 : 0.4)
                     .accessibilityHint("Loads your most recent quick save")
                 tile("Save States", symbol: "square.stack.3d.up", action: onSaveStates)
-                // Each press steps 2x → 4x → 8x → off; the menu stays open.
+                // Each press steps 2x → 4x → off; the menu stays open.
                 // Off, it shows the speed the next press gives.
                 tile("Fast Forward \(speed > 1 ? speed : 2)x", symbol: "forward.fill", isOn: speed > 1) {
                     speed = EmulatorSession.nextSpeed(after: speed)
                     session.speed = speed
+                    if speed > 1 { slow = false; session.slowMotion = false }
                 }
                 .accessibilityValue(speed > 1 ? "\(speed) times speed" : "Off")
+                tile("Slow Motion", symbol: "tortoise.fill", isOn: slow) {
+                    slow.toggle()
+                    session.slowMotion = slow
+                    if slow { speed = 1 }
+                }
+                .accessibilityValue(slow ? "Half speed" : "Off")
+                if session.rewind != nil {
+                    tile(rewindButton ? "Rewind Button On" : "Rewind Button Off", symbol: "backward.fill", isOn: rewindButton) {
+                        rewindButton.toggle()
+                    }
+                    .accessibilityHint("Shows the hold-to-rewind button over the game")
+                }
                 tile(muted ? "Sound Off" : "Sound On", symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                      isOn: !muted) {
                     muted.toggle()
@@ -101,6 +125,14 @@ struct PauseMenuView: View {
                 }
                 tile("Screenshot", symbol: "camera.fill", action: onScreenshot)
                     .accessibilityHint("Saves the game screen to Photos and the Files app")
+                if let onRecord {
+                    tile(recording ? "Stop Recording" : "Record Clip", symbol: recording ? "stop.circle.fill" : "record.circle",
+                         isOn: recording, action: onRecord)
+                        .accessibilityHint("Records the game's picture and sound to Photos")
+                }
+                if let onCheats {
+                    tile("Cheats", symbol: "wand.and.stars", action: onCheats)
+                }
                 tile("Edit Layout", symbol: "rectangle.and.hand.point.up.left", action: onEditLayout)
                     .accessibilityHint("Move and resize the on-screen controls")
                 tile("Restart", symbol: "arrow.counterclockwise", action: onRestart)

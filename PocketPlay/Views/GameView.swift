@@ -24,6 +24,7 @@ struct GameView: View {
     @State private var menuKeyShown = false
     @State private var menuKeyTouches = 0
     @AppStorage(SkinColor.storageKey) private var skinColor = SkinColor.classic.rawValue
+    @AppStorage(RewindButton.shownKey) private var rewindButtonShown = true
     /// A slot waiting for the "made with another core version" confirmation.
     @State private var versionWarningSlot: Int?
     /// A quick save made with the other core, which this one can't load.
@@ -32,7 +33,7 @@ struct GameView: View {
     private var versionWarningText: String {
         guard let slot = versionWarningSlot, let states, let session else { return "" }
         let running = session.emulationCore.stamp
-        return "Slot \(slot): " + (SaveStateStore.warning(for: states.compatibility(of: slot, with: running), running: running) ?? "")
+        return "\(states.name(of: slot)): " + (SaveStateStore.warning(for: states.compatibility(of: slot, with: running), running: running) ?? "")
     }
     @State private var loadError: String?
     @State private var showingMenu = false
@@ -44,6 +45,9 @@ struct GameView: View {
     /// Bumped when a custom layout is saved, so the controls redraw with it.
     @State private var layoutRevision = 0
     @State private var showingStates = false
+    @State private var showingCheats = false
+    /// The clip being recorded (pause menu › Record Clip), if any.
+    @State private var recorder: ClipRecorder?
     @State private var toast: String?
     /// Bumped after a quick save so the menu re-checks whether Quick Load can run.
     @State private var quickRevision = 0
@@ -99,6 +103,15 @@ struct GameView: View {
                                    input: session.input, onHome: quit, onTouch: showMenuKey) {
                         openMenu()
                     }
+                    if session.rewind != nil {
+                        RewindingBadge(session: session)
+                            .frame(width: layout.screen.width)
+                            .offset(x: layout.screen.minX, y: layout.screen.minY + 8)
+                        if rewindButtonShown && editing == nil && !showingMenu && !skinHidden {
+                            RewindButton(session: session)
+                                .offset(x: layout.screen.minX + 8, y: layout.screen.minY + 8)
+                        }
+                    }
                     if editing != nil {
                         TouchLayoutEditor(defaultLayout: defaultLayout,
                                           custom: Binding(get: { editingLayout ?? CustomTouchLayout() },
@@ -126,7 +139,10 @@ struct GameView: View {
                                           closeMenu()
                                       },
                                       onHome: quit,
-                                      onResume: closeMenu)
+                                      onResume: closeMenu,
+                                      onCheats: platform == .n3ds ? nil : { showingCheats = true },
+                                      recording: recorder != nil,
+                                      onRecord: toggleRecording)
                             .frame(width: geo.size.width, height: geo.size.height)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                             .zIndex(1)
@@ -167,6 +183,8 @@ struct GameView: View {
         // A thumb on a key by the bottom edge mustn't swipe home (a second swipe still does).
         .defersSystemGestures(on: .all)
         .onAppear(perform: start)
+        // Settings › Gameplay › Automatic Save States: one every few minutes of play.
+        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in automaticState() }
         .onChange(of: scenePhase) { phase in
             guard let session else { return }
             if phase == .active {
@@ -200,6 +218,12 @@ struct GameView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(otherCoreMessage ?? "")
+        }
+        .sheet(isPresented: $showingCheats) {
+            if let session, let states {
+                CheatsView(store: CheatStore(statesFolder: states.folder), session: session,
+                           platform: detectedPlatform ?? game.platform)
+            }
         }
         // The menu stays up (and the game paused) after the list closes, unless a state was loaded.
         .sheet(isPresented: $showingStates) {
@@ -283,6 +307,7 @@ struct GameView: View {
             library.markPlayed(game)
             running.adopt(.init(game: game, session: session, states: states, platform: platform ?? game.platform))
             session.start()
+            CheatStore.apply(CheatStore(statesFolder: states.folder).load(), to: session)
             // The resume slot is always written on exit; this setting only decides whether to load it.
             // A resume point from another core (or core version) may not load cleanly:
             // start fresh instead. The core has already loaded the battery save.
@@ -355,10 +380,10 @@ struct GameView: View {
     private func quickSave() {
         guard let session, let states else { return }
         let slot = states.nextQuickSaveSlot()
-        states.save(slot: slot, session: session) { ok in
+        states.save(slot: slot, session: session, name: "Quick Save") { ok in
             if ok { states.recordQuickSave(slot) }
             quickRevision += 1
-            showToast(ok ? "Saved to slot \(slot)" : "Couldn't save")
+            showToast(ok ? "Quick saved" : "Couldn't save")
         }
     }
 
@@ -380,7 +405,25 @@ struct GameView: View {
         guard let session, let states else { return }
         states.load(slot: slot, session: session) { ok in
             if ok { closeMenu() }
-            showToast(ok ? "Loaded slot \(slot)" : "Couldn't load slot \(slot)")
+            showToast(ok ? "Loaded \(states.name(of: slot))" : "Couldn't load \(states.name(of: slot))")
+        }
+    }
+
+    /// Starts recording the game's picture and sound, or stops and saves the clip.
+    private func toggleRecording() {
+        guard let session else { return }
+        if let recorder {
+            self.recorder = nil
+            closeMenu()
+            recorder.finish { message in showToast(message) }
+        } else {
+            do {
+                recorder = try ClipRecorder(session: session, title: game.title)
+                closeMenu()
+                showToast("Recording. Open the menu to stop.")
+            } catch {
+                showToast("Couldn't record: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -391,6 +434,18 @@ struct GameView: View {
         }
     }
 
+    /// Play time since the last automatic state (paused time doesn't count).
+    @State private var playedSinceAutoState: TimeInterval = 0
+
+    private func automaticState() {
+        guard AutoStateSetting.isEnabled, let session, let states, !session.isPaused, !showingMenu,
+              editingLayoutID == nil else { return }
+        playedSinceAutoState += 20
+        guard playedSinceAutoState >= Double(AutoStateSetting.minutes * 60) else { return }
+        playedSinceAutoState = 0
+        states.saveAutomatic(session: session)
+    }
+
     private func autosave() {
         guard let session, let states else { return }
         states.save(slot: SaveStateStore.autoSlot, session: session) { _ in }
@@ -399,6 +454,10 @@ struct GameView: View {
     /// Home: the game stays loaded and paused so the library can resume it.
     private func quit() {
         guard session != nil else { return dismiss() }
+        if let recorder {
+            self.recorder = nil
+            recorder.finish { _ in }
+        }
         running.suspend { dismiss() }
     }
 

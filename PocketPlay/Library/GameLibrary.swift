@@ -150,7 +150,7 @@ final class GameLibrary: ObservableObject {
         guard let sha1 = game.sha1 else { return [] }
         var keys: [RecordKey] = [.game(sha1), .save(sha1)]
         let folder = statesFolderURL(for: game)
-        for slot in 0...8 where FileManager.default.fileExists(atPath: folder.appendingPathComponent("slot-\(slot).ss").path) {
+        for slot in SaveStateStore.slotIDs(in: folder) {
             keys.append(.state(sha1, slot: slot))
         }
         return keys
@@ -214,7 +214,7 @@ final class GameLibrary: ObservableObject {
         try fm.moveItem(at: incoming, to: romURL(for: game))
         games.append(game)
         // Added again after being deleted: its delete no longer applies.
-        deletions.remove([.game(sha1), .save(sha1)] + (0...8).map { .state(sha1, slot: $0) })
+        deletions.remove([.game(sha1), .save(sha1)] + deletions.all.keys.filter { $0.gameID == sha1 && $0.kind == .state })
         save()
         return game
     }
@@ -263,7 +263,7 @@ final class GameLibrary: ObservableObject {
     /// Its save states' slots here.
     func stateSlots(_ game: Game) -> [Int] {
         let folder = statesFolderURL(for: game)
-        return (0...8).filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent("slot-\($0).ss").path) }
+        return SaveStateStore.slotIDs(in: folder)
     }
 
     /// Deletes a game's battery save (a copy goes to Sync Backups first). With
@@ -285,7 +285,9 @@ final class GameLibrary: ObservableObject {
         let fm = FileManager.default
         let folder = statesFolderURL(for: game)
         let slots = stateSlots(game)
-        guard let names = try? fm.contentsOfDirectory(atPath: folder.path), !names.isEmpty else { return }
+        // The game's cheats live in the same folder: they stay.
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path).filter({ $0 != CheatStore.fileName }),
+              !names.isEmpty else { return }
         let backup = deletedBackupFolder(for: game).appendingPathComponent("States", isDirectory: true)
         try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
         for name in names { try? fm.copyItem(at: folder.appendingPathComponent(name), to: unusedURL(in: backup, named: name)) }

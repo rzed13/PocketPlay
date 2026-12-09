@@ -8,7 +8,7 @@ import UIKit
 /// Saves the game screen alone (no skin or bezel), enlarged with hard pixel
 /// edges, to Photos and to Documents/Screenshots so it also shows in Files.
 enum Screenshotter {
-    static let scale = 4
+    static var scale: Int { ScreenshotSetting.scale }
 
     static var folder: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

@@ -7,7 +7,7 @@ import GameController
 
 /// Something a controller button can do in a game.
 enum ControllerAction: String, CaseIterable, Identifiable, Codable {
-    case a, b, x, y, l, r, start, select, up, down, left, right, menu, fastForward
+    case a, b, x, y, l, r, start, select, up, down, left, right, menu, fastForward, rewind
 
     var id: String { rawValue }
 
@@ -27,6 +27,7 @@ enum ControllerAction: String, CaseIterable, Identifiable, Codable {
         case .right: return "Right"
         case .menu: return "Menu"
         case .fastForward: return "Fast Forward"
+        case .rewind: return "Rewind (Hold)"
         }
     }
 
@@ -45,7 +46,7 @@ enum ControllerAction: String, CaseIterable, Identifiable, Codable {
         case .down: return .down
         case .left: return .left
         case .right: return .right
-        case .menu, .fastForward: return nil
+        case .menu, .fastForward, .rewind: return nil
         }
     }
 }
@@ -86,13 +87,14 @@ struct ControllerMapping: Equatable {
         .l: ["leftShoulder", "leftTrigger"], .r: ["rightShoulder", "rightTrigger"],
         .up: ["dpad.up", "leftStick.up"], .down: ["dpad.down", "leftStick.down"],
         .left: ["dpad.left", "leftStick.left"], .right: ["dpad.right", "leftStick.right"],
-        .menu: ["buttonMenu", "buttonHome"], .fastForward: [],
+        .menu: ["buttonMenu", "buttonHome"], .fastForward: [], .rewind: [],
     ])
 
     static let defaultKeyboard = ControllerMapping(inputs: [
         .a: [key(.keyX)], .b: [key(.keyZ)], .x: [key(.keyD)], .y: [key(.keyC)], .start: [key(.returnOrEnter)], .select: [key(.rightShift)],
         .up: [key(.upArrow)], .down: [key(.downArrow)], .left: [key(.leftArrow)], .right: [key(.rightArrow)],
         .l: [key(.keyA)], .r: [key(.keyS)], .menu: [key(.escape)], .fastForward: [key(.tab)],
+        .rewind: [key(.deleteOrBackspace)],
     ])
 
     static func key(_ code: GCKeyCode) -> String { "key.\(code.rawValue)" }
