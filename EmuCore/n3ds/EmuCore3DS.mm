@@ -37,6 +37,7 @@
 #include "core/frontend/applets/default_applets.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
+#include <mach/mach.h>
 #include "core/frontend/image_interface.h"
 #include "core/frontend/input.h"
 #include "core/hle/service/fs/archive.h"
@@ -542,11 +543,35 @@ void n3ds_run_frame(N3DSCore *core) {
     const u64 start = renderer.GetCurrentFrame();
     // A frame is done when the console reaches its next screen refresh; the
     // cap keeps a game that's stopped refreshing from hanging the thread.
+    Core::System::ResultStatus status = Core::System::ResultStatus::Success;
     for (int slice = 0; slice < 4000 && renderer.GetCurrentFrame() == start; slice++) {
-        const auto status = system.RunLoop();
+        status = system.RunLoop();
         if (status != Core::System::ResultStatus::Success) break;
     }
-    if (core->captured.exchange(false)) takeCapture(core);
+    const bool got = core->captured.exchange(false);
+    if (got) takeCapture(core);
+    // A core error is worth a line, once each time it changes.
+    static int lastStatus = 0;
+    if (int(status) != lastStatus) {
+        if (status != Core::System::ResultStatus::Success)
+            fprintf(stderr, "[PocketPlay] 3ds: RunLoop status %d\n", int(status));
+        lastStatus = int(status);
+    }
+    // With PP_3DS_HEALTH set, every two seconds: frames run, pictures copied out and the
+    // app's memory, which is what found the screenshot leak.
+    static const bool health = getenv("PP_3DS_HEALTH") != nullptr;
+    if (!health) return;
+    static int calls = 0, pictures = 0, stalls = 0;
+    calls++; pictures += got; stalls += renderer.GetCurrentFrame() == start;
+    if (calls >= 120) {
+        task_vm_info_data_t vm{};
+        mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+        const double memoryMB = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) == KERN_SUCCESS
+            ? double(vm.phys_footprint) / 1048576.0 : -1;
+        fprintf(stderr, "[PocketPlay] 3ds: frames=%d pictures=%d stalls=%d memory=%.0fMB\n",
+                calls, pictures, stalls, memoryMB);
+        calls = pictures = stalls = 0;
+    }
 }
 
 void n3ds_reset(N3DSCore *core) {

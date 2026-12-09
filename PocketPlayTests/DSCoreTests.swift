@@ -386,6 +386,8 @@ final class DSLayoutTests: XCTestCase {
                 XCTAssertTrue(l.bounds.contains(a), "\(name): \(first) off the display")
                 XCTAssertLessThanOrEqual(a.maxY, size.height - insets.bottom + 0.5, "\(name): \(first) on the home indicator")
                 for (second, b) in named[(i + 1)...] where !(Set(["a", "b", "x", "y"]).isSuperset(of: [first, second])) {
+                    // A key's name printed on the key itself is fine.
+                    if first.uppercased() == second.uppercased() && (a.contains(b) || b.contains(a)) { continue }
                     XCTAssertFalse(a.intersects(b), "\(name): \(first) overlaps \(second)")
                 }
                 // Off both screens unless in full screen, so touches there reach the game.
@@ -418,16 +420,34 @@ final class DSLayoutTests: XCTestCase {
                     XCTAssertEqual(l.r.minX, l.lowerScreen.minX, accuracy: 0.5, name)
                 }
                 XCTAssertTrue(l.panel.contains(l.upperScreen) && l.panel.contains(l.lowerScreen), name)
+                let upright = size.width < size.height
                 let rowNames = l.keyLabels.filter { $0.text != "HOME" }
-                XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], name)
+                XCTAssertEqual(rowNames.map(\.text), upright ? ["MENU", "SELECT", "START"] : ["MENU", "START", "SELECT"], name)
                 XCTAssertEqual(l.keyLabels.filter { $0.text == "HOME" }.count, 1, "\(name): Home named")
-                for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
-                    XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, "\(name): \(label.text) beside its key")
-                    XCTAssertTrue(label.frame.minX >= key.maxX || label.frame.maxX <= key.minX, name)
+                let rowKeys = upright ? [l.menu, l.select, l.start] : [l.menu, l.start, l.select]
+                for (label, key) in zip(rowNames, rowKeys) {
+                    if upright {
+                        // Equal pills with their names on them.
+                        XCTAssertTrue(key.insetBy(dx: -0.5, dy: -0.5).contains(label.frame), "\(name): \(label.text) on its key")
+                        XCTAssertEqual(key.size.width, l.menu.width, accuracy: 0.5, "\(name): equal keys")
+                        XCTAssertGreaterThan(key.width, key.height, "\(name): a pill")
+                    } else {
+                        XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, "\(name): \(label.text) beside its key")
+                        XCTAssertTrue(label.frame.minX >= key.maxX || label.frame.maxX <= key.minX, name)
+                    }
                 }
                 XCTAssertEqual(l.menu.midY, l.start.midY, accuracy: 0.5, name)
                 XCTAssertEqual(l.start.midY, l.select.midY, accuracy: 0.5, name)
-                XCTAssertTrue(l.menu.midX < l.start.midX && l.start.midX < l.select.midX, "\(name): Menu, Start, Select")
+                if upright {
+                    // Grouped in the middle: Menu, Home | Select, Start, mirrored.
+                    XCTAssertTrue(l.menu.midX < l.home.midX && l.home.midX < l.select.midX && l.select.midX < l.start.midX,
+                                  "\(name): Menu, Home, Select, Start")
+                    XCTAssertEqual((l.menu.midX + l.start.midX) / 2, size.width / 2, accuracy: 0.5, "\(name): centred")
+                    XCTAssertEqual((l.home.midX + l.select.midX) / 2, size.width / 2, accuracy: 0.5, "\(name): mirrored")
+                    XCTAssertLessThan(l.start.maxX - l.menu.minX, size.width * 0.7, "\(name): grouped, not edge to edge")
+                } else {
+                    XCTAssertTrue(l.menu.midX < l.start.midX && l.start.midX < l.select.midX, "\(name): Menu, Start, Select")
+                }
                 if size.width < size.height {
                     XCTAssertGreaterThan(l.menu.minY, max(l.dpad.maxY, l.b.maxY) - 1, "\(name): the row along the bottom")
                 } else {
@@ -539,7 +559,8 @@ final class DSLayoutTests: XCTestCase {
                 // The keys' names stay in the safe area, clear of everything else.
                 for label in l.keyLabels {
                     XCTAssertTrue(safe.contains(label.frame), "\(name): \(label.text) outside the safe area")
-                    for control in controls + [l.upperScreen, l.lowerScreen] {
+                    // A name printed on its own key is fine.
+                    for control in controls + [l.upperScreen, l.lowerScreen] where !control.contains(label.frame) {
                         XCTAssertFalse(label.frame.intersects(control), "\(name): \(label.text) overlaps a control")
                     }
                 }
@@ -689,13 +710,13 @@ final class DSLayoutTests: XCTestCase {
             near(key.midX, x, 1, "\(name) across")
             near(key.midY, y, 4, "\(name) down")
         }
-        near(p.menu.midX, 32.7, 1, "Menu")
-        // Home joins the row, between Menu and Start, so Start moves along a little.
-        XCTAssertTrue(p.menu.midX < p.home.midX && p.home.midX < p.start.midX, "Menu, Home, Start")
+        // Menu, Home, Select and Start grouped in the middle of the bottom row.
+        XCTAssertTrue(p.menu.midX < p.home.midX && p.home.midX < p.select.midX && p.select.midX < p.start.midX,
+                      "Menu, Home, Select, Start")
         near(p.home.midY, p.menu.midY, 0.5, "Home in the row")
-        near(p.select.midX, 360, 1, "Select")
+        near((p.menu.midX + p.start.midX) / 2, 393 / 2, 0.5, "the group centred")
         near(p.menu.midY, 811.7, 4, "the row")
-        near(p.menu.width, 18, 0.5, "the row's keys")
+        near(p.menu.height, 18, 0.5, "the row's keys")
         near(p.panel.minX, 8.3, 0.5, "panel left")
         near(p.panel.maxX, 385, 0.5, "panel right")
         near(p.panel.maxY, 594, 4, "panel bottom")

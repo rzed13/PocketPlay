@@ -454,12 +454,20 @@ extension SkinView {
         for (rect, letter) in [(layout.x, "X"), (layout.y, "Y"), (layout.a, "A"), (layout.b, "B")] {
             drawChunkyKey(ctx, rect, letter: letter, p)
         }
-        for rect in [layout.menu, layout.home, layout.start, layout.select] where !rect.isEmpty {
-            chunky(ctx, UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)), rect, p, lineWidth: 1.8)
+        let keys = [layout.menu, layout.home, layout.start, layout.select].filter { !$0.isEmpty }
+        for rect in keys {
+            // Round keys, or a pill when the key is wider than tall (its name printed on it).
+            let shape = rect.insetBy(dx: 1, dy: 1)
+            let path = rect.width > rect.height + 1
+                ? UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2) : UIBezierPath(ovalIn: shape)
+            chunky(ctx, path, rect, p, lineWidth: 1.8)
         }
         let printed = SkinStyle.luma(p.bottom) > 0.74 ? Self.mix(p.bottom, p.outline, 0.7) : UIColor(white: 1, alpha: 0.92)
+        let onKey = Self.mix(p.fill, .black, 0.62)
         for label in layout.keyLabels {
-            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont.withSize(label.size), color: printed, kern: SkinLayout.dsLabelKern)
+            let inside = keys.contains { $0.contains(CGPoint(x: label.frame.midX, y: label.frame.midY)) }
+            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont.withSize(label.size),
+                     color: inside ? onKey : printed, kern: SkinLayout.dsLabelKern)
         }
     }
 

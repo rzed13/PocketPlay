@@ -194,7 +194,9 @@ extension SkinLayout {
         let top = lowerBezel.maxY + 5
         let rowTop = top + max(0, (floor - top - rowHeight) / 2)
         let y = rowTop + key / 2
-        let inner = w * 0.13, outer = w * 0.36
+        // A compact group: neighbouring keys just far enough apart for their names.
+        let pitch = max(key, Self.dsLabelWidth("SELECT", size: labelSize)) + 10
+        let inner = pitch / 2, outer = pitch * 1.5
         menu = Self.square(center: CGPoint(x: w / 2 - outer, y: y), side: key)
         home = Self.square(center: CGPoint(x: w / 2 - inner, y: y), side: key)
         select = Self.square(center: CGPoint(x: w / 2 + inner, y: y), side: key)
@@ -500,16 +502,19 @@ extension SkinLayout {
         let camera = Self.coverCamera(size: size, insets: insets)
         let topAspect = Self.topScreenAspect(threeDS: threeDS)
 
-        // Menu at the left, Start in the middle, Select at the right, each named beside it,
-        // just above the home indicator.
-        let key = (18 * u).rounded()
+        // Menu, Home, Select and Start grouped in the middle just above the home indicator:
+        // four equal pills, each with its name printed on it, Menu/Home mirroring Select/Start.
+        let key = (18 * u).rounded(), labelSize: CGFloat = 10
         let rowY = h - max(insets.bottom + max(key, Self.dsLabelHeight) / 2, 40.3 * u)
-        menu = Self.square(center: CGPoint(x: 32.7 * ux, y: rowY), side: key)
-        let startGroup = key + 6 + Self.dsLabelWidth("START")
-        start = Self.square(center: CGPoint(x: (w - startGroup) / 2 + key / 2, y: rowY), side: key)
-        select = Self.square(center: CGPoint(x: w - 33 * ux, y: rowY), side: key)
-        keyLabels = [Self.label("MENU", beside: menu), Self.label("START", beside: start),
-                     Self.label("SELECT", beside: select, before: true)]
+        let pill = ["MENU", "HOME", "SELECT", "START"].map { Self.dsLabelWidth($0, size: labelSize) }.max()! + 14
+        let pitch = pill + 8
+        let at = { (dx: CGFloat) in CGRect(x: w / 2 + dx - pill / 2, y: rowY - key / 2, width: pill, height: key) }
+        menu = at(-pitch * 1.5); home = at(-pitch / 2); select = at(pitch / 2); start = at(pitch * 1.5)
+        keyLabels = [("MENU", menu), ("HOME", home), ("SELECT", select), ("START", start)].map { text, k in
+            let width = Self.dsLabelWidth(text, size: labelSize), height = labelSize + 4
+            return KeyLabel(text: text, frame: CGRect(x: k.midX - width / 2, y: k.midY - height / 2, width: width, height: height),
+                            size: labelSize)
+        }
         let rowTop = rowY - key / 2
 
         // The d-pad bottom left, the keys bottom right; on the 3DS the circle pad above the d-pad,

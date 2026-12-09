@@ -29,6 +29,12 @@ if ! grep -q "present_to_window" "$SRC/src/video_core/renderer_vulkan/renderer_v
     echo "==> Patching Azahar"
     patch -p1 -d "$SRC" --forward < "$PATCH"
 fi
+# The screenshot that hands PocketPlay each frame leaked the frame's image (several MB a
+# frame) until iOS closed the app for its memory; free it.
+if ! grep -q "PocketPlay: free the frame's image" "$SRC/src/video_core/renderer_vulkan/renderer_vulkan.cpp"; then
+    echo "==> Patching Azahar: screenshot leak"
+    patch -p1 -d "$SRC" --forward < "$ROOT/scripts/patches/azahar-screenshot-leak.patch"
+fi
 
 grep -o 'n3ds_[a-z_0-9]*(' "$FRONTEND/EmuCore3DS.h" | tr -d '(' | sort -u | sed 's/^/_/' > "$BUILD/azahar-exports.txt"
 
