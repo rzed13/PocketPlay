@@ -20,6 +20,7 @@ struct GameView: View {
     /// Chosen in Settings › Skins; changes show straight away, even on a paused game.
     @AppStorage(FullScreenSetting.key) private var fullScreenLandscape = false
     @AppStorage(HideTouchControlsSetting.key) private var hideTouchControls = true
+    @AppStorage(DuoLidSetting.key) private var pauseWhenDuoClosed = true
     /// With a controller in use, the small Menu key shows for a few seconds after a touch.
     @State private var menuKeyShown = false
     @State private var menuKeyTouches = 0
@@ -38,6 +39,7 @@ struct GameView: View {
     @State private var showingMenu = false
     /// Pausing while the app is off screen, and resuming on return.
     @State private var backgroundPause = BackgroundPause()
+    @State private var duoLid = DuoLid()
     /// Edit Layout's changes while it's open, and the layout it's editing.
     @State private var editingLayout: CustomTouchLayout?
     @State private var editingLayoutID: String?
@@ -157,6 +159,24 @@ struct GameView: View {
             .onChange(of: defaultLayout.layoutID) { _ in
                 // Turned the phone or opened the fold mid-edit: that's a different layout.
                 if editingLayoutID != nil { endEditing(save: false, platform: platform, layoutID: "") }
+            }
+            // Folding the foldable shut sleeps a DS or 3DS game, like the console's lid.
+            .onChange(of: DuoLid.sleeps(platform: platform, size: geo.size, insets: UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                                     bottom: insets.bottom, right: insets.trailing),
+                                        pauses: pauseWhenDuoClosed)) { asleep in
+                guard let session else { return }
+                if asleep, duoLid.shut(paused: session.isPaused, editing: editingLayoutID != nil) {
+                    session.setPaused(true)
+                } else if !asleep, duoLid.opened(menuOpen: showingMenu, editing: editingLayoutID != nil) {
+                    session.audio.clearBuffer()
+                    session.setPaused(false)
+                }
+            }
+            .overlay {
+                if duoLid.pausedByLid {
+                    ClosedLid(style: SkinStyle(platform: platform, color: SkinColor(rawValue: skinColor) ?? .classic))
+                        .ignoresSafeArea().zIndex(10)
+                }
             }
           }
           .ignoresSafeArea()
