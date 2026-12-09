@@ -42,24 +42,37 @@ final class DuoLidTests: XCTestCase {
 
     /// The closed case fills the cover screen in the console's proportions, either way up,
     /// with the hinge across its top and both lights on the hinge.
-    func testClosedCaseLayout() {
-        for (size, insets) in [closed, closedSideways] {
+    /// The closed case fills the cover screen, always sideways to the phone's hinge, its
+    /// hinge bar along the screen edge by the phone's hinge, whichever way iOS has it turned.
+    func testClosedCaseFillsTheScreenWithItsHingeByThePhones() {
+        let cases: [(CGSize, UIEdgeInsets, ClosedLidLayout.Edge)] = [
+            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0), .top),
+            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84), .bottom),
+            (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), .right),
+            (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), .left),
+        ]
+        for (size, insets, edge) in cases {
             let l = ClosedLidLayout(size: size, insets: insets)
-            let bounds = CGRect(origin: .zero, size: size)
-            XCTAssertTrue(bounds.contains(l.lid), "\(size)")
-            XCTAssertEqual(l.lid.width / l.lid.height, ClosedLidLayout.aspect, accuracy: 0.02, "\(size): proportions")
-            XCTAssertGreaterThan(l.lid.width, min(size.width, size.height * ClosedLidLayout.aspect) * 0.85, "\(size): as large as fits")
-            if let camera = SkinLayout.coverCamera(size: size, insets: insets) {
-                XCTAssertFalse(l.lid.intersects(camera), "\(size): clear of the camera")
+            let name = "\(size) \(insets)"
+            XCTAssertEqual(l.edge, edge, name)
+            XCTAssertGreaterThan(l.canvas.width, l.canvas.height, "\(name): sideways to the hinge")
+            let lid = l.onScreen(l.lid, size: size)
+            XCTAssertEqual(lid.minX, 0, accuracy: 0.5, name); XCTAssertEqual(lid.minY, 0, accuracy: 0.5, name)
+            XCTAssertEqual(lid.width, size.width, accuracy: 0.5, "\(name): edge to edge")
+            XCTAssertEqual(lid.height, size.height, accuracy: 0.5, "\(name): edge to edge")
+            XCTAssertEqual(l.corner, SkinLayout.foldableDisplayCornerRadius, "\(name): the display's own corners")
+            // The hinge bar lies along the right screen edge.
+            let hinge = l.onScreen(l.hinge, size: size)
+            switch edge {
+            case .top: XCTAssertEqual(hinge.minY, 0, accuracy: 0.5, name); XCTAssertGreaterThan(hinge.width, hinge.height, name)
+            case .bottom: XCTAssertEqual(hinge.maxY, size.height, accuracy: 0.5, name); XCTAssertGreaterThan(hinge.width, hinge.height, name)
+            case .right: XCTAssertEqual(hinge.maxX, size.width, accuracy: 0.5, name); XCTAssertGreaterThan(hinge.height, hinge.width, name)
+            case .left: XCTAssertEqual(hinge.minX, 0, accuracy: 0.5, name); XCTAssertGreaterThan(hinge.height, hinge.width, name)
             }
-            XCTAssertEqual(l.hinge.minY, l.lid.minY, accuracy: 0.5, "\(size): hinge along the top")
-            XCTAssertTrue(l.lid.contains(l.hinge) && l.lid.contains(l.panel), "\(size)")
-            XCTAssertGreaterThanOrEqual(l.panel.minY, l.hinge.maxY, "\(size): panel below the hinge")
-            for light in [l.powerLight, l.chargeLight] {
-                XCTAssertTrue(l.hinge.contains(light), "\(size): lights on the hinge")
-            }
-            XCTAssertFalse(l.powerLight.intersects(l.chargeLight), "\(size)")
-            XCTAssertLessThan(l.powerLight.midX, l.chargeLight.midX, "\(size): power, then charge")
+            XCTAssertTrue(l.lid.contains(l.hinge) && l.lid.contains(l.panel), name)
+            XCTAssertGreaterThanOrEqual(l.panel.minY, l.hinge.maxY, "\(name): panel below the hinge")
+            for light in [l.powerLight, l.chargeLight] { XCTAssertTrue(l.hinge.contains(light), "\(name): lights on the hinge") }
+            XCTAssertLessThan(l.powerLight.midX, l.chargeLight.midX, "\(name): power, then charge")
         }
     }
 

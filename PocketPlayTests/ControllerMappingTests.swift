@@ -172,11 +172,8 @@ final class ControllerOnlyLayoutTests: XCTestCase {
 
     func testGameFillsTheSafeAreaAtItsShape() {
         for (name, size, insets) in shapes {
-            // The folded foldable's camera side doesn't count: the game may run under the camera.
-            let camera = SkinLayout.coverCamera(size: size, insets: insets) != nil
-            let side = camera ? 0 : max(insets.left, insets.right)
-            let safe = CGRect(x: side, y: insets.top, width: size.width - 2 * side,
-                              height: size.height - insets.top - insets.bottom)
+            // The whole display but an iPhone's island or notch (see FullScreenFitTests).
+            let safe = SkinLayout.gameRoom(size: size, insets: insets)
             for platform in [GamePlatform.gb, .gba, .snes] {
                 let l = SkinLayout.controllerOnly(size: size, insets: insets, platform: platform)
                 XCTAssertTrue(l.controllerOnly)
@@ -186,7 +183,7 @@ final class ControllerOnlyLayoutTests: XCTestCase {
                 XCTAssertTrue(abs(l.screen.width - safe.width) < 1 || abs(l.screen.height - safe.height) < 1, "\(name) \(platform): fills")
                 // Centred on the display (the folded foldable's camera may sit over the game).
                 XCTAssertEqual(l.screen.midX, size.width / 2, accuracy: 1, "\(name) \(platform): centred across")
-                XCTAssertEqual(l.screen.midY, size.height / 2, accuracy: max(1, abs(insets.top - insets.bottom) / 2 + 1), "\(name) \(platform): centred down")
+                XCTAssertEqual(l.screen.midY, size.height / 2, accuracy: 1, "\(name) \(platform): centred down")
                 XCTAssertTrue([l.dpad, l.a, l.b, l.l, l.r, l.start, l.select].allSatisfy(\.isEmpty), "\(name): no touch controls")
                 XCTAssertFalse(l.menu.isEmpty || l.home.isEmpty, "\(name): Menu and Home keys")
                 XCTAssertTrue(l.bounds.contains(l.menu) && l.bounds.contains(l.home), "\(name): Menu and Home on the display")

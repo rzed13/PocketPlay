@@ -11,6 +11,20 @@ enum HideTouchControlsSetting {
 }
 
 extension SkinLayout {
+    /// The room a game may fill with no skin round it (a controller connected, or full screen):
+    /// the whole display, centred, but for an iPhone's island or notch, kept clear on both
+    /// sides so the game stays centred. The foldable has only a small camera hole (the game
+    /// may run under it, as on any punch-hole phone) and a status bar strip that games hide,
+    /// and the home indicator floats over the game anywhere.
+    static func gameRoom(size: CGSize, insets: UIEdgeInsets) -> CGRect {
+        let full = CGRect(origin: .zero, size: size)
+        let short = min(size.width, size.height), long = max(size.width, size.height)
+        if short >= 440 && long > 0 && short / long > 0.6 { return full }
+        return size.width > size.height
+            ? full.insetBy(dx: max(insets.left, insets.right), dy: 0)
+            : full.insetBy(dx: 0, dy: insets.top)
+    }
+
     /// The gap between the DS and 3DS screens when they fill the display.
     static let controllerOnlyScreenGap: CGFloat = 6
     /// The small see-through Menu key in the corner.
@@ -29,27 +43,9 @@ extension SkinLayout {
         layout.touchPixels = platform.touchScreenSize
         layout.hasShoulders = platform.hasShoulders
         layout.hasFaceDiamond = platform.hasFourFaceButtons
-        // The folded foldable's camera is a small hole iOS reports as a whole side: the game
-        // may run under it. Elsewhere side insets match, so the game stays centred.
-        var insets = insets
-        if coverCamera(size: size, insets: insets) != nil {
-            insets.left = 0
-            insets.right = 0
-        } else {
-            let side = max(insets.left, insets.right)
-            insets.left = side
-            insets.right = side
-        }
-        let safe = CGRect(x: insets.left, y: insets.top, width: size.width - insets.left - insets.right,
-                          height: size.height - insets.top - insets.bottom)
-        /// Centred on the display, moved only as far as needed to stay in the safe area.
+        let safe = gameRoom(size: size, insets: insets)
         func centre(_ rect: CGRect) -> CGRect {
-            var r = rect
-            r.origin.x = size.width / 2 - r.width / 2
-            r.origin.y = size.height / 2 - r.height / 2
-            r.origin.x = min(max(r.minX, safe.minX), safe.maxX - r.width)
-            r.origin.y = min(max(r.minY, safe.minY), safe.maxY - r.height)
-            return r
+            CGRect(x: size.width / 2 - rect.width / 2, y: size.height / 2 - rect.height / 2, width: rect.width, height: rect.height)
         }
         if platform.hasTouchScreen {
             let topAspect = topScreenAspect(threeDS: platform == .n3ds), lowerAspect: CGFloat = 4.0 / 3.0

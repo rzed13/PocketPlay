@@ -36,6 +36,15 @@ if ! grep -q "PocketPlay: free the frame's image" "$SRC/src/video_core/renderer_
     patch -p1 -d "$SRC" --forward < "$ROOT/scripts/patches/azahar-screenshot-leak.patch"
 fi
 
+# A state kept the full path of each save folder, and iOS moves an app's folder when it's
+# reinstalled: a game started from such a state saved into a folder that no longer existed
+# and hung (Super Mario 3D Land). Paths in states are now relative to the user folder, and
+# old states' paths are moved to the current folder.
+if ! grep -q "RebaseAppContainerPath" "$SRC/src/common/file_util.h"; then
+    echo "==> Patching Azahar: paths in states"
+    patch -p1 -d "$SRC" --forward < "$ROOT/scripts/patches/azahar-state-paths.patch"
+fi
+
 grep -o 'n3ds_[a-z_0-9]*(' "$FRONTEND/EmuCore3DS.h" | tr -d '(' | sort -u | sed 's/^/_/' > "$BUILD/azahar-exports.txt"
 
 build_slice() { # name sdk

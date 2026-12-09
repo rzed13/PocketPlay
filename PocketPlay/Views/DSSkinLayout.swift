@@ -577,7 +577,8 @@ extension SkinLayout {
         let topAspect = Self.topScreenAspect(threeDS: threeDS)
 
         // The keys bottom right, the d-pad level with them bottom left.
-        let faceKey = (48.3 * u).rounded(), reach = 43.2 * u
+        // A little smaller than on the pad's reference, so the screens above get more height.
+        let faceKey = (44 * u).rounded(), reach = 39 * u
         let faceCentre = CGPoint(x: min(742 * ux, right - 4 - reach - faceKey / 2),
                                  y: bottom - 2 - faceKey / 2 - reach)
         placeFaceKeys(centre: faceCentre, reach: reach, key: faceKey)
@@ -588,7 +589,8 @@ extension SkinLayout {
             circlePad = inside(Self.square(center: CGPoint(x: left + 4 + side / 2, y: faceCentre.y), side: side))
             dpad = Self.square(center: CGPoint(x: circlePad.maxX + 10 * u + side / 2, y: circlePad.midY), side: side)
         } else {
-            let dpadSide = (134 * u).rounded()
+            // No taller than the keys' diamond, so it stays as clear of the bottom as they are.
+            let dpadSide = min(134 * u, 2 * reach + faceKey).rounded()
             dpad = inside(Self.square(center: CGPoint(x: max(109 * ux, left + 4 + dpadSide / 2), y: faceCentre.y),
                                       side: dpadSide))
         }
@@ -604,7 +606,7 @@ extension SkinLayout {
 
         // The screens side by side from the top, as large as fits clear of the controls,
         // with L and R hanging under their inner corners.
-        let gap = 26.7 * u, tabHeight = 37.7 * u, tabWidth = 150 * u
+        let gap = 14 * u, tabHeight = 37.7 * u, tabWidth = 150 * u
         let controls = [dpad, circlePad, a, b, x, y].filter { !$0.isEmpty } + keyLabels.map(\.frame) + [menu, start, select]
         // The screens' frames start a little below the top edge, so they're drawn whole.
         let frame = 3 * u
