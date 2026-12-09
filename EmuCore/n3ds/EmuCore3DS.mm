@@ -306,6 +306,24 @@ bool selfTestSaves(const std::string &userDir, std::string &report) {
     const std::string mount = FileSys::ArchiveSource_SDSaveData::GetSaveDataPathFor(sdmc, programId);
     FileUtil::DeleteDirRecursively(sdRoot());
 
+    // A state made before the app's folder moved names the old folder; loading it has to
+    // land in the current one (or the game saves into a folder that's gone, and hangs).
+    {
+        const std::string user = FileUtil::GetUserPath(FileUtil::UserPath::UserDir);
+        const auto at = user.find("/Containers/Data/Application/");
+        if (at == std::string::npos) {
+            step("app folder in the path", false, user);
+        } else {
+            const auto idEnd = user.find('/', at + 29);
+            const std::string old = user.substr(0, at + 29) + "00000000-0000-0000-0000-000000000000" + user.substr(idEnd);
+            const std::string saved = old + "sdmc/Nintendo 3DS/x/y/title/00040000/00054000/data/00000001/";
+            const std::string loaded = FileUtil::SerializePath(saved, false);
+            step("a state's old folder moves to the current one", loaded == user + "sdmc/Nintendo 3DS/x/y/title/00040000/00054000/data/00000001/", loaded);
+            const std::string here = FileUtil::SerializePath(FileUtil::SerializePath(mount, true), false);
+            step("a state's path round trip", here == mount, here);
+        }
+    }
+
     auto fresh = source.Open(ArchiveIdCode::SaveData, FileSys::Path(""), programId);
     step("a new save isn't formatted yet", fresh.Failed(), fresh.Failed() ? hex(fresh.Code().raw) : "opened");
     FileSys::ArchiveFormatInfo info{};

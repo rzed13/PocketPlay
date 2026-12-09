@@ -1,0 +1,213 @@
+diff -ruN a/src/common/file_util.cpp b/src/common/file_util.cpp
+--- a/src/common/file_util.cpp	2026-12-09 14:59:49
++++ b/src/common/file_util.cpp	2026-12-09 15:00:04
+@@ -1065,7 +1065,38 @@
+     StringReplace(result, "%CITRA_USER_DIR%", GetUserPath(UserPath::UserDir), is_saving);
+     StringReplace(result, "%CITRA_USER_SDMC%", GetUserPath(UserPath::SDMCDir), is_saving);
+     StringReplace(result, "%CITRA_USER_NAND%", GetUserPath(UserPath::NANDDir), is_saving);
++    if (!is_saving) {
++        result = RebaseAppContainerPath(result);
++    }
+     return result;
++}
++
++// PocketPlay: iOS gives an app's data folder a new ID when the app is reinstalled (and at
++// times when it's updated), so a path saved in a state can name a folder that's gone. A
++// path in another copy of the app's container is moved to the current one.
++std::string RebaseAppContainerPath(const std::string& path) {
++    static constexpr std::string_view marker = "/Containers/Data/Application/";
++    const std::string& user = GetUserPath(UserPath::UserDir);
++    const auto container_end = [](const std::string& p) -> std::size_t {
++        const auto at = p.find(marker);
++        if (at == std::string::npos) {
++            return std::string::npos;
++        }
++        const auto slash = p.find('/', at + marker.size());
++        return slash == std::string::npos ? p.size() : slash;
++    };
++    const auto path_end = container_end(path);
++    const auto user_end = container_end(user);
++    if (path_end == std::string::npos || user_end == std::string::npos) {
++        return path;
++    }
++    // Compare from the marker: "/var/..." and "/private/var/..." are the same folder.
++    const auto path_id = path.substr(path.find(marker), path_end - path.find(marker));
++    const auto user_id = user.substr(user.find(marker), user_end - user.find(marker));
++    if (path_id == user_id) {
++        return path;
++    }
++    return user.substr(0, user_end) + path.substr(path_end);
+ }
+ 
+ const std::string& GetUserPath(UserPath path) {
+diff -ruN a/src/common/file_util.h b/src/common/file_util.h
+--- a/src/common/file_util.h	2026-12-09 15:00:09
++++ b/src/common/file_util.h	2026-12-09 15:00:09
+@@ -78,6 +78,9 @@
+ // Replaces install-specific paths with standard placeholders, and back again
+ std::string SerializePath(const std::string& input, bool is_saving);
+ 
++// PocketPlay: a path in an older copy of the iOS app's data folder, moved to the current one
++std::string RebaseAppContainerPath(const std::string& path);
++
+ // A serializable path string
+ struct Path : public boost::serialization::wrapper_traits<const Path> {
+     std::string& str;
+diff -ruN a/src/core/file_sys/archive_extsavedata.h b/src/core/file_sys/archive_extsavedata.h
+--- a/src/core/file_sys/archive_extsavedata.h	2026-12-09 14:59:51
++++ b/src/core/file_sys/archive_extsavedata.h	2026-12-09 15:00:04
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/file_util.h"
+ #include <memory>
+ #include <optional>
+ #include <span>
+@@ -87,7 +88,7 @@
+         ar& boost::serialization::base_object<ArchiveFactory>(*this);
+         ar& boost::serialization::base_object<ArticCacheProvider>(*this);
+         ar & type;
+-        ar & mount_point;
++        ar& FileUtil::Path::make(mount_point); // PocketPlay: host paths relative to the user folder
+     }
+     friend class boost::serialization::access;
+ };
+diff -ruN a/src/core/file_sys/archive_nand.h b/src/core/file_sys/archive_nand.h
+--- a/src/core/file_sys/archive_nand.h	2026-12-09 14:59:50
++++ b/src/core/file_sys/archive_nand.h	2026-12-09 15:00:04
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/file_util.h"
+ #include <memory>
+ #include <string>
+ #include <boost/serialization/base_object.hpp>
+@@ -50,7 +51,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArchiveBackend>(*this);
+-        ar & mount_point;
++        ar& FileUtil::Path::make(mount_point); // PocketPlay: host paths relative to the user folder
+         ar & archive_type;
+     }
+     friend class boost::serialization::access;
+@@ -103,7 +104,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArchiveFactory>(*this);
+-        ar & nand_directory;
++        ar& FileUtil::Path::make(nand_directory); // PocketPlay: host paths relative to the user folder
+         ar & archive_type;
+     }
+     friend class boost::serialization::access;
+diff -ruN a/src/core/file_sys/archive_sdmc.h b/src/core/file_sys/archive_sdmc.h
+--- a/src/core/file_sys/archive_sdmc.h	2026-12-09 14:59:50
++++ b/src/core/file_sys/archive_sdmc.h	2026-12-09 15:00:04
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/file_util.h"
+ #include <memory>
+ #include <string>
+ #include <boost/serialization/base_object.hpp>
+@@ -47,7 +48,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArchiveBackend>(*this);
+-        ar & mount_point;
++        ar& FileUtil::Path::make(mount_point); // PocketPlay: host paths relative to the user folder
+     }
+     friend class boost::serialization::access;
+ };
+@@ -79,7 +80,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArchiveFactory>(*this);
+-        ar & sdmc_directory;
++        ar& FileUtil::Path::make(sdmc_directory); // PocketPlay: host paths relative to the user folder
+     }
+     friend class boost::serialization::access;
+ };
+diff -ruN a/src/core/file_sys/archive_sdmcwriteonly.h b/src/core/file_sys/archive_sdmcwriteonly.h
+--- a/src/core/file_sys/archive_sdmcwriteonly.h	2026-12-09 14:59:50
++++ b/src/core/file_sys/archive_sdmcwriteonly.h	2026-12-09 15:00:04
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/file_util.h"
+ #include "core/file_sys/archive_sdmc.h"
+ 
+ namespace FileSys {
+@@ -65,7 +66,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArchiveFactory>(*this);
+-        ar & sdmc_directory;
++        ar& FileUtil::Path::make(sdmc_directory); // PocketPlay: host paths relative to the user folder
+     }
+     friend class boost::serialization::access;
+ };
+diff -ruN a/src/core/file_sys/archive_source_sd_savedata.h b/src/core/file_sys/archive_source_sd_savedata.h
+--- a/src/core/file_sys/archive_source_sd_savedata.h	2026-12-09 14:59:50
++++ b/src/core/file_sys/archive_source_sd_savedata.h	2026-12-09 15:00:04
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/file_util.h"
+ #include <memory>
+ #include <string>
+ #include <boost/serialization/export.hpp>
+@@ -51,7 +52,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArticCacheProvider>(*this);
+-        ar & mount_point;
++        ar& FileUtil::Path::make(mount_point); // PocketPlay: host paths relative to the user folder
+     }
+     friend class boost::serialization::access;
+ };
+diff -ruN a/src/core/file_sys/archive_systemsavedata.h b/src/core/file_sys/archive_systemsavedata.h
+--- a/src/core/file_sys/archive_systemsavedata.h	2026-12-09 14:59:50
++++ b/src/core/file_sys/archive_systemsavedata.h	2026-12-09 15:00:04
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/file_util.h"
+ #include <memory>
+ #include <string>
+ #include <boost/serialization/export.hpp>
+@@ -56,7 +57,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArchiveFactory>(*this);
+-        ar & base_path;
++        ar& FileUtil::Path::make(base_path); // PocketPlay: host paths relative to the user folder
+     }
+     friend class boost::serialization::access;
+ };
+diff -ruN a/src/core/file_sys/savedata_archive.h b/src/core/file_sys/savedata_archive.h
+--- a/src/core/file_sys/savedata_archive.h	2026-12-09 14:59:49
++++ b/src/core/file_sys/savedata_archive.h	2026-12-09 15:00:04
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/file_util.h"
+ #include <string>
+ #include "core/file_sys/archive_backend.h"
+ #include "core/file_sys/directory_backend.h"
+@@ -43,7 +44,7 @@
+     template <class Archive>
+     void serialize(Archive& ar, const unsigned int) {
+         ar& boost::serialization::base_object<ArchiveBackend>(*this);
+-        ar & mount_point;
++        ar& FileUtil::Path::make(mount_point); // PocketPlay: host paths relative to the user folder
+         ar & allow_zero_size_create;
+     }
+     friend class boost::serialization::access;
