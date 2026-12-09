@@ -1,0 +1,31 @@
+[
+  {
+    "version": "0.5.0",
+    "notes": [
+      "Cheats for GB, GBC, GBA, SNES and DS, kept in sync between devices.",
+      "Rewind (Settings › Gameplay, off by default; not for 3DS).",
+      "0.5× slow motion. Fast forward is now 2× or 4×.",
+      "Unlimited named save states you can rename, lock and delete in bulk.",
+      "Automatic save states (off by default) keep the last 5.",
+      "Quick Save makes a new state each time.",
+      "Record Clip, and a choice of screenshot size."
+    ]
+  },
+  {
+    "version": "0.4.1",
+    "notes": [
+      "3DS: a fix aimed at saves that never finish (Super Mario 3D Land).",
+      "Pause DS Games When Closed: folding the Duo sleeps a DS or 3DS game and shows the closed case."
+    ]
+  },
+  {
+    "version": "0.4.0",
+    "notes": [
+      "Games start at once; \"Syncing save…\" shows only while a sync is still running.",
+      "Sync never downloads games by itself: Save Sync › ROMs has Download All, or download per game.",
+      "Upload ROMs to Cloud.",
+      "Renaming a game syncs everywhere.",
+      "Delete Save… and Delete All Save States… in each game's menu, restorable for 30 days."
+    ]
+  }
+]

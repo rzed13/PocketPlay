@@ -499,18 +499,25 @@ extension SkinView {
         path.stroke()
     }
 
-    /// L or R: a tab under the touch screen's corner, rounded on its outer bottom and inner top.
+    /// L or R: a tab under the touch screen's corner, rounded on its outer bottom and inner top;
+    /// held sideways, a squared-off key with only its corners softened.
     private func drawTab(_ ctx: CGContext, _ rect: CGRect, _ label: String, leftSide: Bool, _ p: DSPalette) {
         guard !rect.isEmpty else { return }
         let round = min(rect.height * 0.7, 18)
         let body = rect.insetBy(dx: 1.2, dy: 1.2)
-        let path = leftSide
+        let square = layout.mode == .landscape
+        let path = square
+            ? UIBezierPath(roundedRect: body, cornerRadius: Self.squareTabCorner)
+            : leftSide
             ? Self.roundedPath(body, tl: 2, tr: round, br: 3, bl: round)
             : Self.roundedPath(body, tl: round, tr: 2, br: round, bl: 3)
         chunky(ctx, path, rect, p, lineWidth: 2.2)
         drawText(label, in: rect.offsetBy(dx: 0, dy: -0.5), size: min(rect.height * 0.55, 16),
                  color: Self.mix(p.fill, p.outline, 0.6), weight: .semibold)
     }
+
+    /// The corner radius of L and R held sideways.
+    static let squareTabCorner: CGFloat = 4
 
     private func drawChunkyDPad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette) {
         guard !rect.isEmpty else { return }

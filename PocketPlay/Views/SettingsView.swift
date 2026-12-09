@@ -50,6 +50,7 @@ struct SettingsView: View {
                     } label: {
                         LabeledContent("Save Sync", value: sync.service.title)
                     }
+                    NavigationLink("What's New") { WhatsNewView(releases: ReleaseNotes.all) }
                     NavigationLink("Credits") { CreditsView() }
                 }
                 #if SHOW_DEV_TOOLS

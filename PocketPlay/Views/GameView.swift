@@ -198,6 +198,8 @@ struct GameView: View {
           .ignoresSafeArea()
         }
         .background(Color.black.ignoresSafeArea())
+        // On the foldable, the game turns to suit the screen it's on after folding or opening.
+        .followsFold()
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         // A thumb on a key by the bottom edge mustn't swipe home (a second swipe still does).
