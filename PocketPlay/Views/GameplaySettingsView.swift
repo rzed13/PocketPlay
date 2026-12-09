@@ -49,12 +49,12 @@ struct LibrarySettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show Recent", isOn: $showRecent)
+                Toggle("Show All", isOn: $showRecent)
                 Toggle("Show Favorites", isOn: $showFavorites)
             } header: {
                 Text("Pages")
             } footer: {
-                Text("Recent lists every game, most recently played first. Favorites shows the games you star (touch and hold a game). Each console has a page of its own.")
+                Text("All lists every game; sort it by name, recently played, date added or console. Favorites shows the games you star (touch and hold a game). Each console has a page of its own.")
             }
         }
         .navigationTitle("Library")

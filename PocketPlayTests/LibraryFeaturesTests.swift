@@ -230,7 +230,18 @@ final class LibraryFeaturesTests: XCTestCase {
         XCTAssertEqual(LibraryPage.favorites.games(from: all, favorites: [alpha.id, zelda.id]).map(\.title), ["Zeta Quest", "Alpha Run"])
         XCTAssertEqual(LibraryPage.console(.gb).games(from: all, search: "zeta"), [])
 
+        XCTAssertEqual(LibraryPage.recent.title, "All")
+        XCTAssertEqual(LibraryPage.recent.games(from: all, sort: .title, reversed: true).map(\.title), ["Zeta Quest", "Mid Kart", "Alpha Run"])
         let defaults = UserDefaults(suiteName: "LibrarySort-\(UUID().uuidString)")!
+        // Choosing a sort again turns it around; a different one starts the usual way.
+        LibraryPage.recent.choose(.title, defaults)
+        XCTAssertEqual(LibraryPage.recent.sort(defaults), .title)
+        XCTAssertFalse(LibraryPage.recent.isReversed(defaults))
+        LibraryPage.recent.choose(.title, defaults)
+        XCTAssertTrue(LibraryPage.recent.isReversed(defaults))
+        LibraryPage.recent.choose(.console, defaults)
+        XCTAssertFalse(LibraryPage.recent.isReversed(defaults))
+        defaults.removeObject(forKey: LibraryPage.recent.sortKey)
         XCTAssertEqual(LibraryPage.console(.gb).sort(defaults), .recentlyPlayed)
         defaults.set(LibrarySort.title.rawValue, forKey: LibraryPage.console(.gb).sortKey)
         XCTAssertEqual(LibraryPage.console(.gb).sort(defaults), .title)

@@ -69,7 +69,32 @@ struct LibraryView: View {
 
     private func sortBinding(_ page: LibraryPage) -> Binding<LibrarySort> {
         Binding(get: { _ = sortRevision; return page.sort() },
-                set: { UserDefaults.standard.set($0.rawValue, forKey: page.sortKey); sortRevision += 1 })
+                set: { page.choose($0); sortRevision += 1 })
+    }
+
+    private func isReversed(_ page: LibraryPage) -> Bool {
+        _ = sortRevision
+        return page.isReversed()
+    }
+
+    /// Sort By: the chosen order has a tick and an arrow; choosing it again turns it around.
+    @ViewBuilder private func sortMenu(_ page: LibraryPage) -> some View {
+        let current = sortBinding(page).wrappedValue
+        let reversed = isReversed(page)
+        Section("Sort By") {
+            ForEach(LibrarySort.allCases) { sort in
+                Button {
+                    sortBinding(page).wrappedValue = sort
+                } label: {
+                    if sort == current {
+                        let direction = reversed ? sort.reversedDirection : sort.usualDirection
+                        Label("\(sort.title), \(direction.label)", systemImage: direction.arrow)
+                    } else {
+                        Text(sort.title)
+                    }
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -78,12 +103,13 @@ struct LibraryView: View {
                 if library.games.isEmpty {
                     emptyState
                 } else {
-                    // Swipe sideways between Recent and one page per console, like the Home Screen.
+                    // Swipe sideways between All, Favorites and one page per console, like the Home Screen.
                     let favorites = self.favorites
                     TabView(selection: page) {
                         ForEach(pages, id: \.self) { page in
                             grid(page.games(from: library.games, favorites: favorites, search: search,
-                                            sort: sortBinding(page).wrappedValue), searching: !search.isEmpty)
+                                            sort: sortBinding(page).wrappedValue, reversed: isReversed(page)),
+                                 searching: !search.isEmpty)
                                 .tag(page)
                         }
                     }
@@ -115,9 +141,7 @@ struct LibraryView: View {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if !library.games.isEmpty {
                         Menu {
-                            Picker("Sort By", selection: sortBinding(page.wrappedValue)) {
-                                ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
-                            }
+                            sortMenu(page.wrappedValue)
                         } label: {
                             Image(systemName: "arrow.up.arrow.down")
                         }

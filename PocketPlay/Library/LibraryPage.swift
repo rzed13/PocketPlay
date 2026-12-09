@@ -4,20 +4,21 @@
 
 import Foundation
 
-/// A page of the library: recently played, favorites, or one console's games.
+/// A page of the library: every game ("All"; stored as "recent", its name before 0.6.1),
+/// favorites, or one console's games.
 enum LibraryPage: Hashable {
     case recent
     case favorites
     case console(GamePlatform)
 
     static let storageKey = "library.page"
-    /// Settings › Library: whether the Recent and Favorites pages are shown.
+    /// Settings › Library: whether the All and Favorites pages are shown.
     static let showRecentKey = "library.showRecent"
     static let showFavoritesKey = "library.showFavorites"
 
     var title: String {
         switch self {
-        case .recent: return "Recent"
+        case .recent: return "All"
         case .favorites: return "Favorites"
         case .console(let platform): return platform.displayName
         }
@@ -40,9 +41,9 @@ enum LibraryPage: Hashable {
         }
     }
 
-    /// Recent, Favorites (when something is starred), then a page for each
-    /// console that has games, in console order. Recent and Favorites can be
-    /// turned off in Settings; with nothing else to show, Recent stays.
+    /// All, Favorites (when something is starred), then a page for each
+    /// console that has games, in console order. All and Favorites can be
+    /// turned off in Settings; with nothing else to show, All stays.
     static func pages(for games: [Game], favorites: Set<UUID> = [], showRecent: Bool = true,
                       showFavorites: Bool = true) -> [LibraryPage] {
         var pages: [LibraryPage] = []
@@ -70,9 +71,24 @@ enum LibraryPage: Hashable {
         defaults.string(forKey: sortKey).flatMap(LibrarySort.init(rawValue:)) ?? .recentlyPlayed
     }
 
+    /// The page's order turned around (choosing its sort again flips it).
+    var reversedKey: String { "library.sortReversed.\(rawValue)" }
+
+    func isReversed(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: reversedKey) }
+
+    /// Choosing `sort`: a new order starts the usual way round; the same one again turns it around.
+    func choose(_ sort: LibrarySort, _ defaults: UserDefaults = .standard) {
+        if sort == self.sort(defaults) {
+            defaults.set(!isReversed(defaults), forKey: reversedKey)
+        } else {
+            defaults.set(sort.rawValue, forKey: sortKey)
+            defaults.set(false, forKey: reversedKey)
+        }
+    }
+
     /// This page's games matching `search` (by title; empty matches all), in `sort` order.
     func games(from all: [Game], favorites: Set<UUID> = [], search: String = "",
-               sort: LibrarySort = .recentlyPlayed) -> [Game] {
+               sort: LibrarySort = .recentlyPlayed, reversed: Bool = false) -> [Game] {
         let query = search.trimmingCharacters(in: .whitespaces)
         return all.filter { game in
             switch self {
@@ -82,7 +98,7 @@ enum LibraryPage: Hashable {
             }
             return query.isEmpty || game.title.localizedStandardContains(query)
         }
-        .sorted(by: sort.areInIncreasingOrder)
+        .sorted { reversed ? sort.areInIncreasingOrder($1, $0) : sort.areInIncreasingOrder($0, $1) }
     }
 }
 
@@ -94,10 +110,27 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .title: return "Title"
+        case .title: return "Name"
         case .recentlyPlayed: return "Recently Played"
         case .dateAdded: return "Date Added"
         case .console: return "Console"
+        }
+    }
+
+    /// Which way the usual order runs, and the other way, for the sort menu's arrow.
+    var usualDirection: (arrow: String, label: String) {
+        switch self {
+        case .title: return ("arrow.down", "A to Z")
+        case .recentlyPlayed, .dateAdded: return ("arrow.down", "newest first")
+        case .console: return ("arrow.down", "oldest console first")
+        }
+    }
+
+    var reversedDirection: (arrow: String, label: String) {
+        switch self {
+        case .title: return ("arrow.up", "Z to A")
+        case .recentlyPlayed, .dateAdded: return ("arrow.up", "oldest first")
+        case .console: return ("arrow.up", "newest console first")
         }
     }
 
