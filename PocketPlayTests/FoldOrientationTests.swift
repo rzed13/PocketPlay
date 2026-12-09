@@ -147,4 +147,24 @@ final class FoldOrientationTests: XCTestCase {
         XCTAssertEqual(FoldMemory.turned(i, by: 90), UIEdgeInsets(top: 4, left: 1, bottom: 2, right: 3))
         XCTAssertEqual(FoldMemory.turned(i, by: 180), UIEdgeInsets(top: 3, left: 4, bottom: 1, right: 2))
     }
+
+    /// While the unfold restore lands, UIKit animations are off (no swing-away-and-back),
+    /// and they always come back: when released, or on their own after the limit.
+    @MainActor func testUnfoldHoldsAnimationsOffThenBack() {
+        XCTAssertTrue(UIView.areAnimationsEnabled)
+        FoldOrientation.holdAnimations()
+        XCTAssertFalse(UIView.areAnimationsEnabled)
+        FoldOrientation.releaseAnimations()
+        XCTAssertTrue(UIView.areAnimationsEnabled)
+        XCTAssertNil(FoldOrientation.animationHold)
+
+        FoldOrientation.holdAnimations(limit: 0.2)
+        XCTAssertFalse(UIView.areAnimationsEnabled)
+        let back = expectation(description: "animations back on")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            XCTAssertTrue(UIView.areAnimationsEnabled)
+            back.fulfill()
+        }
+        wait(for: [back], timeout: 2)
+    }
 }
