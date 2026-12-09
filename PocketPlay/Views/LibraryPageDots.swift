@@ -16,7 +16,7 @@ struct LibraryPageDots: View {
             ForEach(pages, id: \.self) { page in
                 let selected = page == selection
                 Button {
-                    withAnimation(.easeInOut(duration: 0.25)) { selection = page }
+                    selection = page
                 } label: {
                     PageMark(page: page, selected: selected)
                         .frame(width: 18, height: 18)

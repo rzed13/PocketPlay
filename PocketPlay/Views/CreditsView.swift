@@ -125,7 +125,7 @@ struct CreditsView: View {
                 NavigationLink("inih, by Ben Hoyt (BSD 3-Clause)") {
                     LicenseTextView(title: "inih", file: "inih-LICENSE")
                 }
-                Text("CRC-32 routine by Gary S. Brown (free to use without restriction). MurmurHash3 by Austin Appleby (public domain).")
+                Text("CRC-32 routine by Gary S. Brown (free to use without restriction). MurmurHash3 by Austin Appleby (public domain). LZMA SDK 19.00 by Igor Pavlov (public domain), used to open .7z archives.")
                     .font(.subheadline)
             }
             Section("Box Art") {

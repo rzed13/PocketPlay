@@ -108,6 +108,8 @@ terms. Every licence below is compatible with GPL-3.0-or-later.
 - **CRC-32 routine**, Copyright © 1986 Gary S. Brown. "You may use this program,
   or code or tables extracted from it, as desired without restriction."
 - **MurmurHash3**, by Austin Appleby. Public domain.
+- **LZMA SDK 19.00**, by Igor Pavlov. Public domain. PocketPlay uses its 7z
+  reader (from mGBA's source tree) to import games from .7z archives.
 
 ## Downloaded at runtime, not included
 
