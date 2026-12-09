@@ -4,7 +4,7 @@
 
 import SwiftUI
 
-/// Library › (touch and hold a GBA game) › Link Cable…: choose player 2's game.
+/// Library › (touch and hold a GBA, Game Boy or Game Boy Color game) › Link Cable…: choose player 2's game.
 struct LinkCablePicker: View {
     let first: Game
     let games: [Game]
@@ -51,7 +51,7 @@ struct LinkPair: Identifiable {
     var id: String { first.id.uuidString + second.id.uuidString }
 }
 
-/// Two GBA games joined by a link cable. The game being played fills the
+/// Two games joined by a link cable. The game being played fills the
 /// screen with its controls; the other shows small in the corner. Tap it to
 /// switch: the touch controls, a game controller and the sound follow.
 struct LinkPlayView: View {
@@ -69,20 +69,21 @@ struct LinkPlayView: View {
         GeometryReader { safe in
           GeometryReader { geo in
             let insets = safe.safeAreaInsets
+            let platforms = [pair.first.platform, pair.second.platform]
             let layout = SkinLayout(size: geo.size,
                                     insets: UIEdgeInsets(top: insets.top, left: insets.leading,
                                                          bottom: insets.bottom, right: insets.trailing),
-                                    platform: .gba)
+                                    platform: platforms[active])
             ZStack(alignment: .topLeading) {
                 Color.black
                 if let cable {
                     let main = cable.players[active], other = cable.players[1 - active]
-                    ScreenView(session: main, platform: .gba, usesTV: false)
+                    ScreenView(session: main, platform: platforms[active], usesTV: false)
                         .id("main\(active)")
                         .frame(width: layout.screen.width, height: layout.screen.height)
                         .offset(x: layout.screen.minX, y: layout.screen.minY)
                         .allowsHitTesting(false)
-                    ControllerSkin(layout: layout, style: SkinStyle(platform: .gba), input: main.input, onHome: quit) {
+                    ControllerSkin(layout: layout, style: SkinStyle(platform: platforms[active]), input: main.input, onHome: quit) {
                         showingMenu = true
                     }
                     if !layout.home.isEmpty {
@@ -97,9 +98,10 @@ struct LinkPlayView: View {
                             .accessibilityIdentifier("link.home")
                             .accessibilityAction { quit() }
                     }
-                    let small = CGSize(width: layout.screen.width * 0.34, height: layout.screen.width * 0.34 * 2 / 3)
+                    let otherAspect: CGFloat = platforms[1 - active] == .gba ? 2.0 / 3 : 0.9
+                    let small = CGSize(width: layout.screen.width * 0.34, height: layout.screen.width * 0.34 * otherAspect)
                     Button { switchPlayers() } label: {
-                        ScreenView(session: other, platform: .gba, usesTV: false)
+                        ScreenView(session: other, platform: platforms[1 - active], usesTV: false)
                             .id("small\(active)")
                             .frame(width: small.width, height: small.height)
                             .allowsHitTesting(false)

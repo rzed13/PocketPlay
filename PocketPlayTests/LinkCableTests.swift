@@ -141,4 +141,29 @@ final class LinkCableTests: XCTestCase {
         defer { emu_destroy(gbCore) }
         XCTAssertNil(emu_link_create(gba, gbCore), "a Game Boy game isn't a GBA")
     }
+
+    /// Game Boy and Game Boy Color games link on one phone too, through the
+    /// same link the two-phone cable uses, one frame long.
+    func testGameBoyAndColorLinkOnThisPhone() throws {
+        let one = try NetLinkTests.makeGBROM(parent: true, title: "GBONE", in: folder)
+        let two = try NetLinkTests.makeGBROM(parent: false, title: "GBCTWO", color: true, in: folder)
+        let gameOne = Game(id: UUID(), title: "One", platform: .gb, romFileName: "GBONE.gb", dateAdded: Date())
+        let gameTwo = Game(id: UUID(), title: "Two", platform: .gbc, romFileName: "GBCTWO.gbc", dateAdded: Date())
+        XCTAssertTrue(LinkCable.canLink(gameOne, gameTwo))
+        let gba = Game(id: UUID(), title: "Adv", platform: .gba, romFileName: "a.gba", dateAdded: Date())
+        XCTAssertFalse(LinkCable.canLink(gameOne, gba), "a Game Boy game doesn't link with a GBA one")
+        let cable = try LinkCable(first: (gameOne, one, folder.appendingPathComponent("1.sav")),
+                                  second: (gameTwo, two, folder.appendingPathComponent("2.sav")))
+        cable.start()
+        Thread.sleep(forTimeInterval: 2)
+        cable.players[0].stop()
+        var log = [UInt8](repeating: 0, count: 256)
+        for (index, core) in cable.players.map(\.core).enumerated() {
+            XCTAssertTrue(emu_read_memory(core, 0xC100, &log, 256))
+            let breaks = (0..<256).filter { log[($0 + 1) % 256] &- log[$0] != 1 }.count
+            XCTAssertEqual(breaks, 0, "player \(index + 1)'s log: \(log.prefix(16))")
+        }
+        cable.close()
+        XCTAssertTrue(cable.players.allSatisfy(\.isClosed))
+    }
 }

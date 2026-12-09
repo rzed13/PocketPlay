@@ -5,21 +5,44 @@
 import EmuCore
 import Foundation
 
-/// Two Game Boy Advance games on this device joined by a link cable, for
-/// trading and battles between two of your own saves. Player 1's session runs
-/// the emulation thread; player 2's is never started on its own: each frame
-/// runs both, in step, through EmuLink (mGBA's lockstep).
+/// Two games on this device joined by a link cable, for trading and battles
+/// between two of your own saves: two Game Boy Advance games, or two Game Boy
+/// and Game Boy Color games. Player 1's session runs the emulation thread;
+/// player 2's is never started on its own: each frame runs both. GBA games
+/// are held in step by EmuLink (mGBA's lockstep); Game Boy games by
+/// PocketPlay's own link (EmuNetLink), here with the shortest cable, one frame.
 final class LinkCable: ObservableObject {
     enum LinkError: LocalizedError {
         case notLinkable
-        var errorDescription: String? { "Both games need to be Game Boy Advance games." }
+        var errorDescription: String? {
+            "Both games need to be Game Boy Advance games, or both Game Boy or Game Boy Color games."
+        }
+    }
+
+    /// Which games can be linked: GBA with GBA, and the Game Boy family together.
+    enum Family: Equatable {
+        case gameBoy, gba
+        init?(_ platform: GamePlatform) {
+            switch platform {
+            case .gb, .gbc: self = .gameBoy
+            case .gba: self = .gba
+            default: return nil
+            }
+        }
+    }
+
+    static func canLink(_ a: Game, _ b: Game) -> Bool {
+        guard let family = Family(a.platform) else { return false }
+        return Family(b.platform) == family
     }
 
     let players: [EmulatorSession]
     /// Whose game the touch controls, the controller and the sound follow (0 or 1).
     @Published var active = 0 { didSet { applySound() } }
 
-    private let link: OpaquePointer
+    /// The GBA cable (EmuLink), or the Game Boy one: a link per player.
+    private let link: OpaquePointer?
+    private let gameBoyLinks: [OpaquePointer]
     private var closed = false
     private let saves: [URL]
 
@@ -47,13 +70,26 @@ final class LinkCable: ObservableObject {
     }
 
     init(first: (game: Game, rom: URL, save: URL), second: (game: Game, rom: URL, save: URL)) throws {
+        guard Self.canLink(first.game, second.game) else { throw LinkError.notLinkable }
+        // mGBA runs both (it has the link port; SameBoy's isn't wired up here).
         let one = try EmulatorSession(game: first.game, romURL: first.rom, saveURL: first.save, core: .mgba)
         let two = try EmulatorSession(game: second.game, romURL: second.rom, saveURL: second.save, core: .mgba)
-        guard let link = emu_link_create(one.core, two.core) else {
-            one.close(); two.close()
-            throw LinkError.notLinkable
+        if Family(first.game.platform) == .gba {
+            guard let link = emu_link_create(one.core, two.core) else {
+                one.close(); two.close()
+                throw LinkError.notLinkable
+            }
+            self.link = link
+            gameBoyLinks = []
+        } else {
+            guard let a = emu_netlink_create(one.core, 0, 1) else { one.close(); two.close(); throw LinkError.notLinkable }
+            guard let b = emu_netlink_create(two.core, 1, 1) else {
+                emu_netlink_destroy(a); one.close(); two.close()
+                throw LinkError.notLinkable
+            }
+            link = nil
+            gameBoyLinks = [a, b]
         }
-        self.link = link
         players = [one, two]
         // Sync leaves an open game's save alone.
         saves = [first.save, second.save]
@@ -61,9 +97,25 @@ final class LinkCable: ObservableObject {
         let guest = two
         var scratch = [Int16](repeating: 0, count: 8192)
         // On player 1's emulation thread, in place of each of its frames.
-        one.linkedRun = { [link] in
+        let runBoth: () -> Void
+        if let link {
+            runBoth = { emu_link_run_frame(link) }
+        } else {
+            // Each game's frame, then its packet straight to the other.
+            let links = gameBoyLinks
+            var packet = [UInt8](repeating: 0, count: Int(EMU_NET_LINK_MAX_PACKET))
+            runBoth = {
+                packet.withUnsafeMutableBufferPointer { buffer in
+                    for side in 0..<2 where emu_netlink_ready(links[side]) {
+                        let length = emu_netlink_run_frame(links[side], buffer.baseAddress, buffer.count)
+                        _ = emu_netlink_receive(links[1 - side], buffer.baseAddress, length)
+                    }
+                }
+            }
+        }
+        one.linkedRun = {
             emu_set_keys(guest.core, guest.input.currentMask)
-            emu_link_run_frame(link)
+            runBoth()
             scratch.withUnsafeMutableBufferPointer { buffer in
                 while case let frames = emu_read_audio(guest.core, buffer.baseAddress, buffer.count / 2), frames > 0 {
                     guest.audio.push(buffer.baseAddress!, frames: Int(frames))
@@ -105,7 +157,8 @@ final class LinkCable: ObservableObject {
         players[1].audio.stop()
         // Both games have stopped: write their battery saves before anything closes.
         players.forEach { _ = emu_flush_save($0.core) }
-        emu_link_destroy(link)
+        if let link { emu_link_destroy(link) }
+        gameBoyLinks.forEach { emu_netlink_destroy($0) }
         players[0].linkedRun = nil
         players.forEach { $0.close() }
         saves.forEach { OpenGames.shared.remove(saveURL: $0) }

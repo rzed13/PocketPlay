@@ -48,7 +48,7 @@ struct LibraryView: View {
     /// Bumped when a page's sort changes, so the page redraws.
     @State private var sortRevision = 0
     @State private var showingInfo: Game?
-    /// Link Cable: the GBA game whose player 2 is being chosen, then the pair playing.
+    /// Link Cable: the GBA or Game Boy game whose player 2 is being chosen, then the pair playing.
     @State private var linkSource: Game?
     @State private var linking: LinkPair?
     @State private var showingSoundtracks = false
@@ -348,7 +348,7 @@ struct LibraryView: View {
                 SoundtrackListView(documents: library.documents)
             }
             .sheet(item: $linkSource) { first in
-                LinkCablePicker(first: first, games: library.games.filter { $0.platform == .gba }
+                LinkCablePicker(first: first, games: library.games.filter { LinkCable.canLink(first, $0) }
                                     .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }) { second in
                     linkSource = nil
                     // A game waiting in the background is ended first: both players need the emulator.
@@ -523,7 +523,7 @@ struct LibraryView: View {
             Label(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "star.slash" : "star")
         }
         Button { showingInfo = game } label: { Label("Game Settings", systemImage: "slider.horizontal.3") }
-        if game.platform == .gba {
+        if LinkCable.Family(game.platform) != nil {
             Button { linkSource = game } label: { Label("Link Cable…", systemImage: "cable.connector") }
         }
         Button {
