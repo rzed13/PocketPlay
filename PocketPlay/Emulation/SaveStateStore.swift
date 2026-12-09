@@ -110,6 +110,7 @@ final class SaveStateStore {
     }
 
     func recordQuickSave(_ slot: Int) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? "\(slot)".write(to: quickRecordURL, atomically: true, encoding: .utf8)
     }
 
@@ -117,6 +118,8 @@ final class SaveStateStore {
     func save(slot: Int, session: EmulatorSession, completion: @escaping (Bool) -> Void) {
         let stateURL = self.stateURL(slot), thumbURL = self.thumbnailURL(slot), infoURL = self.infoURL(slot)
         let sidecar = session.emulationCore.stamp.sidecar
+        // The folder is in the Files app, where it may have been deleted.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         session.perform { [weak session] core in
             let ok = emu_save_state(core, stateURL.path)
             if ok, let image = session?.makeImage() {

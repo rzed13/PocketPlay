@@ -5,8 +5,9 @@
 import XCTest
 @testable import PocketPlay
 
-/// Games whose file is deleted in the Files app: their states and box art are
-/// kept for a while and come back with the file, and save sync forgets them.
+/// Games whose file is deleted in the Files app: their states stay in the Files
+/// app's States folder, their box art and title are kept for a while, both come
+/// back with the file, and save sync forgets the game.
 @MainActor
 final class LibraryRemovedGameTests: XCTestCase {
     private var folder: URL!
@@ -59,7 +60,9 @@ final class LibraryRemovedGameTests: XCTestCase {
         library.scanForNewGames()
         XCTAssertTrue(library.games.isEmpty)
         let kept = library.removedFolder.appendingPathComponent("Quest.gb")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.appendingPathComponent("States/slot-1.ss").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.appendingPathComponent("artwork.png").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.statesFolder.appendingPathComponent("Quest/slot-1.ss").path),
+                      "states stay where the player can see them")
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.artworkURL(for: game).path))
         XCTAssertNil(SyncState.load(from: stateURL).records["Quest"], "sync forgets it")
         XCTAssertNil(SyncState.load(from: stateURL).aliases["Quest"])
@@ -81,7 +84,7 @@ final class LibraryRemovedGameTests: XCTestCase {
         try writeROM(named: "New.gb", in: library)
         library.scanForNewGames()
         for game in library.games {
-            try Data("state".utf8).write(to: library.statesFolder(for: game).appendingPathComponent("slot-1.ss"))
+            try Data("art".utf8).write(to: library.artworkURL(for: game))
         }
         try FileManager.default.removeItem(at: library.romsFolder.appendingPathComponent("Old.gb"))
         try FileManager.default.removeItem(at: library.romsFolder.appendingPathComponent("New.gb"))

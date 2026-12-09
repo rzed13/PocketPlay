@@ -63,7 +63,7 @@ The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
 - DS through melonDS's interpreter, with its free BIOS replacement and generated firmware (no system files needed). Both screens show stacked, and the lower one takes touches
 - 3DS through Azahar's FastInterp interpreter and its Vulkan renderer (on Metal through MoltenVK), with a circle pad on the touch controls. No console keys or system files are included, so only games that aren't encrypted open; this core is demanding, and many games run below full speed on today's iPhones
 - Battery saves, written by the core next to each game
-- 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background
+- 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background. States are in the Files app under PocketPlay › States › <game> (slot-0 is the resume point), next to the battery saves in PocketPlay › Saves
 - Touch controls laid out for portrait and landscape, with haptics; L/R for GBA, SNES, DS and 3DS games
 - MFi, Xbox and PlayStation controllers and hardware keyboards (touch controls hide when a controller is connected)
 - Fast forward (3x), mute, restart
