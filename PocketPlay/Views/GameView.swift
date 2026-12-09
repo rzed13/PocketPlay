@@ -32,6 +32,8 @@ struct GameView: View {
     }
     @State private var loadError: String?
     @State private var showingMenu = false
+    /// Pausing while the app is off screen, and resuming on return.
+    @State private var backgroundPause = BackgroundPause()
     /// Edit Layout's changes while it's open, and the layout it's editing.
     @State private var editingLayout: CustomTouchLayout?
     @State private var editingLayoutID: String?
@@ -152,16 +154,20 @@ struct GameView: View {
         .onChange(of: scenePhase) { phase in
             guard let session else { return }
             if phase == .active {
-                // Back from the background: sound on again (the menu keeps the game paused).
+                // Back: sound on again, and straight back into the game if leaving paused it.
+                // (A game paused with the menu, or in Edit Layout, stays paused.)
                 if !session.audio.isEngineRunning { session.audio.start() }
+                if backgroundPause.returned(menuOpen: showingMenu, editing: editingLayoutID != nil) {
+                    session.audio.clearBuffer()
+                    session.setPaused(false)
+                }
                 return
             }
-            // Leaving the app always pauses: write the resume slot and show the menu for when you return.
-            // (Edit Layout already has the game paused, and stays open.)
-            if !session.isPaused && editingLayoutID == nil {
+            // Leaving the app (home, app switcher, Control Center, a call, locking) pauses
+            // and writes the resume slot, without opening the menu.
+            if backgroundPause.left(paused: session.isPaused, editing: editingLayoutID != nil) {
                 session.setPaused(true)
                 autosave()
-                openMenu()
             }
             // Stop the audio engine too, so the app doesn't stay awake playing silence.
             if phase == .background { session.audio.stop() }
@@ -371,5 +377,25 @@ struct GameView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             withAnimation { if toast == message { toast = nil } }
         }
+    }
+}
+
+/// Leaving the app pauses a running game; coming back resumes it straight away,
+/// without the pause menu. A game the player paused (menu open, or editing the
+/// layout) is left as it was.
+struct BackgroundPause {
+    private(set) var pausedByLeaving = false
+
+    /// The app left the screen. True when the game should pause now.
+    mutating func left(paused: Bool, editing: Bool) -> Bool {
+        guard !paused, !editing else { return false }
+        pausedByLeaving = true
+        return true
+    }
+
+    /// The app is back. True when the game should resume.
+    mutating func returned(menuOpen: Bool, editing: Bool) -> Bool {
+        defer { pausedByLeaving = false }
+        return pausedByLeaving && !menuOpen && !editing
     }
 }

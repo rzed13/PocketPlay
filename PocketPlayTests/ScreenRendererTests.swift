@@ -47,24 +47,38 @@ final class ScreenRendererTests: XCTestCase {
         let white = frame([(200, 200, 200)], width: 1, height: 1)
         renderer.upload(white)
         renderer.upload(white)   // same picture twice, so the fade doesn't matter
-        let out = try render(renderer, .lcdGrid, .gb, width: 1, height: 1)
+        let out = try render(renderer, .lcdGrid, .gba, width: 1, height: 1)
         let centre = pixel(out, x: 5, y: 5, width: 10)
         let edge = pixel(out, x: 0, y: 0, width: 10)
         XCTAssertGreaterThan(centre.g, 180)
         XCTAssertLessThan(edge.g, centre.g - 30)
     }
 
-    func testColourCorrectionMutesColourHandheldsButNotTheOriginal() throws {
+    func testColourCorrectionMutesTheGBAsColours() throws {
         let renderer = try XCTUnwrap(ScreenRenderer())
         renderer.upload(frame([(255, 0, 0)], width: 1, height: 1))
-        let gb = pixel(try render(renderer, .colorCorrection, .gb, width: 1, height: 1), x: 5, y: 5, width: 10)
-        XCTAssertTrue(gb == (255, 0, 0))
-        for platform in [GamePlatform.gbc, .gba] {
-            let c = pixel(try render(renderer, .colorCorrection, platform, width: 1, height: 1), x: 5, y: 5, width: 10)
-            XCTAssertLessThan(c.r, 255, "\(platform)")
-            XCTAssertGreaterThan(c.g, 0, "\(platform)")   // red bleeds into green on the real screens
-            XCTAssertGreaterThan(c.r, c.g * 2, "\(platform)")
+        let c = pixel(try render(renderer, .colorCorrection, .gba, width: 1, height: 1), x: 5, y: 5, width: 10)
+        XCTAssertLessThan(c.r, 255)
+        XCTAssertGreaterThan(c.g, 0)   // red bleeds into green on the real screen
+        XCTAssertGreaterThan(c.r, c.g * 2)
+    }
+
+    /// The screen effects are for GBA games only: every other console is drawn exactly as the game drew it.
+    func testEffectsLeaveEveryOtherConsolePlain() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        let red = frame([(255, 0, 0)], width: 1, height: 1)
+        renderer.upload(red)
+        renderer.upload(red)
+        for platform in GamePlatform.allCases where platform != .gba {
+            XCTAssertFalse(ScreenFilter.applies(to: platform), "\(platform)")
+            for filter in ScreenFilter.allCases {
+                let out = try render(renderer, filter, platform, width: 1, height: 1)
+                for (x, y) in [(5, 5), (0, 0), (9, 9)] {
+                    XCTAssertTrue(pixel(out, x: x, y: y, width: 10) == (255, 0, 0), "\(platform) \(filter) at \(x),\(y)")
+                }
+            }
         }
+        XCTAssertTrue(ScreenFilter.applies(to: .gba))
     }
 
     /// The DS skins draw the two screens apart: the top half of the frame into one

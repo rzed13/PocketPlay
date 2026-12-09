@@ -40,7 +40,7 @@ struct SettingsView: View {
                     NavigationLink {
                         DisplaySettingsView()
                     } label: {
-                        LabeledContent("Display", value: (ScreenFilter(rawValue: screenFilter) ?? .none).title)
+                        LabeledContent("GBA Display", value: (ScreenFilter(rawValue: screenFilter) ?? .none).title)
                     }
                     NavigationLink("Audio") { AudioSettingsView() }
                     NavigationLink("Cores") { CoresView() }
@@ -127,18 +127,18 @@ struct DisplaySettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Screen Effect", selection: $filter) {
+                Picker("GBA Screen Effect", selection: $filter) {
                     ForEach(ScreenFilter.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
             } header: {
-                Text("Screen Effect")
+                Text("GBA Screen Effect")
             } footer: {
-                Text("LCD Grid draws the gaps between pixels and a little of the slow fade of a handheld screen. Colour Correction shows colours closer to how the GBC and GBA screens looked (GB games are left as they are). Screenshots and save-state pictures always use the plain image.")
+                Text("For GBA games only: other consoles are always shown plain. LCD Grid draws the gaps between pixels and a little of the slow fade of the GBA's screen. Colour Correction shows colours closer to how that screen looked. Screenshots and save-state pictures always use the plain image.")
             }
         }
-        .navigationTitle("Display")
+        .navigationTitle("GBA Display")
     }
 }
 

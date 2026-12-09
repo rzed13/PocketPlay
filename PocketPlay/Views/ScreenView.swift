@@ -30,6 +30,9 @@ enum ScreenFilter: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The effects are made for the GBA's screen; every other console is drawn plain.
+    static func applies(to platform: GamePlatform) -> Bool { platform == .gba }
+
     var lcdGrid: Bool { self == .lcdGrid || self == .lcdGridAndColor }
     var colorCorrection: Bool { self == .colorCorrection || self == .lcdGridAndColor }
 }
@@ -442,14 +445,9 @@ final class ScreenRenderer {
     private func encode(into commands: MTLCommandBuffer, pass: MTLRenderPassDescriptor, outputSize: CGSize,
                         filter: ScreenFilter, platform: GamePlatform, parts: [ScreenPart] = []) {
         guard let current, let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
-        let correction: Int32
-        switch platform {
-        case .gb: correction = 0      // original Game Boy shades are left as they are
-        case .gbc: correction = 1
-        case .gba: correction = 2
-        case .snes: correction = 0    // a TV picture: nothing to correct
-        case .nds, .n3ds: correction = 0     // backlit screens: shown as the game draws them
-        }
+        // Only GBA games get the screen effects; the rest are shown as the game draws them.
+        let filter = ScreenFilter.applies(to: platform) ? filter : .none
+        let correction: Int32 = platform == .gba ? 2 : 0
         var params = Params(
             sourceSize: SIMD2(Float(current.width), Float(current.height)),
             outputSize: SIMD2(Float(outputSize.width), Float(outputSize.height)),
