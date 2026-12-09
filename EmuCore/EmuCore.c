@@ -7,6 +7,7 @@
 // GBA core uses its built-in high-level BIOS, so no BIOS file is needed.
 
 #include "EmuCore.h"
+#include "EmuLink.h"
 #include "EmuCoreSameBoy.h"
 #include <bsnes/EmuCoreSNES.h>
 #include <melonds/EmuCoreNDS.h>
@@ -506,6 +507,19 @@ double emu_frames_per_second(const EmuCore *emu) {
     if (emu->n3ds) return n3ds_frames_per_second(emu->n3ds);
     if (emu->sb) return sb_frames_per_second(emu->sb);
     return (double) emu->core->frequency(emu->core) / (double) emu->core->frameCycles(emu->core);
+}
+
+/// The mGBA core, or NULL when another emulator runs the game (for EmuLink.c).
+struct mCore *emu_mgba_core(EmuCore *emu) {
+    if (!emu || emu->snes || emu->nds || emu->n3ds || emu->sb) return NULL;
+    return emu->core;
+}
+
+bool emu_read_memory(EmuCore *emu, uint32_t address, uint8_t *out, size_t length) {
+    struct mCore *core = emu_mgba_core(emu);
+    if (!core || !out) return false;
+    for (size_t i = 0; i < length; i++) out[i] = (uint8_t) core->busRead8(core, address + (uint32_t) i);
+    return true;
 }
 
 void emu_set_keys(EmuCore *emu, uint32_t keys) {

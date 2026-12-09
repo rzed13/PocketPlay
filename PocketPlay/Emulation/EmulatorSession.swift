@@ -83,10 +83,15 @@ final class EmulatorSession: ObservableObject {
     private var tap: ClipTap?
     private let tapLock = NSLock()
 
+    /// Set by LinkCable: runs this game and the one linked to it in place of a
+    /// plain frame. Set it before `start()`.
+    var linkedRun: (() -> Void)?
+
     /// Receives each finished frame on the main thread.
     var onFrame: ((VideoFrame) -> Void)?
 
-    private let core: OpaquePointer
+    /// The core. Use it only on the emulation thread (LinkCable runs a second, unstarted session's core there).
+    let core: OpaquePointer
     private let fps: Double
     private var thread: Thread?
     /// Signalled by the emulation thread as it exits.
@@ -315,7 +320,7 @@ final class EmulatorSession: ObservableObject {
             statFrames += multiplier
             let withSound = multiplier <= Self.fastestWithSound && !slow
             for _ in 0..<multiplier {
-                emu_run_frame(core)
+                if let linkedRun { linkedRun() } else { emu_run_frame(core) }
                 // At N times speed the core makes 1/N-rate audio per frame (see emu_set_speed),
                 // so keeping every sample gives a continuous real-time stream.
                 if withSound { pumpAudio() } else { discardAudio() }
