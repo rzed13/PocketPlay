@@ -246,6 +246,10 @@ struct SkinLayout {
     /// Compact: the names of Menu, Start and Select, printed beside their keys.
     struct KeyLabel { var text: String; var frame: CGRect; var size: CGFloat = 12 }
     var keyLabels: [KeyLabel] = []
+    /// The DS and 3DS power and charge lights (the dots) and their printed names.
+    var powerLight: CGRect = .zero
+    var chargeLight: CGRect = .zero
+    var lightLabels: [KeyLabel] = []
 
     var landscape: Bool { mode == .landscape }
 
@@ -1214,7 +1218,20 @@ final class SkinView: UIView {
         backgroundColor = .clear
         contentMode = .redraw
         isAccessibilityElement = false
+        // The power and charge lights follow the battery.
+        BatteryStatus.startMonitoring()
+        for name in [UIDevice.batteryStateDidChangeNotification, UIDevice.batteryLevelDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(batteryChanged), name: name, object: nil)
+        }
     }
+
+    @objc private func batteryChanged() {
+        let now = BatteryStatus.current
+        guard now != shownBattery else { return }
+        shownBattery = now
+        setNeedsDisplay()
+    }
+    private var shownBattery = BatteryStatus.current
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -1849,9 +1866,10 @@ final class SkinView: UIView {
         if hasShellDetail {
             drawLED(ledRect)
         } else {
-            style.led.withAlphaComponent(0.25).setFill()
+            let led = powerColor(style.led)
+            led.withAlphaComponent(0.25).setFill()
             UIBezierPath(ovalIn: ledRect.insetBy(dx: -3, dy: -3)).fill()
-            style.led.setFill()
+            led.setFill()
             UIBezierPath(ovalIn: ledRect).fill()
         }
 
@@ -1898,15 +1916,31 @@ final class SkinView: UIView {
     }
 
     /// A small recessed lens with the light glowing in it (no highlight dot).
-    func drawLED(_ rect: CGRect) {
+    func drawLED(_ rect: CGRect, color: UIColor? = nil, lit: Bool = true) {
+        let led = color ?? powerColor(style.led)
         UIColor.black.withAlphaComponent(0.55).setFill()
         UIBezierPath(ovalIn: rect.insetBy(dx: -1.5, dy: -1.5)).fill()
-        style.led.withAlphaComponent(0.22).setFill()
+        guard lit else {
+            // Off: a dark lens with a hint of its colour.
+            Self.shade(led, 0.35).setFill()
+            UIBezierPath(ovalIn: rect).fill()
+            return
+        }
+        led.withAlphaComponent(0.22).setFill()
         UIBezierPath(ovalIn: rect.insetBy(dx: -4, dy: -4)).fill()
-        Self.shade(style.led, 0.7).setFill()
+        Self.shade(led, 0.7).setFill()
         UIBezierPath(ovalIn: rect).fill()
-        style.led.setFill()
+        led.setFill()
         UIBezierPath(ovalIn: rect.insetBy(dx: 1.2, dy: 1.2)).fill()
+    }
+
+    /// The power light's colour for the battery: its own colour, or, with the battery low and
+    /// unplugged, red (a light that's already red goes dim instead), as on the real handhelds.
+    func powerColor(_ base: UIColor) -> UIColor {
+        guard BatteryStatus.current.isLow else { return base }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        base.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return r > max(g, b) * 1.6 ? Self.shade(base, 0.5) : UIColor(red: 0.95, green: 0.15, blue: 0.12, alpha: 1)
     }
 
     /// Power light and stripes on the body (landscape, where the bezel is plain black).
@@ -1924,9 +1958,10 @@ final class SkinView: UIView {
             // A small recessed lens with the light in it.
             UIColor.black.withAlphaComponent(0.25).setFill()
             UIBezierPath(ovalIn: layout.led.insetBy(dx: -2, dy: -2)).fill()
-            style.led.withAlphaComponent(0.25).setFill()
+            let led = powerColor(style.led)
+            led.withAlphaComponent(0.25).setFill()
             UIBezierPath(ovalIn: layout.led.insetBy(dx: -3, dy: -3)).fill()
-            style.led.setFill()
+            led.setFill()
             UIBezierPath(ovalIn: layout.led).fill()
         }
     }

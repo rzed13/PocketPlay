@@ -211,33 +211,22 @@ extension SkinView {
         }
     }
 
-    /// The green power light and a dim charge light, labelled, with a small cluster of
-    /// holes between them. On its side only the power light shows, top right.
+    /// The power light and the charge light, each named, following the battery: power green
+    /// (red when low and unplugged), charge amber while charging, green when full, off
+    /// otherwise. Upright on the clamshell, a small cluster of holes sits between them.
     private func drawPowerLights(compactRow: Bool) {
-        let row = layout.ledRow
-        guard !row.isEmpty else { return }
-        let dot: CGFloat = 6
+        guard !layout.powerLight.isEmpty else { return }
         let labelColor = style.label.withAlphaComponent(0.75)
-        let font = UIFont.systemFont(ofSize: 7, weight: .bold)
-        if compactRow {
-            let power = CGRect(x: row.maxX - dot - 2, y: row.midY - dot / 2, width: dot, height: dot)
-            drawLED(power)
-            drawText("POWER", in: CGRect(x: row.minX, y: row.minY, width: power.minX - 6 - row.minX, height: row.height),
-                     font: font, color: labelColor, align: .right, kern: 1)
-            return
+        let battery = BatteryStatus.current
+        drawLED(layout.powerLight)
+        drawLED(layout.chargeLight, color: battery.chargeColor ?? UIColor(red: 0.85, green: 0.5, blue: 0.2, alpha: 1),
+                lit: battery.chargeColor != nil)
+        for label in layout.lightLabels {
+            drawText(label.text, in: label.frame, font: SkinLayout.lightFont, color: labelColor,
+                     align: compactRow ? .right : .center, kern: 1)
         }
-        // The power light at the row's left end, the charge light at its right, each named below.
-        let power = CGRect(x: row.minX - dot / 2, y: row.midY - dot / 2, width: dot, height: dot)
-        drawLED(power)
-        drawText("POWER", in: CGRect(x: power.midX - 25, y: power.maxY + 3, width: 50, height: 9),
-                 font: font, color: labelColor, kern: 1)
-        let charge = CGRect(x: row.maxX - dot / 2, y: row.midY - dot / 2, width: dot, height: dot)
-        UIColor.black.withAlphaComponent(0.5).setFill()
-        UIBezierPath(ovalIn: charge.insetBy(dx: -1.2, dy: -1.2)).fill()
-        UIColor(red: 0.55, green: 0.32, blue: 0.12, alpha: 1).setFill()
-        UIBezierPath(ovalIn: charge).fill()
-        drawText("CHARGE", in: CGRect(x: charge.midX - 25, y: charge.maxY + 3, width: 50, height: 9),
-                 font: font, color: labelColor, kern: 1)
+        guard !compactRow else { return }
+        let row = layout.ledRow
         // A little cluster of holes between them.
         let centre = CGPoint(x: row.midX, y: row.midY)
         for (dx, dy) in [(0.0, 0.0), (-4.0, -4.0), (4.0, -4.0), (-4.0, 4.0), (4.0, 4.0)] {
@@ -452,6 +441,7 @@ extension SkinView {
             Self.mix(p.outline, .black, 0.35).setFill()
             bezel.fill()
         }
+        drawPowerLights(compactRow: true)
     }
 
     // MARK: Compact controls

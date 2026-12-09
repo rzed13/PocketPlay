@@ -32,7 +32,7 @@ final class AudioOutputTests: XCTestCase {
     /// Samples come out in order across the end of the storage, and an
     /// overfull buffer keeps the newest ones.
     func testRingWrapsAndDropsTheOldest() {
-        let ring = SampleRing(capacityFrames: 8)
+        let ring = SampleRing(capacityFrames: 8, smooth: false)
         func write(_ values: ClosedRange<Int>) {
             let samples = values.flatMap { [Int16($0), Int16(-$0)] }
             samples.withUnsafeBufferPointer { ring.write($0.baseAddress!, frames: values.count) }
@@ -71,6 +71,36 @@ final class AudioOutputTests: XCTestCase {
         ring.reset(silenceSeconds: 0.1, sampleRate: 48_000)
         XCTAssertEqual(ring.bufferError(sampleRate: 48_000), 0, accuracy: 0.0001)
         ring.read(into: &left, &right, frames: 4096, muted: false)
+        XCTAssertTrue(left.allSatisfy { $0 == 0 })
+    }
+
+    /// At launch (and after running dry) nothing plays until a full cushion is buffered,
+    /// then it eases in; running dry eases out instead of cutting off.
+    func testSoundWaitsForACushionAndEasesInAndOut() {
+        let ring = SampleRing(capacityFrames: 24_000)
+        ring.targetSeconds = 0.06                               // 2880 frames
+        func write(_ frames: Int) {
+            let samples = [Int16](repeating: 16_384, count: frames * 2)
+            samples.withUnsafeBufferPointer { ring.write($0.baseAddress!, frames: frames) }
+        }
+        var left = [Float](repeating: 9, count: 512), right = left
+        write(1000)                                             // a slow first frame: not enough yet
+        ring.read(into: &left, &right, frames: 512, muted: false)
+        XCTAssertTrue(left.allSatisfy { $0 == 0 }, "silent until the cushion is there")
+        XCTAssertEqual(ring.firstSoundAt, 0)
+        write(2000)                                             // 3000 buffered: plays
+        ring.read(into: &left, &right, frames: 512, muted: false)
+        XCTAssertGreaterThan(ring.firstSoundAt, 0)
+        XCTAssertLessThan(left[0], 0.05, "eases in")
+        XCTAssertEqual(left[SampleRing.fadeFrames], 0.5, accuracy: 0.001, "then full level")
+        XCTAssertTrue(zip(left, left.dropFirst()).prefix(SampleRing.fadeFrames).allSatisfy { $0.0 <= $0.1 })
+        // Drain to a short read: the tail eases out to silence.
+        for _ in 0..<4 { ring.read(into: &left, &right, frames: 512, muted: false) }   // 3000-512*5 = 440 left
+        ring.read(into: &left, &right, frames: 512, muted: false)
+        XCTAssertLessThan(left[439], 0.01, "eases out")
+        XCTAssertTrue(left[440...].allSatisfy { $0 == 0 })
+        write(1000)                                             // a little back: still waits for the cushion
+        ring.read(into: &left, &right, frames: 512, muted: false)
         XCTAssertTrue(left.allSatisfy { $0 == 0 })
     }
 }

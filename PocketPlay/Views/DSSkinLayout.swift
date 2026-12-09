@@ -35,6 +35,7 @@ extension SkinLayout {
         menuLabel = .zero
         homeLabel = .zero
         placeDSHome(insets: insets)
+        if dsLook == .compact { placeCompactLights(insets: insets) }
         screen = upperScreen.union(lowerScreen)
     }
 
@@ -228,6 +229,12 @@ extension SkinLayout {
         let leds = open ? (power: 647.0, charge: 967.0, y: 1280.0) : (power: 560.0, charge: 837.0, y: 1132.0)
         ledRow = CGRect(x: ref.x(CGFloat(leds.power)), y: ref.y(CGFloat(leds.y)) - 4,
                         width: ref.x(CGFloat(leds.charge - leds.power)), height: 8)
+        let dot = Self.lightDot
+        powerLight = Self.square(center: CGPoint(x: ledRow.minX, y: ledRow.midY), side: dot)
+        chargeLight = Self.square(center: CGPoint(x: ledRow.maxX, y: ledRow.midY), side: dot)
+        lightLabels = [("POWER", powerLight), ("CHARGE", chargeLight)].map { name, light in
+            KeyLabel(text: name, frame: CGRect(x: light.midX - 25, y: light.maxY + 3, width: 50, height: 9), size: Self.lightLabelSize)
+        }
 
         // The touch screen, L and R, the d-pad and keys, Menu, Start and Select.
         let lowerSlot = open ? ref.rect(345, 1358, 1270, 2055) : ref.rect(297, 1198, 1102, 1805)
@@ -288,7 +295,11 @@ extension SkinLayout {
         let header = open ? (wordmark: 87.0, led: CGPoint(x: 2222, y: 85)) : (wordmark: 100.0, led: CGPoint(x: 1948, y: 97))
         wordmark = CGRect(x: w / 2 - 90, y: ref.y(CGFloat(header.wordmark)) - 11, width: 180, height: 22)
         let led = ref.point(header.led.x, header.led.y)
-        ledRow = inside(CGRect(x: led.x - 62, y: led.y - 8, width: 66, height: 16))
+        // Both lights, each named to its left, ending where the reference's light is.
+        let row = Self.lightRow(endingAt: led.x + 4, midY: led.y)
+        let shift = Self.insideCorners(row.frame, size: size, radius: corner).minX - row.frame.minX
+        (powerLight, chargeLight, lightLabels) = Self.shifted(row, by: shift)
+        ledRow = row.frame.offsetBy(dx: shift, dy: 0)
 
         // The screens side by side, the divider between them where the reference has it.
         let screenArea = open ? ref.rect(42, 165, 2255, 988) : ref.rect(52, 185, 1982, 860)
@@ -395,6 +406,59 @@ extension SkinLayout {
     static let dsLabelFont = UIFont.systemFont(ofSize: 12, weight: .semibold)
     static let dsLabelKern: CGFloat = 0.6
     static let dsLabelHeight: CGFloat = 16
+
+    // MARK: Power and charge lights
+
+    static let lightDot: CGFloat = 6
+    static let lightLabelSize: CGFloat = 7
+    static let lightFont = UIFont.systemFont(ofSize: 7, weight: .bold)
+
+    static func lightLabelWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: lightFont, .kern: 1]).width) + 1
+    }
+
+    typealias LightRow = (power: CGRect, charge: CGRect, labels: [KeyLabel], frame: CGRect)
+
+    /// "CHARGE ●  POWER ●": each light named to its left, the row ending at `end`.
+    static func lightRow(endingAt end: CGFloat, midY: CGFloat) -> LightRow {
+        let dot = lightDot, h: CGFloat = 9
+        let power = square(center: CGPoint(x: end - dot / 2, y: midY), side: dot)
+        let powerName = CGRect(x: power.minX - 4 - lightLabelWidth("POWER"), y: midY - h / 2, width: lightLabelWidth("POWER"), height: h)
+        let charge = square(center: CGPoint(x: powerName.minX - 10 - dot / 2, y: midY), side: dot)
+        let chargeName = CGRect(x: charge.minX - 4 - lightLabelWidth("CHARGE"), y: midY - h / 2, width: lightLabelWidth("CHARGE"), height: h)
+        let labels = [KeyLabel(text: "POWER", frame: powerName, size: lightLabelSize),
+                      KeyLabel(text: "CHARGE", frame: chargeName, size: lightLabelSize)]
+        let frame = CGRect(x: chargeName.minX, y: midY - h / 2, width: end - chargeName.minX, height: h)
+        return (power, charge, labels, frame)
+    }
+
+    static func shifted(_ row: LightRow, by dx: CGFloat) -> (CGRect, CGRect, [KeyLabel]) {
+        (row.power.offsetBy(dx: dx, dy: 0), row.charge.offsetBy(dx: dx, dy: 0),
+         row.labels.map { KeyLabel(text: $0.text, frame: $0.frame.offsetBy(dx: dx, dy: 0), size: $0.size) })
+    }
+
+    /// The compact pad's lights: centred across, in the first gap clear of everything else
+    /// (between the controls and the bottom row, or between the screens and the controls).
+    private mutating func placeCompactLights(insets: UIEdgeInsets) {
+        let w = displaySize.width
+        let taken = ([upperBezel, lowerBezel, l, r, dpad, circlePad, a, b, x, y, menu, home, start, select]
+                     + keyLabels.map(\.frame)).filter { !$0.isEmpty }
+        let controlsBottom = [dpad, circlePad, a, b, x, y].filter { !$0.isEmpty }.map(\.maxY).max() ?? 0
+        let controlsTop = [dpad, circlePad, a, b, x, y].filter { !$0.isEmpty }.map(\.minY).min() ?? 0
+        let rowTop = [menu, start, select].filter { !$0.isEmpty }.map(\.minY).min() ?? displaySize.height
+        let tabsBottom = max(l.maxY, r.maxY, lowerBezel.maxY, upperBezel.maxY)
+        var ys = [(controlsBottom + rowTop) / 2, (tabsBottom + controlsTop) / 2]
+        if landscape { ys = [(tabsBottom + rowTop) / 2] + ys }
+        let width = Self.lightRow(endingAt: 0, midY: 0).frame.width
+        let rows = ys.map { Self.lightRow(endingAt: w / 2 + width / 2, midY: $0) }
+        let fits = { (row: LightRow) in
+            row.frame.minY >= insets.top + 2 && row.frame.maxY <= displaySize.height - insets.bottom
+                && !taken.contains { $0.intersects(row.frame.insetBy(dx: -3, dy: -3)) }
+        }
+        let row = rows.first(where: fits) ?? rows[0]
+        (powerLight, chargeLight, lightLabels) = Self.shifted(row, by: 0)
+        ledRow = row.frame
+    }
 
     /// How wide a key's printed name is.
     static func dsLabelWidth(_ text: String, size: CGFloat = 12) -> CGFloat {

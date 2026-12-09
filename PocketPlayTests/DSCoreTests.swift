@@ -719,5 +719,50 @@ final class DSLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(q.dpad.minX, 59, "clear of the island's side")
         XCTAssertLessThanOrEqual(q.a.maxX, 852 - 59, "clear of the other side")
     }
-}
 
+    /// Every DS and 3DS skin with a shell shows both the power and the charge light, named,
+    /// on the display and clear of the screens, the controls and their names.
+    func testEveryDSLayoutHasPowerAndChargeLights() {
+        let shapes: [(String, CGSize, UIEdgeInsets)] = [
+            ("closed portrait", CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)),
+            ("closed landscape", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)),
+            ("open portrait", CGSize(width: 669, height: 951), UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0)),
+            ("open landscape", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 20, bottom: 16, right: 20)),
+            ("iPhone portrait", CGSize(width: 402, height: 874), UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)),
+            ("iPhone landscape", CGSize(width: 874, height: 402), UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62)),
+            ("small iPhone portrait", CGSize(width: 375, height: 667), UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)),
+            ("small iPhone landscape", CGSize(width: 667, height: 375), UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)),
+            ("Max portrait", CGSize(width: 440, height: 956), UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)),
+            ("Max landscape", CGSize(width: 956, height: 440), UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62)),
+        ]
+        for (name, size, insets) in shapes {
+            for platform in [GamePlatform.nds, .n3ds] {
+                let l = SkinLayout(size: size, insets: insets, platform: platform)
+                let what = "\(name) \(platform)"
+                XCTAssertFalse(l.powerLight.isEmpty, "\(what): a power light")
+                XCTAssertFalse(l.chargeLight.isEmpty, "\(what): a charge light")
+                XCTAssertEqual(Set(l.lightLabels.map(\.text)), ["POWER", "CHARGE"], what)
+                let parts = [l.powerLight, l.chargeLight] + l.lightLabels.map(\.frame)
+                XCTAssertFalse(l.powerLight.intersects(l.chargeLight), what)
+                let taken = ([l.upperScreen, l.lowerScreen, l.dpad, l.circlePad, l.a, l.b, l.x, l.y, l.l, l.r,
+                              l.menu, l.home, l.start, l.select, l.wordmark] + l.keyLabels.map(\.frame)).filter { !$0.isEmpty }
+                for part in parts {
+                    XCTAssertTrue(l.bounds.contains(part), "\(what): a light off the display")
+                    XCTAssertFalse(taken.contains { $0.intersects(part) }, "\(what): a light over the screens or a control")
+                }
+            }
+        }
+    }
+
+    /// The charge light follows the battery; the power light goes red when it's low.
+    func testBatteryDrivesTheLights() {
+        XCTAssertEqual(BatteryStatus.from(state: .charging, level: 0.1), BatteryStatus(charge: .charging, isLow: false))
+        XCTAssertEqual(BatteryStatus.from(state: .full, level: 1), BatteryStatus(charge: .full, isLow: false))
+        XCTAssertEqual(BatteryStatus.from(state: .unplugged, level: 0.15), BatteryStatus(charge: .unplugged, isLow: true))
+        XCTAssertEqual(BatteryStatus.from(state: .unplugged, level: 0.5), BatteryStatus(charge: .unplugged, isLow: false))
+        XCTAssertEqual(BatteryStatus.from(state: .unknown, level: -1), BatteryStatus(charge: .unplugged, isLow: false))
+        XCTAssertNotNil(BatteryStatus(charge: .charging, isLow: false).chargeColor)
+        XCTAssertNotNil(BatteryStatus(charge: .full, isLow: false).chargeColor)
+        XCTAssertNil(BatteryStatus(charge: .unplugged, isLow: false).chargeColor)
+    }
+}

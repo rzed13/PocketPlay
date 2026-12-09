@@ -172,6 +172,7 @@ final class EmulatorSession: ObservableObject {
         running = true
         runState.unlock()
 
+        startedAt = CACurrentMediaTime()
         audio.start()
         // The thread holds the session only for one frame at a time, so a
         // session that's dropped without `stop()` ends its thread instead of
@@ -331,8 +332,24 @@ final class EmulatorSession: ObservableObject {
         #endif
     }
 
+    /// When `start()` ran, for the launch timing log.
+    private(set) var startedAt: CFTimeInterval = 0
+    private var loggedLaunch = false
+
     private func publishFrame() {
         guard let frame = makeFrame() else { return }
+        #if DEBUG
+        if !loggedLaunch {
+            loggedLaunch = true
+            print(String(format: "[PocketPlay] launch: first frame %.0f ms after start", (CACurrentMediaTime() - startedAt) * 1000))
+            let audio = self.audio, started = startedAt
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                let first = audio.firstSoundAt
+                print(first > 0 ? String(format: "[PocketPlay] launch: first sound %.0f ms after start", (first - started) * 1000)
+                                : "[PocketPlay] launch: no sound yet after 1 s")
+            }
+        }
+        #endif
         DispatchQueue.main.async { [weak self] in self?.onFrame?(frame) }
     }
 
