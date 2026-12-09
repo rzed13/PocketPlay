@@ -340,6 +340,47 @@ bool snes_save_state(SNESCore *core, const char *path) {
     return ok;
 }
 
+uint8_t *snes_save_state_to_memory(SNESCore *core, size_t *size) {
+    *size = 0;
+    serializer state = core->interface.serialize(false);
+    if (!state.size()) return nullptr;
+    auto data = static_cast<uint8_t *>(malloc(state.size()));
+    if (!data) return nullptr;
+    memcpy(data, state.data(), state.size());
+    *size = state.size();
+    return data;
+}
+
+bool snes_load_state_from_memory(SNESCore *core, const uint8_t *data, size_t size) {
+    serializer state(data, size);
+    return core->interface.unserialize(state);
+}
+
+void snes_set_cheats(SNESCore *core, const char *const *cheats, size_t count, bool *accepted) {
+    vector<string> list;
+    for (size_t i = 0; i < count; i++) {
+        string entry;
+        bool ok = true;
+        for (auto line : string{cheats[i] ? cheats[i] : ""}.split("\n")) {
+            line.strip();
+            if (line.size() == 0) continue;
+            // address=value or address=compare?value, all hex.
+            auto parts = string{line}.transform("=?", "//").split("/");
+            bool good = parts.size() == 2 || parts.size() == 3;
+            for (auto &part : parts) {
+                if (part.size() == 0 || part.size() > 6) good = false;
+                for (auto c : part) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) good = false;
+            }
+            if (!good) { ok = false; continue; }
+            if (entry.size() > 0) entry.append("+");
+            entry.append(line);
+        }
+        if (ok && entry.size() > 0) list.append(entry);
+        if (accepted) accepted[i] = ok && entry.size() > 0;
+    }
+    core->interface.cheats(list);
+}
+
 bool snes_load_state(SNESCore *core, const char *path) {
     vector<uint8_t> bytes = file::read(path);
     if (!bytes.size()) return false;

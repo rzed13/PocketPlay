@@ -55,9 +55,8 @@ for f in apu camera rumble display gb joypad mbc memory printer random rewind sa
 done
 GB_VERSION="$(sed -n 's/^VERSION := //p' "$BS/gb/version.mk")"
 
-echo "_snes_version _snes_create _snes_destroy _snes_game_title _snes_video_size _snes_framebuffer
-_snes_video_stride _snes_frames_per_second _snes_set_keys _snes_run_frame _snes_reset _snes_set_speed
-_snes_read_audio _snes_flush_save _snes_save_state _snes_load_state" | tr ' ' '\n' | sed '/^$/d' > "$BUILD/exports.txt"
+# Every snes_* function the header declares stays global.
+grep -o 'snes_[a-z_]*(' "$FRONTEND/EmuCoreSNES.h" | tr -d '(' | sort -u | sed 's/^/_/' > "$BUILD/exports.txt"
 
 build_slice() { # name sdk "archs" target-suffix
     local name="$1" sdk="$2" archs="$3" suffix="$4"

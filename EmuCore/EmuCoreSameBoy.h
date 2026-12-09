@@ -28,6 +28,9 @@ size_t sb_read_audio(SBCore *sb, int16_t *out, size_t max_frames);
 bool sb_flush_save(SBCore *sb);
 bool sb_save_state(SBCore *sb, const char *path);
 bool sb_load_state(SBCore *sb, const char *path);
+uint8_t *sb_save_state_to_memory(SBCore *sb, size_t *size);
+bool sb_load_state_from_memory(SBCore *sb, const uint8_t *data, size_t size);
+void sb_set_cheats(SBCore *sb, const char *const *cheats, size_t count, bool *accepted);
 const char *sb_version(void);
 
 #endif

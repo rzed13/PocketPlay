@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include <mgba/core/core.h>
+#include <mgba/core/cheats.h>
 #include <mgba/core/serialize.h>
 #include <mgba/core/version.h>
 #include <mgba-util/vfs.h>
@@ -595,6 +596,90 @@ bool emu_save_state(EmuCore *emu, const char *path) {
     }
     free(temp);
     return ok;
+}
+
+uint8_t *emu_save_state_to_memory(EmuCore *emu, size_t *size) {
+    *size = 0;
+    if (emu->snes) return snes_save_state_to_memory(emu->snes, size);
+    if (emu->nds) return nds_save_state_to_memory(emu->nds, size);
+    if (emu->n3ds) return NULL;
+    if (emu->sb) return sb_save_state_to_memory(emu->sb, size);
+    struct VFile *vf = VFileMemChunk(NULL, 0);
+    if (!vf) return NULL;
+    uint8_t *data = NULL;
+    // No battery save, screenshot or metadata: only what rewind needs.
+    if (mCoreSaveStateNamed(emu->core, vf, 0)) {
+        ssize_t length = vf->size(vf);
+        data = length > 0 ? malloc((size_t) length) : NULL;
+        if (data) {
+            vf->seek(vf, 0, SEEK_SET);
+            if (vf->read(vf, data, (size_t) length) == length) {
+                *size = (size_t) length;
+            } else {
+                free(data);
+                data = NULL;
+            }
+        }
+    }
+    vf->close(vf);
+    return data;
+}
+
+bool emu_load_state_from_memory(EmuCore *emu, const uint8_t *data, size_t size) {
+    if (!data || !size) return false;
+    if (emu->snes) return snes_load_state_from_memory(emu->snes, data, size);
+    if (emu->nds) return nds_load_state_from_memory(emu->nds, data, size);
+    if (emu->n3ds) return false;
+    if (emu->sb) return sb_load_state_from_memory(emu->sb, data, size);
+    struct VFile *vf = VFileFromConstMemory(data, size);
+    if (!vf) return false;
+    bool ok = mCoreLoadStateNamed(emu->core, vf, 0);
+    vf->close(vf);
+    return ok;
+}
+
+void emu_set_cheats(EmuCore *emu, const char *const *cheats, size_t count, bool *accepted) {
+    if (accepted) for (size_t i = 0; i < count; i++) accepted[i] = false;
+    if (emu->snes) { snes_set_cheats(emu->snes, cheats, count, accepted); return; }
+    if (emu->nds) { nds_set_cheats(emu->nds, cheats, count, accepted); return; }
+    if (emu->n3ds) return;
+    if (emu->sb) { sb_set_cheats(emu->sb, cheats, count, accepted); return; }
+    struct mCheatDevice *device = emu->core->cheatDevice(emu->core);
+    if (!device) return;
+    // Each set is switched off and refreshed first: that's what undoes its
+    // ROM patches (Game Genie), which removing alone leaves in place.
+    while (mCheatSetsSize(&device->cheats)) {
+        struct mCheatSet *old = *mCheatSetsGetPointer(&device->cheats, 0);
+        old->enabled = false;
+        mCheatRefresh(device, old);
+        mCheatRemoveSet(device, old);
+        mCheatSetDeinit(old);
+    }
+    for (size_t i = 0; i < count; i++) {
+        struct mCheatSet *set = device->createSet(device, NULL);
+        if (!set) continue;
+        bool ok = true, any = false;
+        char *copy = strdup(cheats[i] ? cheats[i] : "");
+        char *rest = copy;
+        for (char *line = strsep(&rest, "\n"); line; line = strsep(&rest, "\n")) {
+            while (*line == ' ' || *line == '\t' || *line == '\r') line++;
+            size_t length = strlen(line);
+            while (length && (line[length - 1] == ' ' || line[length - 1] == '\r' || line[length - 1] == '\t')) line[--length] = 0;
+            if (!length) continue;
+            any = true;
+            // Type 0: mGBA works out which device the code is for.
+            ok = set->addLine(set, line, 0) && ok;
+        }
+        free(copy);
+        if (ok && any) {
+            mCheatAddSet(device, set);
+            // Patch now rather than at the end of the next frame.
+            mCheatRefresh(device, set);
+            if (accepted) accepted[i] = true;
+        } else {
+            mCheatSetDeinit(set);
+        }
+    }
 }
 
 bool emu_load_state(EmuCore *emu, const char *path) {

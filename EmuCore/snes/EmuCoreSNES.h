@@ -51,6 +51,10 @@ size_t snes_read_audio(SNESCore *core, int16_t *out, size_t max_frames);
 bool snes_flush_save(SNESCore *core);
 bool snes_save_state(SNESCore *core, const char *path);
 bool snes_load_state(SNESCore *core, const char *path);
+uint8_t *snes_save_state_to_memory(SNESCore *core, size_t *size);
+bool snes_load_state_from_memory(SNESCore *core, const uint8_t *data, size_t size);
+/// Cheats as "address=value" or "address=compare?value" (hex), several joined by "+" or a line each.
+void snes_set_cheats(SNESCore *core, const char *const *cheats, size_t count, bool *accepted);
 
 #ifdef __cplusplus
 }

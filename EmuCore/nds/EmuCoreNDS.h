@@ -71,6 +71,10 @@ size_t nds_read_audio(NDSCore *core, int16_t *out, size_t max_frames);
 bool nds_flush_save(NDSCore *core);
 bool nds_save_state(NDSCore *core, const char *path);
 bool nds_load_state(NDSCore *core, const char *path);
+uint8_t *nds_save_state_to_memory(NDSCore *core, size_t *size);
+bool nds_load_state_from_memory(NDSCore *core, const uint8_t *data, size_t size);
+/// Action Replay DS codes: pairs of 8-digit hex words, any spacing.
+void nds_set_cheats(NDSCore *core, const char *const *cheats, size_t count, bool *accepted);
 
 /// Builds a firmware at `path` if there's none yet; true if one is there after.
 bool nds_prepare_firmware(const char *path);

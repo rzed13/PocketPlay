@@ -9,6 +9,8 @@
 #include "EmuCoreNDS.h"
 
 #include <atomic>
+#include <cctype>
+#include <cstdlib>
 #include <chrono>
 #include <condition_variable>
 #include <cstdarg>
@@ -509,6 +511,53 @@ bool nds_save_state(NDSCore *core, const char *path) {
     if (state.Error || !core->nds->DoSavestate(&state) || state.Error) return false;
     state.Finish();
     return writeFile(path, static_cast<const u8 *>(state.Buffer()), state.Length());
+}
+
+uint8_t *nds_save_state_to_memory(NDSCore *core, size_t *size) {
+    *size = 0;
+    Savestate state;
+    if (state.Error || !core->nds->DoSavestate(&state) || state.Error) return nullptr;
+    state.Finish();
+    auto data = static_cast<uint8_t *>(malloc(state.Length()));
+    if (!data) return nullptr;
+    memcpy(data, state.Buffer(), state.Length());
+    *size = state.Length();
+    return data;
+}
+
+bool nds_load_state_from_memory(NDSCore *core, const uint8_t *data, size_t size) {
+    Savestate state(const_cast<uint8_t *>(data), u32(size), false);
+    if (state.Error) return false;
+    return core->nds->DoSavestate(&state) && !state.Error;
+}
+
+void nds_set_cheats(NDSCore *core, const char *const *cheats, size_t count, bool *accepted) {
+    std::vector<ARCode> codes;
+    for (size_t i = 0; i < count; i++) {
+        std::vector<u32> words;
+        std::string digits;
+        bool ok = true;
+        for (const char *c = cheats[i] ? cheats[i] : ""; ; c++) {
+            if (*c && isxdigit((unsigned char) *c)) { digits += *c; continue; }
+            if (!digits.empty()) {
+                if (digits.size() != 8) ok = false;
+                else words.push_back(u32(strtoul(digits.c_str(), nullptr, 16)));
+                digits.clear();
+            }
+            if (!*c) break;
+            if (!isspace((unsigned char) *c) && *c != ':' && *c != '-') ok = false;
+        }
+        ok = ok && !words.empty() && words.size() % 2 == 0;
+        if (accepted) accepted[i] = ok;
+        if (!ok) continue;
+        ARCode code;
+        code.Parent = nullptr;
+        code.Name = "Cheat";
+        code.Enabled = true;
+        code.Code = words;
+        codes.push_back(code);
+    }
+    core->nds->AREngine.Cheats = codes;
 }
 
 bool nds_load_state(NDSCore *core, const char *path) {

@@ -36,8 +36,8 @@ YEAR="$(grep -oE '20[2-9][0-9]' "$SRC/LICENSE" | head -1)"
 # Features the app does not use are compiled out. They change the size of
 # SameBoy's state struct, so the same macros are written into
 # sameboy/pocketplay_config.h, which EmuCoreSameBoy.c includes first.
-FEATURE_FLAGS=(-DGB_DISABLE_DEBUGGER -DGB_DISABLE_CHEATS -DGB_DISABLE_CHEAT_SEARCH -DGB_DISABLE_REWIND)
-SKIP="debugger.c sm83_disassembler.c symbol_hash.c cheats.c cheat_search.c rewind.c"
+FEATURE_FLAGS=(-DGB_DISABLE_DEBUGGER -DGB_DISABLE_CHEAT_SEARCH -DGB_DISABLE_REWIND)
+SKIP="debugger.c sm83_disassembler.c symbol_hash.c cheat_search.c rewind.c"
 
 SOURCES=()
 for f in "$SRC"/Core/*.c; do

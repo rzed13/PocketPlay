@@ -352,6 +352,44 @@ bool sb_load_state(SBCore *sb, const char *path) {
     return ok;
 }
 
+uint8_t *sb_save_state_to_memory(SBCore *sb, size_t *size) {
+    *size = GB_get_save_state_size(sb->gb);
+    uint8_t *data = malloc(*size);
+    if (!data) { *size = 0; return NULL; }
+    GB_save_state_to_buffer(sb->gb, data);
+    return data;
+}
+
+bool sb_load_state_from_memory(SBCore *sb, const uint8_t *data, size_t size) {
+    bool ok = GB_load_state_from_buffer(sb->gb, data, size) == 0;
+    if (ok) {
+        sb->width = GB_get_screen_width(sb->gb);
+        sb->height = GB_get_screen_height(sb->gb);
+    }
+    return ok;
+}
+
+/// GameShark (01VVAAAA) and Game Genie (XXX-YYY[-ZZZ]) codes, a line each.
+void sb_set_cheats(SBCore *sb, const char *const *cheats, size_t count, bool *accepted) {
+    GB_remove_all_cheats(sb->gb);
+    for (size_t i = 0; i < count; i++) {
+        char *copy = strdup(cheats[i] ? cheats[i] : "");
+        char *rest = copy;
+        bool ok = true, any = false;
+        for (char *line = strsep(&rest, "\n"); line; line = strsep(&rest, "\n")) {
+            while (*line == ' ' || *line == '\t' || *line == '\r') line++;
+            size_t length = strlen(line);
+            while (length && (line[length - 1] == ' ' || line[length - 1] == '\r' || line[length - 1] == '\t')) line[--length] = 0;
+            if (!length) continue;
+            any = true;
+            ok = GB_import_cheat(sb->gb, line, "", true) != NULL && ok;
+        }
+        free(copy);
+        if (accepted) accepted[i] = ok && any;
+    }
+    GB_set_cheats_enabled(sb->gb, true);
+}
+
 const char *sb_version(void) {
     return POCKETPLAY_SAMEBOY_VERSION;
 }

@@ -132,6 +132,20 @@ bool emu_flush_save(EmuCore *core);
 bool emu_save_state(EmuCore *core, const char *path);
 bool emu_load_state(EmuCore *core, const char *path);
 
+/// A state in memory, for rewind: a buffer from malloc (free it with free())
+/// and its length, or NULL. The battery save isn't in it. 3DS: always NULL.
+uint8_t *emu_save_state_to_memory(EmuCore *core, size_t *size);
+bool emu_load_state_from_memory(EmuCore *core, const uint8_t *data, size_t size);
+
+/// Replaces the game's active cheats. Each entry is one cheat (one or more
+/// codes, a line each), in the form the console's cheat devices use: GameShark
+/// and Game Genie for Game Boy; GameShark, Action Replay and CodeBreaker for
+/// GBA (told apart by mGBA); "address=value" and "address=compare?value" for
+/// the SNES (the app decodes Game Genie and Pro Action Replay); Action Replay
+/// for the DS. `accepted[i]` (if given) says whether entry i could be read.
+/// 3DS games have no cheats here.
+void emu_set_cheats(EmuCore *core, const char *const *cheats, size_t count, bool *accepted);
+
 #ifdef __cplusplus
 }
 #endif

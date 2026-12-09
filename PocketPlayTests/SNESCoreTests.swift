@@ -185,3 +185,29 @@ final class SNESCoreTests: XCTestCase {
         XCTAssertEqual(pad.resolve(["buttonMenu"], previous: []).justPressed, [.menu])
     }
 }
+
+extension SNESCoreTests {
+    func testStatesInMemoryAndCheats() throws {
+        let emu = try create(rom: try makeROM(), save: folder.appendingPathComponent("m.srm"))
+        defer { emu_destroy(emu) }
+        for _ in 0..<5 { emu_run_frame(emu) }
+        var size = 0
+        let raw = try XCTUnwrap(emu_save_state_to_memory(emu, &size))
+        let state = Data(bytesNoCopy: raw, count: size, deallocator: .free)
+        for _ in 0..<5 { emu_run_frame(emu) }
+        XCTAssertTrue(state.withUnsafeBytes { emu_load_state_from_memory(emu, $0.bindMemory(to: UInt8.self).baseAddress, size) })
+        emu_run_frame(emu)
+
+        let codes = ["7e0010=42", "7e0011=00?01\n7e0012=03", "zz=1", ""]
+        var accepted = [Bool](repeating: false, count: codes.count)
+        var pointers = codes.map { UnsafePointer<CChar>(strdup($0)) }
+        defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+        pointers.withUnsafeMutableBufferPointer { buffer in
+            buffer.baseAddress!.withMemoryRebound(to: UnsafePointer<CChar>?.self, capacity: buffer.count) {
+                emu_set_cheats(emu, $0, codes.count, &accepted)
+            }
+        }
+        XCTAssertEqual(accepted, [true, true, false, false])
+        emu_run_frame(emu)
+    }
+}

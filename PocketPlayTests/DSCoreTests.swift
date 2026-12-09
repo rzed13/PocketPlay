@@ -794,3 +794,30 @@ final class DSLayoutTests: XCTestCase {
         XCTAssertNil(BatteryStatus(charge: .unplugged, isLow: false).chargeColor)
     }
 }
+
+extension DSCoreTests {
+    func testStatesInMemoryAndActionReplayCodes() throws {
+        let emu = try create(rom: try makeROM(), save: folder.appendingPathComponent("m.sav"))
+        defer { emu_destroy(emu) }
+        for _ in 0..<5 { emu_run_frame(emu) }
+        var size = 0
+        let raw = try XCTUnwrap(emu_save_state_to_memory(emu, &size))
+        let state = Data(bytesNoCopy: raw, count: size, deallocator: .free)
+        print("[rewind] DS state: \(size / 1024) KB raw")
+        for _ in 0..<5 { emu_run_frame(emu) }
+        XCTAssertTrue(state.withUnsafeBytes { emu_load_state_from_memory(emu, $0.bindMemory(to: UInt8.self).baseAddress, size) })
+        emu_run_frame(emu)
+
+        let codes = ["02000000 00000001", "12345678", "02000004 00000002\n02000008 00000003", "oops"]
+        var accepted = [Bool](repeating: false, count: codes.count)
+        var pointers = codes.map { UnsafePointer<CChar>(strdup($0)) }
+        defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+        pointers.withUnsafeMutableBufferPointer { buffer in
+            buffer.baseAddress!.withMemoryRebound(to: UnsafePointer<CChar>?.self, capacity: buffer.count) {
+                emu_set_cheats(emu, $0, codes.count, &accepted)
+            }
+        }
+        XCTAssertEqual(accepted, [true, false, true, false])
+        for _ in 0..<3 { emu_run_frame(emu) }
+    }
+}
