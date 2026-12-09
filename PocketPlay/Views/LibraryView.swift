@@ -495,7 +495,7 @@ struct LibraryView: View {
         Button { library.setFavorite(game, !favorite); syncNow() } label: {
             Label(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "star.slash" : "star")
         }
-        Button { showingInfo = game } label: { Label("Game Info", systemImage: "info.circle") }
+        Button { showingInfo = game } label: { Label("Game Settings", systemImage: "slider.horizontal.3") }
         Button {
             newTitle = game.title
             renaming = game

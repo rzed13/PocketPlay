@@ -5,7 +5,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Library › (touch and hold a game) › Game Info: favorite, the game's own
+/// Library › (touch and hold a game) › Game Settings: favorite, the game's own
 /// settings and its ROM patches. All of it syncs with the game.
 struct GameInfoView: View {
     let game: Game

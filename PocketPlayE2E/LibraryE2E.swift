@@ -4,7 +4,7 @@
 
 import XCTest
 
-/// A walk through the library: console page dots, favorites, Game Info,
+/// A walk through the library: console page dots, favorites, Game Settings,
 /// search, sort and Settings › Library. The script puts homebrew test games
 /// in the Files folder first (E2E_SHOTS is where screenshots go).
 final class LibraryE2E: XCTestCase {
@@ -87,9 +87,9 @@ final class LibraryE2E: XCTestCase {
                              tile(app, "Charlie").frame.minY + tile(app, "Charlie").frame.minX / 1000, "Z to A")
         shot("5-sorted")
 
-        // Game Info.
+        // Game Settings.
         tile(app, "Alpha").press(forDuration: 1.2)
-        tap(app.buttons["Game Info"].firstMatch, "Game Info")
+        tap(app.buttons["Game Settings"].firstMatch, "Game Settings")
         XCTAssertTrue(app.staticTexts["Settings for This Game"].waitForExistence(timeout: 5) ||
                       app.staticTexts["SETTINGS FOR THIS GAME"].exists, "the settings section")
         XCTAssertTrue(app.buttons["Add Patch…"].exists, "Add Patch")

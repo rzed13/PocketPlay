@@ -16,7 +16,7 @@ enum LibraryCommand: Equatable {
     case back
     /// Y: star or unstar it.
     case favorite
-    /// X: its Game Info.
+    /// X: its Game Settings.
     case info
     /// L and R: the page before or after.
     case page(Int)
