@@ -361,7 +361,12 @@ final class DeleteSaveTests: XCTestCase {
 
         let deleted = try await tablet.engine(cloud).deletedSavesAndStates()
         XCTAssertEqual(deleted.map(\.key), [.save(mine.sha1!)])
+        let phoneEngine = phone.engine(cloud)
+        let quiet = await phoneEngine.needsSync()
+        XCTAssertFalse(quiet)
         try await tablet.engine(cloud).restore(game: theirs.sha1!, kinds: [.save])
+        let noticed = await phoneEngine.needsSync()
+        XCTAssertTrue(noticed, "the restore is noticed by the quick check")
         _ = try await tablet.sync(cloud)
         _ = try await phone.sync(cloud)
         XCTAssertEqual(tablet.save(of: theirs), [1, 2])

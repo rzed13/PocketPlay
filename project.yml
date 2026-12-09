@@ -85,6 +85,20 @@ targets:
         - PocketPlayTests
 
   # Layout regression checks: xcodebuild test -scheme PocketPlay -destination 'platform=iOS Simulator,name=iPhone Duo'
+  # The multi-simulator sync check's UI steps (driven by a script; not part of the PocketPlay scheme).
+  PocketPlayE2E:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: PocketPlayE2E
+    dependencies:
+      - target: PocketPlay
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app.e2e
+        TEST_TARGET_NAME: PocketPlay
+
   PocketPlayTests:
     type: bundle.unit-test
     platform: iOS
@@ -102,3 +116,14 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app.tests
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/EmuCore/include
         HEADER_SEARCH_PATHS: $(SRCROOT)/EmuCore/include
+
+schemes:
+  PocketPlayE2E:
+    build:
+      targets:
+        PocketPlay: all
+        PocketPlayE2E: [test]
+    test:
+      config: Debug
+      targets:
+        - PocketPlayE2E

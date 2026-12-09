@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject fileprivate var library: GameLibrary
     @EnvironmentObject fileprivate var running: RunningGame
-    @EnvironmentObject private var sync: SaveSyncManager
+    @EnvironmentObject fileprivate var sync: SaveSyncManager
     @State private var showingImporter = false
     @State private var showingSettings = false
     @State private var importProblems: [String] = []
@@ -105,7 +105,10 @@ struct LibraryView: View {
             .alert("Rename game", isPresented: .constant(renaming != nil)) {
                 TextField("Title", text: $newTitle)
                 Button("Save") {
-                    if let game = renaming { library.rename(game, to: newTitle) }
+                    if let game = renaming {
+                        library.rename(game, to: newTitle)
+                        syncNow()
+                    }
                     renaming = nil
                 }
                 Button("Cancel", role: .cancel) { renaming = nil }
@@ -296,6 +299,11 @@ struct LibraryView: View {
         }
     }
 
+    /// Sends a change made here (a delete, a rename) without waiting for the next sync.
+    fileprivate func syncNow() {
+        Task { await sync.sync(library: library, running: running) }
+    }
+
     @ViewBuilder
     private func menu(for game: Game) -> some View {
         Button { open(game) } label: { Label("Play", systemImage: "play.fill") }
@@ -329,6 +337,7 @@ struct LibraryView: View {
         Button(role: .destructive) {
             running.discard(gameID: game.id)
             library.delete(game)
+            syncNow()
         } label: {
             Label("Delete", systemImage: "trash")
         }
@@ -475,6 +484,7 @@ private struct SaveDialogs: ViewModifier {
                     guard let target = view.deletingSaves else { return }
                     view.running.discard(gameID: target.game.id)
                     if target.kind == .save { view.library.deleteSave(of: target.game) } else { view.library.deleteStates(of: target.game) }
+                    view.syncNow()
                     view.deletingSaves = nil
                 }
                 Button("Cancel", role: .cancel) { view.deletingSaves = nil }

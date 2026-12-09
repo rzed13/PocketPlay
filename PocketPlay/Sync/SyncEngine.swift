@@ -177,8 +177,10 @@ struct SyncEngine {
     func deletedSavesAndStates(now: Date = Date()) async throws -> [RemoteRecord] {
         let run = try await Run(engine: self, now: now, listing: .records)
         defer { run.finish() }
+        // A deleted game's save and states come back with the game, so aren't listed apart.
+        let deletedGames = Set(try await run.allRecords(of: .game).filter { $0.deletedAt != nil }.map(\.key.gameID))
         return try await (run.allRecords(of: .save) + run.allRecords(of: .state)).filter {
-            guard let when = $0.deletedAt else { return false }
+            guard let when = $0.deletedAt, !deletedGames.contains($0.key.gameID) else { return false }
             return now.timeIntervalSince(when) < PendingDeletions.lifetime && !$0.files.isEmpty
         }
     }
@@ -693,7 +695,11 @@ private final class Run {
             back.version += 1
             back.device = engine.deviceName
             back.deletedAt = nil
-            _ = try await write(back, over: file, previous: record)
+            if try await write(back, over: file, previous: record) {
+                // Other devices' quick check must see it.
+                store.markerOwed = true
+                store.seenMarker = nil
+            }
             engine.deletions.remove([key])
         }
         try saveStore()
@@ -1045,7 +1051,12 @@ private final class Run {
     func backUp(_ url: URL, key: RecordKey) throws {
         let folder = backupFolder.appendingPathComponent(Self.safeName(title(of: key)), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = key.kind == .state ? "State \(key.slot ?? 0) - \(url.lastPathComponent)" : url.lastPathComponent
+        // Named as the Files app shows it ("Quest.sav", "State 3 - slot-3.ss"), not by its hash.
+        var file = url.lastPathComponent
+        if key.kind == .save, let game = games[key.gameID] {
+            file = (game.fileName as NSString).deletingPathExtension + "." + url.pathExtension
+        }
+        let name = key.kind == .state ? "State \(key.slot ?? 0) - \(file)" : file
         try FileManager.default.copyItem(at: url, to: unusedURL(in: folder, named: name))
     }
 
