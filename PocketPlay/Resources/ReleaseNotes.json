@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.7.0",
+    "notes": [
+      "Settings › Display: Screen Size, Screen Position, Integer Scaling, and a TV Effect (None, Scanlines or CRT) for every console; Sharp or Smooth for GB, GBC and GBA.",
+      "Library page dots shaped like each console.",
+      "\"Game Info\" is now \"Game Settings\".",
+      "Move around the library with a game controller.",
+      "Drag to reorder a game's patches.",
+      "Siri Shortcuts: \"Continue Playing\" and \"Play Game\"."
+    ]
+  },
+  {
     "version": "0.6.2",
     "notes": [
       "3DS: saving no longer freezes when a game was started from a resume point made before the app was reinstalled (Super Mario 3D Land).",
