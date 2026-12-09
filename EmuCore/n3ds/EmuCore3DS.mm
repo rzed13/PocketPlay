@@ -322,6 +322,10 @@ bool setUpOnce() {
 
     auto &v = Settings::values;
     v.use_cpu_jit = false;                 // no JIT on iOS
+    // File reads run on the emulation thread. Off this, a read hands the game's thread
+    // to a host thread and waits to be woken; that wake-up could go missing here, so
+    // a save (Super Mario 3D Land's) waited for ever.
+    v.deterministic_async_operations = true;
     v.use_fastinterp = true;
     v.use_shader_jit = false;
     v.graphics_api = Settings::GraphicsAPI::Vulkan;

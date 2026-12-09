@@ -11,6 +11,7 @@ struct SettingsView: View {
     @EnvironmentObject private var sync: SaveSyncManager
     @AppStorage(HapticsSetting.key) private var haptics = true
     @AppStorage(ResumeSetting.key) private var resume = true
+    @AppStorage(DuoLidSetting.key) private var pauseWhenDuoClosed = true
 
     var body: some View {
         NavigationStack {
@@ -26,6 +27,9 @@ struct SettingsView: View {
                 Section {
                     Toggle("Resume Where You Left Off", isOn: $resume)
                     NavigationLink("Gameplay") { GameplaySettingsView() }
+                    if DuoLidSetting.applies {
+                        Toggle("Pause DS Games When Closed", isOn: $pauseWhenDuoClosed)
+                    }
                 } header: {
                     Text("Games")
                 } footer: {
@@ -64,7 +68,10 @@ struct SettingsView: View {
         let resumeText = resume
             ? "Opening a game picks up exactly where you left it."
             : "Opening a game starts it fresh from the title screen. Your in-game saves load as usual, and your place is still kept if you turn this back on."
-        return resumeText + " Leaving the app pauses the game."
+        let lidText = !DuoLidSetting.applies ? ""
+            : pauseWhenDuoClosed ? " Closing the Duo sleeps a DS or 3DS game, like closing its lid; open it to carry on."
+            : " DS and 3DS games keep playing on the cover screen when you close the Duo."
+        return resumeText + " Leaving the app pauses the game." + lidText
     }
 }
 
