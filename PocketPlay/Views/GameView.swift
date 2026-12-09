@@ -19,9 +19,10 @@ struct GameView: View {
     @State private var states: SaveStateStore?
     /// Chosen in Settings › Skins; changes show straight away, even on a paused game.
     @AppStorage(FullScreenSetting.key) private var fullScreenLandscape = false
-    @AppStorage(FoldDiagnostics.key) private var foldDiagnostics = false
-    /// The open foldable left the game sideways while the phone is upright: turn it ourselves.
-    @State private var uprightTurn: Double = 0
+    /// Settings › Credits: tap Version seven times for a panel of screen details over the game.
+    @AppStorage(FoldDiagnostics.key) private var screenDetails = false
+    /// After unfolding, the open screen's way up from before the fold (`FoldMemory`).
+    @State private var foldTurn: Double = 0
     @AppStorage(HideTouchControlsSetting.key) private var hideTouchControls = true
     @AppStorage(DuoLidSetting.key) private var pauseWhenDuoClosed = true
     /// With a controller in use, the small Menu key shows for a few seconds after a touch.
@@ -60,14 +61,17 @@ struct GameView: View {
     /// even if the file's extension was wrong.
     @State private var detectedPlatform: GamePlatform?
 
-    /// Once the screen has settled after a fold, unfold or turn (and again once any turn
-    /// animation is over), see whether iOS left the game sideways on an upright phone.
-    private func checkUprightTurn() {
-        for delay in [0.6, 1.5] {
+    private var windowScene: UIWindowScene? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    }
+
+    /// A fold, unfold or turn: check now and again once iOS has settled.
+    private func foldChanged() {
+        foldTurn = FoldOrientation.observe(scene: windowScene)
+        for delay in [0.3, FoldMemory.settle + 0.1] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-                let turn = FoldOrientation.counterTurn(scene: scene)
-                if turn != uprightTurn { uprightTurn = turn }
+                let turn = FoldOrientation.observe(scene: windowScene)
+                if turn != foldTurn { foldTurn = turn }
             }
         }
     }
@@ -83,11 +87,11 @@ struct GameView: View {
         GeometryReader { safe in
           GeometryReader { geo in
             let insets = safe.safeAreaInsets
-            let turn = uprightTurn
-            // The game's own size and safe area: the screen's, or across it when turned upright.
-            let size = turn == 0 ? geo.size : CGSize(width: geo.size.height, height: geo.size.width)
-            let edges = FoldOrientation.turned(UIEdgeInsets(top: insets.top, left: insets.leading,
-                                                            bottom: insets.bottom, right: insets.trailing), by: turn)
+            let turn = foldTurn
+            // The game's own size and safe area: the screen's, or across it while turned.
+            let size = abs(turn) == 90 ? CGSize(width: geo.size.height, height: geo.size.width) : geo.size
+            let edges = FoldMemory.turned(UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                       bottom: insets.bottom, right: insets.trailing), by: turn)
             let platform = detectedPlatform ?? game.platform
             let defaultLayout = SkinLayout(size: size,
                                            insets: edges,
@@ -196,20 +200,14 @@ struct GameView: View {
                 // Turned the phone or opened the fold mid-edit: that's a different layout.
                 if editingLayoutID != nil { endEditing(save: false, platform: platform, layoutID: "") }
             }
-            // Fold, unfold or turn: re-judge the way up from the screen it lands on.
-            .onAppear {
-                FoldOrientation.screenChanged(geo.size, scene: nil)
-                checkUprightTurn()
-            }
-            .onChange(of: geo.size) { size in
-                FoldOrientation.screenChanged(size, scene: nil)
-                checkUprightTurn()
-            }
+            .onAppear { foldChanged() }
+            .onChange(of: geo.size) { _ in foldChanged() }
             .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
-                checkUprightTurn()
+                let turn = FoldOrientation.deviceTurned(scene: windowScene)
+                if turn != foldTurn { foldTurn = turn }
             }
             .overlay(alignment: .center) {
-                if foldDiagnostics {
+                if screenDetails {
                     Text(FoldDiagnostics.text(size: geo.size,
                                               insets: UIEdgeInsets(top: insets.top, left: insets.leading,
                                                                    bottom: insets.bottom, right: insets.trailing),
@@ -243,8 +241,7 @@ struct GameView: View {
           .ignoresSafeArea()
         }
         .background(Color.black.ignoresSafeArea())
-        // On the foldable, the game turns to suit the screen it's on after folding or opening.
-        .followsFold()
+        .marksGameShowing()
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         // A thumb on a key by the bottom edge mustn't swipe home (a second swipe still does).

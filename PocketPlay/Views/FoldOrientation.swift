@@ -4,24 +4,15 @@
 
 import SwiftUI
 
-/// On the foldable, a game follows how the phone is held, open or shut: upright when it is
-/// held upright, sideways only when it is turned sideways. Folding or unfolding never turns
-/// the game by itself; the skin is laid out afresh from the screen it lands on (its size and
-/// safe area), so each fold, unfold and turn gets the right layout. Only the closed DS case
-/// (`ClosedLidView`) is always sideways, and it turns its own drawing to the hinge side.
-///
-/// The cover screen's camera hole is at its outer edge, across from the hinge
-/// (`ClosedLidLayout.hingeEdge` relies on this).
-///
-/// Opening the phone held upright: iOS can carry the cover screen's sideways orientation
-/// onto the inside screen without the accelerometer noticing a turn, so the game stayed
-/// sideways. On unfolding, if the phone itself is upright (or lying flat), the game is held
-/// to upright until the phone is actually turned sideways.
+/// The foldable's two screens, told apart by size. iOS turns the interface as the phone is
+/// held (no orientation locks), and the closed DS case (`ClosedLidView`) turns only its own
+/// drawing. One exception, `FoldMemory`: unfolding brings back the way up the open screen
+/// had before the fold, as if the fold never happened.
 @MainActor
 enum FoldOrientation {
     enum Posture: Equatable { case closed, open, other }
 
-    /// A game is on screen.
+    /// A game is on screen (What's New waits until it isn't).
     static var gameShowing = false
 
     /// Which of the foldable's screens a screen of this size (either way up) is.
@@ -32,92 +23,133 @@ enum FoldOrientation {
         if short >= 600 && short < 700 { return .open }
         return .other
     }
+}
 
-    /// The orientations a game may take: whichever way the phone is held, on either screen.
-    static func allowed(_ posture: Posture) -> UIInterfaceOrientationMask { .allButUpsideDown }
+/// Unfolding the foldable gives back the open screen's way up from before the fold.
+///
+/// Open and upright, folded top-down, the cover screen is read sideways; opened again while
+/// still held that way, iOS carries the sideways reading onto the open screen. So: while
+/// open, remember its interface orientation; on unfold, ask iOS for exactly that once, and
+/// if iOS keeps another, the game turns its own picture and controls by the difference.
+/// That lasts until a real turn: after the unfold has settled, a new interface orientation
+/// or the phone turned to a different way up hands control back to iOS. Changes reported
+/// during the unfold itself are ignored.
+struct FoldMemory {
+    /// How long after unfolding before turns count as the user's.
+    static let settle: TimeInterval = 1.5
 
-    /// Just unfolded with the phone upright: held upright until it's turned sideways.
-    private(set) static var holdUpright = false
-    private static var lastPosture: Posture = .other
-    private static var observing = false
+    private(set) var openOrientation: UIInterfaceOrientation?
+    /// The way up being given back after an unfold, until a real turn.
+    private(set) var restoring: UIInterfaceOrientation?
+    private var lastPosture: FoldOrientation.Posture = .other
+    private var unfoldedAt: TimeInterval = -.infinity
+    private var lastInterface: UIInterfaceOrientation = .unknown
 
-    /// What to allow on arriving at `posture` with the phone physically `device`: upright only
-    /// when it was just opened and isn't being held sideways.
-    static func holdsUpright(arriving posture: Posture, from previous: Posture, device: UIDeviceOrientation) -> Bool {
-        posture == .open && previous == .closed && !device.isLandscape
-    }
-
-    /// For the app delegate: what this window may turn to now.
-    static func supported(for window: UIWindow?) -> UIInterfaceOrientationMask {
-        guard let screen = window?.windowScene?.screen else { return .allButUpsideDown }
-        return holdUpright ? .portrait : allowed(posture(screen: screen.bounds.size))
-    }
-
-    /// Called whenever the game's screen changes size (fold, unfold, turn).
-    static func screenChanged(_ size: CGSize, scene: UIWindowScene?) {
-        startObserving()
-        let now = posture(screen: size)
-        defer { lastPosture = now }
-        guard now != lastPosture else { return }
-        if holdsUpright(arriving: now, from: lastPosture, device: UIDevice.current.orientation) {
-            holdUpright = true
-        } else if holdUpright, now != .open {
-            holdUpright = false
+    /// A new screen size or interface orientation. Returns the orientation to request from
+    /// iOS (once) when this is an unfold.
+    mutating func observe(posture: FoldOrientation.Posture, interface: UIInterfaceOrientation,
+                          at time: TimeInterval) -> UIInterfaceOrientation? {
+        defer { lastPosture = posture; lastInterface = interface }
+        var request: UIInterfaceOrientation?
+        if posture == .open && lastPosture == .closed {
+            // Unfolded: give back the way up from before the fold.
+            if let before = openOrientation, before != .unknown {
+                restoring = before
+                unfoldedAt = time
+                request = before
+            }
+        } else if posture == .open && lastPosture == .open {
+            if restoring != nil, time - unfoldedAt >= Self.settle, interface != .unknown,
+               lastInterface != .unknown, interface != lastInterface {
+                // Settled: iOS turning the open screen now is a real turn.
+                restoring = nil
+            }
+        } else if posture != .open && posture != .closed {
+            restoring = nil
         }
-        // Every fold or unfold: ask iOS again what's allowed, so nothing from the other screen lingers.
-        update(scene)
+        // Remember the open screen's way up (never during an unfold being given back).
+        if posture == .open, restoring == nil, interface != .unknown { openOrientation = interface }
+        if posture == .open, let restoring, interface == restoring, time - unfoldedAt >= Self.settle {
+            // iOS has it right by itself: nothing left to give back.
+            self.restoring = nil
+        }
+        if let restoring { openOrientation = restoring }
+        return request
     }
 
-    /// The open screen can refuse to turn (it runs in a windowing mode that ignores orientation
-    /// locks), leaving the game sideways although the phone is upright. Then the game turns its
-    /// own picture and controls upright: the degrees to turn it by, 0 when iOS got it right.
-    /// Only on the open foldable; never on other phones.
-    static func counterTurn(posture: Posture, interface: UIInterfaceOrientation, device: UIDeviceOrientation,
-                            holding: Bool) -> Double {
-        guard posture == .open, interface.isLandscape else { return 0 }
-        let upright = device == .portrait || (holding && !device.isLandscape && device != .portraitUpsideDown)
-        guard upright else { return 0 }
-        // Interface landscape right (home edge on the right): the phone was turned clockwise
-        // back to upright, so the game turns counter-clockwise; and the other way about.
-        return interface == .landscapeRight ? -90 : 90
+    /// The phone was turned. Once the unfold has settled, a turn to another way up is the
+    /// user's: hand control back to iOS.
+    mutating func deviceTurned(to device: UIDeviceOrientation, at time: TimeInterval) {
+        guard let restoring, time - unfoldedAt >= Self.settle else { return }
+        let matching: UIInterfaceOrientation?
+        switch device {
+        case .portrait: matching = .portrait
+        case .landscapeLeft: matching = .landscapeRight
+        case .landscapeRight: matching = .landscapeLeft
+        default: matching = nil
+        }
+        if let matching, matching != restoring { self.restoring = nil }
     }
 
-    static func counterTurn(scene: UIWindowScene?) -> Double {
+    /// Degrees to turn the game (clockwise) while iOS shows `interface`: 0 unless giving back.
+    func turn(for interface: UIInterfaceOrientation) -> Double {
+        guard let restoring, interface != .unknown, interface != restoring else { return 0 }
+        var d = Self.angle(restoring) - Self.angle(interface)
+        while d > 180 { d -= 360 }
+        while d <= -180 { d += 360 }
+        return d
+    }
+
+    /// The interface's turn from the phone's own upright, clockwise.
+    static func angle(_ o: UIInterfaceOrientation) -> Double {
+        switch o {
+        case .landscapeLeft: -90
+        case .landscapeRight: 90
+        case .portraitUpsideDown: 180
+        default: 0
+        }
+    }
+
+    /// A safe area seen from inside content turned by `degrees` (±90, 180).
+    static func turned(_ i: UIEdgeInsets, by degrees: Double) -> UIEdgeInsets {
+        switch degrees {
+        case -90: UIEdgeInsets(top: i.left, left: i.bottom, bottom: i.right, right: i.top)
+        case 90: UIEdgeInsets(top: i.right, left: i.top, bottom: i.left, right: i.bottom)
+        case 180, -180: UIEdgeInsets(top: i.bottom, left: i.right, bottom: i.top, right: i.left)
+        default: i
+        }
+    }
+}
+
+extension FoldOrientation {
+    static var memory = FoldMemory()
+
+    /// The current window scene's interface orientation and size changed (or may have).
+    /// Returns the degrees to turn the game by.
+    static func observe(scene: UIWindowScene?) -> Double {
         guard let scene else { return 0 }
-        let geometry = scene.effectiveGeometry
-        return counterTurn(posture: posture(screen: scene.coordinateSpace.bounds.size),
-                           interface: geometry.interfaceOrientation,
-                           device: UIDevice.current.orientation, holding: holdUpright)
-    }
-
-    /// A safe area seen from inside content turned by `degrees` (±90).
-    static func turned(_ insets: UIEdgeInsets, by degrees: Double) -> UIEdgeInsets {
-        if degrees < 0 { return UIEdgeInsets(top: insets.left, left: insets.bottom, bottom: insets.right, right: insets.top) }
-        if degrees > 0 { return UIEdgeInsets(top: insets.right, left: insets.top, bottom: insets.left, right: insets.bottom) }
-        return insets
-    }
-
-    private static func startObserving() {
-        guard !observing else { return }
-        observing = true
-        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                // Turned sideways on purpose: let go.
-                guard holdUpright, UIDevice.current.orientation.isLandscape else { return }
-                holdUpright = false
-                update(nil)
+        let interface = scene.effectiveGeometry.interfaceOrientation
+        let now = ProcessInfo.processInfo.systemUptime
+        if let request = memory.observe(posture: posture(screen: scene.coordinateSpace.bounds.size),
+                                        interface: interface, at: now) {
+            let mask: UIInterfaceOrientationMask
+            switch request {
+            case .landscapeLeft: mask = .landscapeLeft
+            case .landscapeRight: mask = .landscapeRight
+            case .portraitUpsideDown: mask = .portraitUpsideDown
+            default: mask = .portrait
+            }
+            // Asked once; nothing is locked, so later turns still follow the phone.
+            UIView.performWithoutAnimation {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
             }
         }
+        return memory.turn(for: interface)
     }
 
-    private static func update(_ scene: UIWindowScene?) {
-        let scenes = scene.map { [$0] } ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        for scene in scenes {
-            for window in scene.windows { window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
-            // Holding upright asks for portrait; otherwise every way up is allowed again.
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: holdUpright ? .portrait : .allButUpsideDown)) { _ in }
-        }
+    static func deviceTurned(scene: UIWindowScene?) -> Double {
+        memory.deviceTurned(to: UIDevice.current.orientation, at: ProcessInfo.processInfo.systemUptime)
+        return scene.map { memory.turn(for: $0.effectiveGeometry.interfaceOrientation) } ?? 0
     }
 }
 
@@ -153,27 +185,17 @@ enum FoldDiagnostics {
             "screen \(Int(size.width))×\(Int(size.height))  posture \(posture)",
             "interface \(scene.map { name($0.effectiveGeometry.interfaceOrientation) } ?? "?")  device \(name(UIDevice.current.orientation))",
             "insets t\(Int(insets.top)) l\(Int(insets.left)) b\(Int(insets.bottom)) r\(Int(insets.right))",
-            "hold upright \(FoldOrientation.holdUpright)  turned \(Int(FoldOrientation.counterTurn(scene: scene)))°",
         ]
+        lines.append("open way up \(FoldOrientation.memory.openOrientation.map(name) ?? "?")  turned \(Int(scene.map { FoldOrientation.memory.turn(for: $0.effectiveGeometry.interfaceOrientation) } ?? 0))°")
         if posture == .closed { lines.append("case hinge \(ClosedLidLayout.hingeEdge(size: size, insets: insets))") }
         return lines.joined(separator: "\n")
     }
 }
 
 extension View {
-    /// A game screen.
-    func followsFold() -> some View {
-        modifier(FollowsFold())
-    }
-}
-
-private struct FollowsFold: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                FoldOrientation.gameShowing = true
-                UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            }
+    /// A game screen: marks a game as showing while it is on screen.
+    func marksGameShowing() -> some View {
+        onAppear { FoldOrientation.gameShowing = true }
             .onDisappear { FoldOrientation.gameShowing = false }
     }
 }
