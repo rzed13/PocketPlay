@@ -152,6 +152,66 @@ final class ScreenRendererTests: XCTestCase {
         XCTAssertLessThan(low.g, top.g - 40, "the gap below it is dark")
     }
 
+    func testCRTCurvesTheGlassAndShowsAPhosphorMask() throws {
+        let renderer = try XCTUnwrap(ScreenRenderer())
+        renderer.upload(frame(Array(repeating: (180, 180, 180), count: 16), width: 4, height: 4))
+        let out = try render(renderer, options: DisplayOptions(crt: true), .snes, width: 4, height: 4)
+        XCTAssertTrue(pixel(out, x: 0, y: 0, width: 40) == (0, 0, 0), "the curved glass leaves the corner black")
+        // Middle of a row: neighbouring screen columns lean red, green and blue in turn.
+        let row = 15
+        let three = (18...20).map { pixel(out, x: $0, y: row, width: 40) }
+        let leaders = three.map { p -> Int in p.r >= max(p.g, p.b) ? 0 : p.g >= p.b ? 1 : 2 }
+        XCTAssertEqual(Set(leaders).count, 3, "a red, a green and a blue column: \(three)")
+        // Between two rows it's darker than in the middle of one.
+        let middle = pixel(out, x: 20, y: 15, width: 40), between = pixel(out, x: 20, y: 19, width: 40)
+        XCTAssertLessThan(between.r + between.g + between.b, middle.r + middle.g + middle.b)
+    }
+
+    func testTVEffectForEveryConsoleAndTheOldSNESSwitch() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "tv-\(UUID().uuidString)"))
+        defaults.set(true, forKey: DisplaySettings.snesScanlines)   // before 0.7.0
+        XCTAssertEqual(DisplaySettings.tvEffect(for: .snes, defaults), .scanlines)
+        defaults.set(TVEffect.crt.rawValue, forKey: DisplaySettings.tvEffectKey(.snes))
+        XCTAssertEqual(DisplayOptions.current(for: .snes, defaults: defaults), DisplayOptions(crt: true))
+        defaults.set(TVEffect.scanlines.rawValue, forKey: DisplaySettings.tvEffectKey(.gba))
+        defaults.set(DisplayScaling.smooth.rawValue, forKey: DisplaySettings.gbScaling)
+        for platform in [GamePlatform.gb, .gbc, .gba] {
+            XCTAssertEqual(DisplayOptions.current(for: platform, defaults: defaults), DisplayOptions(scanlines: true, smooth: true), "\(platform)")
+        }
+        defaults.set(TVEffect.crt.rawValue, forKey: DisplaySettings.tvEffectKey(.n3ds))
+        XCTAssertTrue(DisplayOptions.current(for: .n3ds, defaults: defaults).crt)
+        XCTAssertFalse(DisplayOptions.current(for: .nds, defaults: defaults).crt, "each console its own")
+        XCTAssertTrue(GameScreenEffect.choices(for: .nds).contains(.crt))
+    }
+
+    func testScreenSizePositionAndIntegerScaling() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 600)
+        let gb = CGSize(width: 160, height: 144)
+        // Default: fills the width (snapped only when small pixels make it worthwhile).
+        var fit = ScreenFit()
+        let full = fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false)
+        XCTAssertEqual(full.width, 400, accuracy: 0.5)
+        XCTAssertEqual(full.midY, 300, accuracy: 1)
+        fit.size = 0.5
+        XCTAssertEqual(fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false).width, 200, accuracy: 0.5)
+        fit.position = .top
+        XCTAssertEqual(fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false).minY, 0)
+        fit.position = .bottom
+        XCTAssertEqual(fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false).maxY, 600, accuracy: 1)
+        // Integer: 400 points x 3 = 1200 device pixels; 160 x 7 = 1120 fits, so each game pixel is 7.
+        fit = ScreenFit(integer: true)
+        let whole = fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false)
+        XCTAssertEqual(whole.width * 3, 1120, accuracy: 0.5)
+        XCTAssertEqual(whole.midX, 200, accuracy: 1)
+        // Too small for even one device pixel each: it fits instead.
+        XCTAssertEqual(fit.frame(for: CGSize(width: 2000, height: 100), in: bounds, displayScale: 1, snapSmall: false).width, 400, accuracy: 0.5)
+
+        let defaults = UserDefaults(suiteName: "fit-\(UUID().uuidString)")!
+        XCTAssertEqual(ScreenFit.current(defaults), ScreenFit())
+        defaults.set(0.1, forKey: ScreenFit.sizeKey)
+        XCTAssertEqual(ScreenFit.current(defaults).size, 0.5, "never smaller than half")
+    }
+
     /// Every console's settings read on their own, and the defaults leave each picture as it was.
     func testEachConsoleHasItsOwnDisplaySettings() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "display-\(UUID().uuidString)"))

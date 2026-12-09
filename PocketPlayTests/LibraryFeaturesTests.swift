@@ -164,6 +164,17 @@ final class LibraryFeaturesTests: XCTestCase {
         XCTAssertThrowsError(try library.addPatch(wrong, to: game))
         XCTAssertEqual(library.extras(for: game).patches.count, 1)
 
+        // A second patch, then the order changed: they're applied in the new order.
+        var second = original
+        second[0x200] = 0x99
+        second[0x300] = 0x55
+        let secondFile = folder.appendingPathComponent("Two.bps")
+        try bps(from: original, to: second).write(to: secondFile)
+        library.updateExtras(of: game) { $0.patches[0].enabled = true; $0.patches[0].separateSave = false }
+        let two = try library.addPatch(secondFile, to: game)
+        library.movePatches(of: game, from: [1], to: 0)
+        XCTAssertEqual(library.extras(for: game).patches.map(\.id), [two.id, patch.id])
+        library.removePatch(two, from: game)
         library.removePatch(patch, from: game)
         XCTAssertTrue(library.extras(for: game).patches.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.patchURL(patch, of: game).path))

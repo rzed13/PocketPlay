@@ -48,6 +48,10 @@ struct LibraryView: View {
     /// Bumped when a page's sort changes, so the page redraws.
     @State private var sortRevision = 0
     @State private var showingInfo: Game?
+    /// Browsing with a game controller: the tile it has highlighted.
+    @StateObject private var gamepad = LibraryGamepad()
+    @State private var highlighted: UUID?
+    @State private var gridWidth: CGFloat = 0
     @State private var artworkTarget: Game?
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var artworkMessage: String?
@@ -70,6 +74,48 @@ struct LibraryView: View {
     private func sortBinding(_ page: LibraryPage) -> Binding<LibrarySort> {
         Binding(get: { _ = sortRevision; return page.sort() },
                 set: { page.choose($0); sortRevision += 1 })
+    }
+
+    /// The games on the page on screen, in its order.
+    private var gamesOnScreen: [Game] {
+        let page = self.page.wrappedValue
+        return page.games(from: library.games, favorites: favorites, search: search,
+                          sort: sortBinding(page).wrappedValue, reversed: isReversed(page))
+    }
+
+    /// Nothing covers the library, so a controller browses it.
+    private var libraryInFront: Bool {
+        playing == nil && !showingSettings && showingInfo == nil && !showingImporter && renaming == nil
+    }
+
+    private func handle(_ command: LibraryCommand) {
+        let games = gamesOnScreen
+        let index = highlighted.flatMap { id in games.firstIndex { $0.id == id } }
+        switch command {
+        case .move(let dx, let dy):
+            if let next = LibraryGrid.move(from: index, dx: dx, dy: dy, count: games.count,
+                                           columns: LibraryGrid.columns(width: gridWidth)) {
+                highlighted = games[next].id
+            }
+        case .play:
+            if let index { open(games[index]) } else { highlighted = games.first?.id }
+        case .back:
+            if !search.isEmpty { search = "" } else { highlighted = nil }
+        case .favorite:
+            if let index {
+                library.setFavorite(games[index], !library.isFavorite(games[index]))
+                syncNow()
+            }
+        case .info:
+            if let index { showingInfo = games[index] }
+        case .page(let step):
+            let pages = self.pages
+            if let at = pages.firstIndex(of: page.wrappedValue) {
+                let next = min(max(at + step, 0), pages.count - 1)
+                withAnimation { page.wrappedValue = pages[next] }
+                highlighted = nil
+            }
+        }
     }
 
     private func isReversed(_ page: LibraryPage) -> Bool {
@@ -123,6 +169,29 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle(library.games.isEmpty ? "Library" : page.wrappedValue.title)
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { gridWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { gridWidth = $0 }
+            })
+            .onAppear {
+                gamepad.onCommand = { handle($0) }
+                gamepad.isActive = libraryInFront
+            }
+            .onChange(of: libraryInFront) { gamepad.isActive = $0 }
+            // A game asked for by Shortcuts or Siri.
+            .onReceive(ShortcutLaunch.shared.$pending) { id in
+                guard let id, let game = library.games.first(where: { $0.id == id }) else { return }
+                ShortcutLaunch.shared.pending = nil
+                guard playing?.id != id else { return }
+                if playing != nil {
+                    playing = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { open(game) }
+                } else {
+                    open(game)
+                }
+            }
+            .onChange(of: gamepad.connected) { if !$0 { highlighted = nil } }
             .searchable(text: $search, prompt: "Search \(library.games.isEmpty ? "Library" : page.wrappedValue.title)")
             .safeAreaInset(edge: .bottom) {
                 if let current = running.current, running.isSuspended {
@@ -291,6 +360,7 @@ struct LibraryView: View {
     }
 
     private func grid(_ games: [Game], searching: Bool) -> some View {
+        ScrollViewReader { proxy in
         ScrollView {
             if games.isEmpty && searching {
                 Text("No games match \u{201C}\(search)\u{201D}.")
@@ -302,13 +372,20 @@ struct LibraryView: View {
                     GameTile(game: game, artwork: library.artwork(for: game),
                              revision: library.artworkRevision,
                              conflicted: sync.isConflicted(game, in: library),
-                             favorite: library.isFavorite(game))
+                             favorite: library.isFavorite(game),
+                             highlighted: gamepad.connected && highlighted == game.id)
+                        .id(game.id)
                         .onTapGesture { open(game) }
                         .contextMenu { menu(for: game) }
                 }
             }
             .padding()
             .padding(.bottom, 48)   // clear of the page dots
+        }
+        .onChange(of: highlighted) { id in
+            guard let id, games.contains(where: { $0.id == id }) else { return }
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+        }
         }
     }
 
@@ -484,6 +561,8 @@ private struct GameTile: View {
     /// Its saves changed here and on another device; chosen in Settings › Save Sync.
     let conflicted: Bool
     let favorite: Bool
+    /// The tile a game controller is on.
+    var highlighted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -501,6 +580,15 @@ private struct GameTile: View {
             }
             .aspectRatio(1, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color.accentColor, lineWidth: 4)
+                        .padding(-5)
+                }
+            }
+            .scaleEffect(highlighted ? 1.04 : 1)
+            .animation(.easeOut(duration: 0.15), value: highlighted)
             .overlay(alignment: .topLeading) {
                 if conflicted {
                     Label("Conflicted", systemImage: "exclamationmark.triangle.fill")
@@ -531,6 +619,7 @@ private struct GameTile: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 
     private var tint: Color {
