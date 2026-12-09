@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.8.1",
+    "notes": [
+      "Soundtrack player now plays SNES music (.spc files), with track names and lengths from the files.",
+      "Link cable: Home now unplugs the cable, saves both players and goes back to the library (the menu item is called Unplug and Go Home). A linked game never resumes later waiting for a partner that isn't there.",
+      "Duo: unfolding no longer plays the rotate animation; the game just stays the way up it was before you closed the phone."
+    ]
+  },
+  {
     "version": "0.8.0",
     "notes": [
       "GBA link cable on one device: touch and hold a GBA game › Link Cable… and choose player 2's game. The game you're playing fills the screen; the other shows small in the corner, and tapping it switches players.",
