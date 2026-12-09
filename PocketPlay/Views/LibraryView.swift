@@ -31,6 +31,10 @@ struct LibraryView: View {
     /// A game with no save here, waiting for the cloud's before it starts.
     @State private var waitingForSave: Game?
     @State private var showSaveWait = false
+    /// Waiting for the sync started on opening the app ("Syncing save…") rather than fetching a missing save.
+    @State private var waitingForSync = false
+    /// The wait has gone on a while: offer to play now.
+    @State private var saveWaitIsSlow = false
     /// Shown for a few seconds over a game started with no network.
     @State private var showOfflineNote = false
     /// The cloud couldn't be checked before a game started: why, and the game.
@@ -181,13 +185,17 @@ struct LibraryView: View {
             .overlay {
                 if showSaveWait, let game = waitingForSave {
                     VStack(spacing: 14) {
-                        ProgressView("Getting your save…")
-                        Button("Play Without It") {
-                            waitingForSave = nil
-                            showSaveWait = false
-                            playing = game
+                        ProgressView(waitingForSync ? "Syncing save…" : "Getting your save…")
+                        if saveWaitIsSlow {
+                            Text("This is taking a while.").font(.footnote).foregroundStyle(.secondary)
+                            HStack(spacing: 20) {
+                                Button("Play Now") { stopWaiting(); playing = game }
+                                Button("Keep Waiting") { saveWaitIsSlow = false }
+                            }
+                            .font(.footnote.weight(.semibold))
                         }
-                        .font(.footnote)
+                        Button("Cancel", role: .cancel) { stopWaiting() }
+                            .font(.footnote)
                     }
                     .padding(20)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -255,6 +263,36 @@ struct LibraryView: View {
     /// Plays a game, first asking which copy to keep if its saves are conflicted.
     /// The game's newest save is fetched first (so it never starts on an old or blank one).
     private func open(_ game: Game) {
+        // A sync started on opening the app is still running: the game waits for
+        // it ("Syncing save…"), so it starts from the newest save, not an older one.
+        if running.current?.game.id != game.id, sync.shouldWaitForSync {
+            waitingForSave = game
+            waitingForSync = true
+            showWait(for: game)
+            Task {
+                await sync.waitForBackgroundSync()
+                guard waitingForSave?.id == game.id, waitingForSync else { return }
+                stopWaiting()
+                start(game)
+            }
+            return
+        }
+        start(game)
+    }
+
+    /// "Syncing save…" / "Getting your save…" if it takes a moment, and after 8
+    /// seconds the choice to play now.
+    private func showWait(for game: Game) {
+        saveWaitIsSlow = false
+        Task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if waitingForSave?.id == game.id { showSaveWait = true }
+            try? await Task.sleep(nanoseconds: 7_700_000_000)
+            if waitingForSave?.id == game.id { saveWaitIsSlow = true }
+        }
+    }
+
+    private func start(_ game: Game) {
         if sync.conflict(for: game, in: library) != nil {
             choosingCopy = game
             return
@@ -265,17 +303,12 @@ struct LibraryView: View {
             return
         }
         waitingForSave = game
-        Task {
-            // "Getting your save…" only if it takes a moment.
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if waitingForSave?.id == game.id { showSaveWait = true }
-        }
+        showWait(for: game)
         Task {
             let outcome = await sync.prepare(game, library: library)
             // The player chose to play without it meanwhile.
             guard waitingForSave?.id == game.id else { return }
-            waitingForSave = nil
-            showSaveWait = false
+            stopWaiting()
             if sync.conflict(for: game, in: library) != nil {
                 choosingCopy = game
             } else if case .warning(let message) = outcome {
@@ -285,6 +318,13 @@ struct LibraryView: View {
                 playing = game
             }
         }
+    }
+
+    private func stopWaiting() {
+        waitingForSave = nil
+        waitingForSync = false
+        showSaveWait = false
+        saveWaitIsSlow = false
     }
 
     /// Keeps the chosen copy (the other goes to Sync Backups), then starts the game.

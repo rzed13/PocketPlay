@@ -15,6 +15,12 @@ final class SharedFolderCloud: SyncCloud {
     static var folderPath: String? { UserDefaults.standard.string(forKey: pathKey) }
     static var isOffline: Bool { UserDefaults.standard.bool(forKey: offlineKey) }
 
+    /// -sync.sharedFolderLatency <seconds>: each request takes that long, like a slow network.
+    private func delay() async {
+        let latency = UserDefaults.standard.double(forKey: "sync.sharedFolderLatency")
+        if latency > 0 { try? await Task.sleep(nanoseconds: UInt64(latency * 1_000_000_000)) }
+    }
+
     private func root() throws -> URL {
         if Self.isOffline { throw SyncError.unavailable("Offline (shared folder test).") }
         guard let path = Self.folderPath else { throw SyncError.unavailable("No shared folder given at launch.") }
@@ -38,21 +44,27 @@ final class SharedFolderCloud: SyncCloud {
     }
 
     func listAll() async throws -> [RemoteSave] {
+        await delay()
         let root = try root()
         guard let walker = FileManager.default.enumerator(atPath: root.path) else { return [] }
         return (walker.allObjects as? [String] ?? []).compactMap { remote($0, in: root) }
     }
 
     func list(_ folder: String) async throws -> [RemoteSave] {
+        await delay()
         let root = try root()
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)) ?? []
         return names.compactMap { remote(folder + "/" + $0, in: root) }
     }
 
-    func remoteFile(at path: String) async throws -> RemoteSave? { remote(path, in: try root()) }
+    func remoteFile(at path: String) async throws -> RemoteSave? {
+        await delay()
+        return remote(path, in: try root())
+    }
 
     func put(_ local: URL, as path: String, replacing existing: RemoteSave?,
              progress: @escaping (Int64) -> Void) async throws -> RemoteSave {
+        await delay()
         let root = try root()
         // Written beside, then swapped in: a new inode, so the revision always changes.
         try replaceFile(at: root.appendingPathComponent(path), with: local)
@@ -62,6 +74,7 @@ final class SharedFolderCloud: SyncCloud {
     }
 
     func get(_ remote: RemoteSave, to local: URL, progress: @escaping (Int64) -> Void) async throws {
+        await delay()
         let root = try root()
         guard FileManager.default.fileExists(atPath: root.appendingPathComponent(remote.id).path) else { throw SyncError.notYetHere }
         try replaceFile(at: local, with: root.appendingPathComponent(remote.id))
@@ -69,10 +82,12 @@ final class SharedFolderCloud: SyncCloud {
     }
 
     func delete(_ remote: RemoteSave) async throws {
+        await delay()
         try FileManager.default.removeItem(at: try root().appendingPathComponent(remote.id))
     }
 
     func move(_ path: String, to newPath: String) async throws {
+        await delay()
         let root = try root()
         let fm = FileManager.default
         let source = root.appendingPathComponent(path), destination = root.appendingPathComponent(newPath)

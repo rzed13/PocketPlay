@@ -21,7 +21,8 @@ final class SyncE2E: XCTestCase {
                                "-sync.sharedFolderPath", env["E2E_CLOUD"] ?? "",
                                "-sync.deviceName", env["E2E_DEVICE"] ?? "Simulator",
                                "-gameSync.enabled", env["E2E_GAMES"] ?? "YES",
-                               "-sync.sharedFolderOffline", env["E2E_OFFLINE"] ?? "NO"]
+                               "-sync.sharedFolderOffline", env["E2E_OFFLINE"] ?? "NO",
+                               "-sync.sharedFolderLatency", env["E2E_LATENCY"] ?? "0"]
         app.launch()
         return app
     }
@@ -154,5 +155,30 @@ final class SyncE2E: XCTestCase {
         let keep = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", env["E2E_KEEP"] ?? "This iPhone")).firstMatch
         tap(keep, "the copy to keep")
         settle()
+    }
+
+    /// Starts a game right after opening the app, while its sync is still running:
+    /// "Syncing save…" shows, then the game starts on its own.
+    func testStartDuringSync() {
+        let app = launch()
+        game(app, title).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Syncing save…"].waitForExistence(timeout: 3), "Syncing save… shown")
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.descendants(matching: .any)["Syncing save…"])
+        waitForExpectations(timeout: 60)
+        Thread.sleep(forTimeInterval: 4)
+        let home = app.buttons["Home"].firstMatch
+        if home.waitForExistence(timeout: 3) { home.tap() }
+        settle(15)
+    }
+
+    /// The same with a very slow cloud: after 8 seconds, Play Now starts it from this device's save.
+    func testSlowSyncPlayNow() {
+        let app = launch()
+        game(app, title).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Syncing save…"].waitForExistence(timeout: 3))
+        tap(app.buttons["Play Now"].firstMatch, "Play Now after a while", timeout: 15)
+        Thread.sleep(forTimeInterval: 3)
+        app.terminate()
     }
 }

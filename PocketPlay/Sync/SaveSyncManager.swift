@@ -317,6 +317,16 @@ final class SaveSyncManager: ObservableObject {
         if service == .iCloud { iCloud.releaseLargeFiles() }
     }
 
+    /// Whether a game started now should wait for the sync running in the
+    /// background (opening the app, coming back to it) to bring its save up to
+    /// date. Not offline: then it starts straight away.
+    var shouldWaitForSync: Bool { isSyncing && !network.isOffline }
+
+    /// Waits for the running sync to finish.
+    func waitForBackgroundSync() async {
+        while isSyncing { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+
     /// Whether a game has to wait for its save before it starts: only when sync
     /// is on and this device has no save for it at all (or a blank one), so a
     /// game never starts from nothing over progress made elsewhere. Anything
