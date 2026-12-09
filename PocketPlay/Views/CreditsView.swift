@@ -35,18 +35,15 @@ struct CreditsView: View {
 
     @AppStorage(FoldDiagnostics.key) private var screenDetails = false
     @State private var versionTaps = 0
-    @State private var lastVersionTap = Date.distantPast
 
     var body: some View {
         ScrollViewReader { proxy in
         List {
             Section("PocketPlay") {
                 LabeledContent("Developer", value: Self.copyrightHolder)
-                // Seven taps (each within 1.5 s of the last) turn Screen Details on or off.
+                // Seven taps on this screen turn Screen Details on or off.
                 Button {
-                    let now = Date()
-                    versionTaps = now.timeIntervalSince(lastVersionTap) < 1.5 ? versionTaps + 1 : 1
-                    lastVersionTap = now
+                    versionTaps += 1
                     guard versionTaps >= 7 else { return }
                     versionTaps = 0
                     screenDetails.toggle()
@@ -159,6 +156,7 @@ struct CreditsView: View {
             }
         }
         .onAppear {
+            versionTaps = 0
             if let focus { proxy.scrollTo(focus, anchor: .top) }
         }
         }
