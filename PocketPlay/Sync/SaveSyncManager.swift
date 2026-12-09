@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
+import Network
 import UIKit
 
 /// Runs save sync with the service chosen in Settings, and remembers how the
@@ -54,6 +55,25 @@ final class SaveSyncManager: ObservableObject {
 
     let google = GoogleDriveProvider()
     let iCloud = ICloudDriveProvider()
+    /// Game files, in a folder of their own beside the saves.
+    let googleGames = GoogleDriveProvider(rootName: GoogleDriveConfig.gamesFolderName)
+    let iCloudGames = ICloudDriveProvider(subfolder: "Games")
+
+    /// Games are copied between this person's devices along with their saves.
+    @Published var syncGames: Bool {
+        didSet { UserDefaults.standard.set(syncGames, forKey: Self.syncGamesKey) }
+    }
+    /// Game files are only sent and fetched on Wi-Fi unless this is on.
+    @Published var useMobileDataForGames: Bool {
+        didSet { UserDefaults.standard.set(useMobileDataForGames, forKey: Self.mobileDataKey) }
+    }
+    static let syncGamesKey = "gameSync.enabled", mobileDataKey = "gameSync.mobileData"
+    /// The game file being sent or fetched now.
+    @Published private(set) var gameTransfer: GameTransferProgress?
+    /// The cloud's list of games, as last read for Games in the Cloud.
+    @Published private(set) var cloudGames: CloudGameIndex?
+    @Published private(set) var isChangingCloudGames = false
+    private let network = NetworkWatcher()
 
     init() {
         let defaults = UserDefaults.standard
@@ -64,6 +84,8 @@ final class SaveSyncManager: ObservableObject {
         }
         service = chosen
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? UIDevice.current.name
+        syncGames = defaults.object(forKey: Self.syncGamesKey) as? Bool ?? true
+        useMobileDataForGames = defaults.bool(forKey: Self.mobileDataKey)
         googleSignedIn = google.isSignedIn
         adoptOldStateFiles()
         loadSyncHistory()
@@ -185,6 +207,8 @@ final class SaveSyncManager: ObservableObject {
             lastMessage = error.localizedDescription
         }
         googleSignedIn = google.isSignedIn
+        googleGames.forgetFolders()
+        cloudGames = nil
         adoptOldStateFiles()
         conflicts = savedConflicts()
     }
@@ -193,8 +217,10 @@ final class SaveSyncManager: ObservableObject {
     /// (that stays on disk for if it signs in again).
     func signOutOfGoogle() {
         google.signOut()
+        googleGames.forgetFolders()
         googleSignedIn = false
         conflicts = savedConflicts()
+        cloudGames = nil
         lastMessage = nil
     }
 
@@ -253,7 +279,100 @@ final class SaveSyncManager: ObservableObject {
             lastMessage = "Sync failed: \(error.localizedDescription)"
             lastFailure = error.localizedDescription
             UserDefaults.standard.set(lastFailure, forKey: Self.lastFailureKey(service))
+            return
         }
+        // Then the games themselves.
+        guard syncGames, let games = gameEngine(library: library) else { return }
+        do {
+            let report = try await games.run()
+            gameTransfer = nil
+            if let summary = report.summary { lastMessage = [lastMessage, summary].compactMap { $0 }.joined(separator: " ") }
+            if !report.downloaded.isEmpty {
+                // Games just added bring their saves in now rather than next time.
+                _ = try? await engine.run()
+                conflicts = engine.conflicts()
+            }
+            if service == .iCloud { iCloudGames.releaseSentFiles() }
+        } catch {
+            gameTransfer = nil
+            lastMessage = [lastMessage, "Games didn't sync: \(error.localizedDescription)"].compactMap { $0 }.joined(separator: " ")
+        }
+    }
+
+    // MARK: Games
+
+    private var gameProvider: GameFileProvider? {
+        switch service {
+        case .off: return nil
+        case .iCloud: return iCloudGames
+        case .googleDrive: return googleGames
+        }
+    }
+
+    /// Game files wait for Wi-Fi unless mobile data is allowed for them.
+    var gameTransfersAllowed: Bool { useMobileDataForGames || !network.isExpensiveOrConstrained }
+
+    private func gameEngine(library: GameLibrary) -> GameSyncEngine? {
+        guard let provider = gameProvider, problem(with: service) == nil else { return nil }
+        var engine = GameSyncEngine(catalog: LibraryGameCatalog(library: library), provider: provider,
+                                    deviceName: effectiveDeviceName)
+        engine.transfersAllowed = gameTransfersAllowed
+        engine.skipList = library.skipList.entries
+        engine.progress = { [weak self] progress in
+            DispatchQueue.main.async { self?.gameTransfer = progress }
+        }
+        return engine
+    }
+
+    /// Reads the cloud's list of games for Games in the Cloud.
+    func refreshCloudGames(library: GameLibrary) async {
+        guard let engine = gameEngine(library: library) else { cloudGames = nil; return }
+        do {
+            cloudGames = try await engine.cloudIndex()
+        } catch {
+            lastMessage = "Couldn't read the games in the cloud: \(error.localizedDescription)"
+        }
+    }
+
+    /// Fetches a game the player asked for, even one deleted here before.
+    func download(_ game: CloudGame, library: GameLibrary) async {
+        guard let engine = gameEngine(library: library), !isChangingCloudGames, !isSyncing else { return }
+        isChangingCloudGames = true
+        defer { isChangingCloudGames = false; gameTransfer = nil }
+        library.skipList.remove(game)
+        do {
+            let report = try await engine.download(game.romChecksum)
+            lastMessage = report.summary
+        } catch {
+            lastMessage = "Couldn't download \(game.title): \(error.localizedDescription)"
+        }
+    }
+
+    /// Takes a game out of the cloud (to the service's bin). Devices that have it keep it.
+    func removeFromCloud(_ game: CloudGame, library: GameLibrary) async {
+        guard let engine = gameEngine(library: library), !isChangingCloudGames, !isSyncing else { return }
+        isChangingCloudGames = true
+        defer { isChangingCloudGames = false }
+        do {
+            try await engine.remove(game.romChecksum)
+            lastMessage = "Removed \(game.title) from the cloud."
+        } catch {
+            lastMessage = "Couldn't remove \(game.title): \(error.localizedDescription)"
+        }
+        await refreshCloudGames(library: library)
+    }
+
+    /// Lets a game removed from the cloud be sent again by the next sync.
+    func sendAgain(_ game: CloudGame, library: GameLibrary) async {
+        guard let engine = gameEngine(library: library), !isChangingCloudGames else { return }
+        isChangingCloudGames = true
+        defer { isChangingCloudGames = false }
+        do {
+            try await engine.allowAgain(game.romChecksum)
+        } catch {
+            lastMessage = "Couldn't change \(game.title): \(error.localizedDescription)"
+        }
+        await refreshCloudGames(library: library)
     }
 
     private func loadSyncHistory() {
@@ -286,4 +405,29 @@ final class SaveSyncManager: ObservableObject {
         }
         conflicts = engine.conflicts()
     }
+}
+
+/// Whether the connection is one game files shouldn't use without asking:
+/// mobile data or a personal hotspot (expensive), or Low Data Mode (constrained).
+final class NetworkWatcher {
+    private let monitor = NWPathMonitor()
+    private let lock = NSLock()
+    private var expensiveOrConstrained = false
+    private var known = false
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.lock.withLock {
+                self.expensiveOrConstrained = path.isExpensive || path.isConstrained
+                self.known = true
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "PocketPlay.NetworkWatcher"))
+    }
+
+    deinit { monitor.cancel() }
+
+    /// Until the first answer comes in, assumed to be.
+    var isExpensiveOrConstrained: Bool { lock.withLock { !known || expensiveOrConstrained } }
 }

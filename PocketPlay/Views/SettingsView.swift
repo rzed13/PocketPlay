@@ -348,6 +348,8 @@ struct SaveSyncView: View {
                 }
             }
 
+            if sync.service != .off { GameSyncSection() }
+
             if sync.service != .off {
                 Section {
                     if let problem = sync.problem(with: sync.service) {
@@ -364,6 +366,7 @@ struct SaveSyncView: View {
                         }
                     }
                     .disabled(sync.isSyncing || sync.problem(with: sync.service) != nil)
+                    GameTransferStatus()
                 } footer: {
                     if let message = sync.lastMessage {
                         Text(message)

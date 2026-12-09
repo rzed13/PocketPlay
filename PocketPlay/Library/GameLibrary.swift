@@ -61,14 +61,18 @@ final class GameLibrary: ObservableObject {
     let syncStateFolder: URL
     /// False in tests: no box art lookups online.
     private let looksUpArtwork: Bool
+    /// Games deleted here, which game sync doesn't fetch again.
+    let skipList: GameSkipList
 
-    init(root: URL? = nil, documents: URL? = nil, syncStateFolder: URL? = nil, looksUpArtwork: Bool = true) {
+    init(root: URL? = nil, documents: URL? = nil, syncStateFolder: URL? = nil, looksUpArtwork: Bool = true,
+         skipList: GameSkipList = .standard) {
         let fm = FileManager.default
         self.root = root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Library", isDirectory: true)
         self.documents = documents ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         self.syncStateFolder = syncStateFolder ?? SyncStateFiles.defaultFolder
         self.looksUpArtwork = looksUpArtwork
+        self.skipList = skipList
         for folder in [self.root, romsFolder, savesFolder, statesFolder, artworkFolder] {
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         }
@@ -179,6 +183,24 @@ final class GameLibrary: ObservableObject {
         games.removeAll { $0.id == game.id }
         save()
         forgetInSync([game])
+        skipList.add(checksum: game.romChecksum, fileName: game.romFileName)
+    }
+
+    /// Adds a game file fetched by game sync: it's moved into ROMs/ (under
+    /// another name if that one's taken) with the title it has on the device that sent it.
+    func addDownloadedGame(from file: URL, as entry: CloudGame) throws {
+        let ext = (entry.romFileName as NSString).pathExtension
+        let name = uniqueFileName(base: (entry.romFileName as NSString).deletingPathExtension, ext: ext)
+        let destination = romsFolder.appendingPathComponent(name)
+        try FileManager.default.moveItem(at: file, to: destination)
+        let platform = GamePlatform.detect(romURL: destination) ?? entry.platform
+        var game = Game(id: UUID(), title: entry.title, platform: platform, romFileName: name,
+                        dateAdded: Date(), lastPlayed: nil, romChecksum: entry.romChecksum)
+        reattachRemoved(to: &game)
+        game.title = entry.title
+        games.append(game)
+        save()
+        fetchMissingArtwork()
     }
 
     /// Save sync forgets what it agreed about games that left the library, so
@@ -303,6 +325,7 @@ final class GameLibrary: ObservableObject {
             games.append(game)
             changed = true
         }
+        for game in dropped { skipList.add(checksum: game.romChecksum, fileName: game.romFileName) }
         if changed {
             save()
             forgetInSync(dropped)
@@ -470,7 +493,7 @@ final class GameLibrary: ObservableObject {
         }
     }
 
-    private func setChecksums(_ found: [UUID: String]) {
+    func setChecksums(_ found: [UUID: String]) {
         var changed = false
         for index in games.indices where games[index].romChecksum == nil {
             if let checksum = found[games[index].id] {
