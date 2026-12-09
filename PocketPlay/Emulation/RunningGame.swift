@@ -26,7 +26,7 @@ final class RunningGame: ObservableObject {
     /// Writes the open game's battery save to disk now, so sync sees what the
     /// player last saved in-game. Safe while paused or running.
     func flushSave() async {
-        guard let session = current?.session else { return }
+        guard let session = current?.session, !session.isClosed else { return }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             session.perform { core in
                 _ = emu_flush_save(core)
@@ -72,7 +72,9 @@ final class RunningGame: ObservableObject {
         current.session.setPaused(true)
         current.states.save(slot: SaveStateStore.autoSlot, session: current.session) { [weak self] _ in
             DispatchQueue.main.async {
-                current.session.stop()
+                // Shut the core down now (this writes the battery save), not when the
+                // last reference to the session happens to go.
+                current.session.close()
                 OpenGames.shared.remove(saveURL: current.session.saveURL)
                 if self?.current?.game.id == current.game.id { self?.current = nil }
                 self?.isSuspended = false
@@ -85,7 +87,7 @@ final class RunningGame: ObservableObject {
     /// Closes the game without writing a resume slot, e.g. when it's deleted.
     func discard(gameID: UUID) {
         guard let current, current.game.id == gameID else { return }
-        current.session.stop()
+        current.session.close()
         OpenGames.shared.remove(saveURL: current.session.saveURL)
         self.current = nil
         isSuspended = false

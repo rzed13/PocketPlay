@@ -272,9 +272,10 @@ SNESCore *snes_create(const char *rom_path, const char *save_path, unsigned samp
 
 void snes_destroy(SNESCore *core) {
     if (!core) return;
-    core->interface.save();
-    core->interface.unload();
+    // The one-game lock is let go even if the save can't be written.
     if (active == core) active = nullptr;
+    try { core->interface.save(); } catch (...) {}
+    try { core->interface.unload(); } catch (...) {}
     if (Emulator::platform == core) Emulator::platform = nullptr;
     delete core;
 }

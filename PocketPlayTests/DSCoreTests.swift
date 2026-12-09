@@ -207,6 +207,67 @@ final class DSCoreTests: XCTestCase {
         emu_destroy(third)
     }
 
+    private func makeSession(rom: URL, save: URL) throws -> EmulatorSession {
+        let game = Game(id: UUID(), title: "DS", platform: .nds, romFileName: rom.lastPathComponent,
+                        dateAdded: Date(), lastPlayed: nil)
+        let session = try EmulatorSession(game: game, romURL: rom, saveURL: save, core: .melonDS)
+        session.audio.isMuted = true
+        return session
+    }
+
+    /// Delete the save while the game runs, close it (as the library's X does) while
+    /// something still holds the session, and open a DS game again: it must start.
+    func testDeletedSaveThenCloseFreesTheDSForTheNextGame() throws {
+        let save = folder.appendingPathComponent("deleted.sav")
+        try Data(repeating: 0xFF, count: 512).write(to: save)
+        let held = try makeSession(rom: try makeROM(), save: save)   // e.g. a view on its way out
+        held.start()
+        Thread.sleep(forTimeInterval: 0.2)
+        try FileManager.default.removeItem(at: save)
+        held.setPaused(true)
+        held.close()
+        XCTAssertTrue(held.isClosed)
+        let next = try makeSession(rom: try makeROM(name: "next.nds"), save: folder.appendingPathComponent("next.sav"))
+        next.close()
+        held.close()   // closing twice is harmless
+        withExtendedLifetime(held) {}
+    }
+
+    /// A session nobody closed still can't block the next game: opening one closes it.
+    func testAForgottenSessionIsClosedBeforeTheNextGame() throws {
+        let forgotten = try makeSession(rom: try makeROM(), save: folder.appendingPathComponent("f1.sav"))
+        forgotten.start()
+        EmulatorSession.closeAll()
+        XCTAssertTrue(forgotten.isClosed)
+        let next = try makeSession(rom: try makeROM(name: "n.nds"), save: folder.appendingPathComponent("n.sav"))
+        XCTAssertEqual(EmulatorSession.openCount, 1)
+        next.close()
+        XCTAssertEqual(EmulatorSession.openCount, 0)
+        withExtendedLifetime(forgotten) {}
+    }
+
+    /// A save that can't be written still lets go of the DS: the save path is a folder.
+    func testFailedSaveFlushStillReleasesTheDS() throws {
+        let blocked = folder.appendingPathComponent("blocked.sav", isDirectory: true)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        let emu = try create(rom: try makeROM(), save: blocked)
+        emu_run_frame(emu)
+        emu_destroy(emu)
+        let next = try create(rom: try makeROM(name: "after.nds"), save: folder.appendingPathComponent("after.sav"))
+        emu_destroy(next)
+    }
+
+    /// Save states asked of a closed game answer at once rather than never.
+    func testStatesOnAClosedGameAnswerAtOnce() throws {
+        let session = try makeSession(rom: try makeROM(), save: folder.appendingPathComponent("c.sav"))
+        session.close()
+        let answered = expectation(description: "answered")
+        SaveStateStore(folder: folder).save(slot: 0, session: session) { ok in
+            XCTAssertFalse(ok); answered.fulfill()
+        }
+        wait(for: [answered], timeout: 2)
+    }
+
     /// The firmware is made once (no Nintendo files needed) and kept, with its own random
     /// address, the "Player" name, and the chosen online server as its DNS.
     func testFirmwareIsGeneratedKeptAndPointsAtTheServer() throws {

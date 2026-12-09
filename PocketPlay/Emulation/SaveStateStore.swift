@@ -115,6 +115,8 @@ final class SaveStateStore {
 
     /// Saves on the emulation thread and calls back on the main thread.
     func save(slot: Int, session: EmulatorSession, completion: @escaping (Bool) -> Void) {
+        // A closed game has no core to ask: answer straight away so callers never wait.
+        guard !session.isClosed else { return DispatchQueue.main.async { completion(false) } }
         let stateURL = self.stateURL(slot), thumbURL = self.thumbnailURL(slot), infoURL = self.infoURL(slot)
         let sidecar = session.emulationCore.stamp.sidecar
         session.perform { [weak session] core in
@@ -130,6 +132,8 @@ final class SaveStateStore {
     }
 
     func load(slot: Int, session: EmulatorSession, completion: @escaping (Bool) -> Void) {
+        // A closed game has no core to ask: answer straight away so callers never wait.
+        guard !session.isClosed else { return DispatchQueue.main.async { completion(false) } }
         let stateURL = self.stateURL(slot)
         session.perform { core in
             let ok = emu_load_state(core, stateURL.path)

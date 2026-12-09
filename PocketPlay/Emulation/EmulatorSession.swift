@@ -102,12 +102,48 @@ final class EmulatorSession: ObservableObject {
         self.core = core
         self.emulationCore = EmulationCore(kind: emu_core_kind(core))
         self.fps = emu_frames_per_second(core)
+        Self.live.locked { $0.add(self) }
     }
 
     deinit {
-        stop()
-        emu_destroy(core)
+        close()
     }
+
+    // MARK: Closing
+
+    /// Every session whose core is still open. Weak, so it never keeps one alive.
+    private static let live = Locked(NSHashTable<EmulatorSession>.weakObjects())
+    private let closeLock = NSLock()
+    private var closed = false
+
+    /// True once `close()` has shut the core down.
+    var isClosed: Bool { closeLock.locked { closed } }
+
+    /// Stops the game and shuts its core down now, writing the battery save, rather
+    /// than when the last reference to the session goes. The DS, 3DS and SNES cores
+    /// run one game at a time, so a closed game must let go of its core straight away:
+    /// anything still holding the session (a view on its way out, a callback) would
+    /// otherwise keep the console "already running". Safe to call more than once.
+    func close() {
+        stop()
+        let destroy: Bool = closeLock.locked {
+            defer { closed = true }
+            return !closed
+        }
+        guard destroy else { return }
+        emu_destroy(core)
+        Self.live.locked { $0.remove(self) }
+    }
+
+    /// Closes every open session but `keeping`. Opening a game calls this first, so a
+    /// session nothing plays any more can't block the next one.
+    static func closeAll(except keeping: EmulatorSession? = nil) {
+        let open = live.locked { $0.allObjects }
+        for session in open where session !== keeping { session.close() }
+    }
+
+    /// How many sessions still have a core open (for tests).
+    static var openCount: Int { live.locked { $0.allObjects.filter { !$0.isClosed }.count } }
 
     /// The 3DS's emulated SD card and system data, shared by all 3DS games.
     /// Each game's own save is also kept as one file beside the other systems'
@@ -119,6 +155,8 @@ final class EmulatorSession: ObservableObject {
 
     var videoSize: CGSize {
         var width: UInt32 = 0, height: UInt32 = 0
+        closeLock.lock(); defer { closeLock.unlock() }
+        guard !closed else { return .zero }
         emu_video_size(core, &width, &height)
         return CGSize(width: Int(width), height: Int(height))
     }
@@ -127,7 +165,7 @@ final class EmulatorSession: ObservableObject {
 
     func start() {
         runState.lock()
-        guard !running else { runState.unlock(); return }
+        guard !running, !isClosed else { runState.unlock(); return }
         running = true
         runState.unlock()
 
@@ -172,7 +210,9 @@ final class EmulatorSession: ObservableObject {
     }
 
     /// Runs `work` on the emulation thread between frames.
+    /// Once the game is closed there's no core: the work is dropped.
     func perform(_ work: @escaping (OpaquePointer) -> Void) {
+        guard !isClosed else { return }
         commandLock.lock()
         pendingCommands.append(work)
         commandLock.unlock()
@@ -335,5 +375,16 @@ private extension NSLock {
     func locked<T>(_ body: () -> T) -> T {
         lock(); defer { unlock() }
         return body()
+    }
+}
+
+/// A value only touched under its own lock.
+private final class Locked<Value> {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func locked<T>(_ body: (inout Value) -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        return body(&value)
     }
 }

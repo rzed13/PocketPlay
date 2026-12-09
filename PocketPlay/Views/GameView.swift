@@ -246,6 +246,9 @@ struct GameView: View {
     private func createSession() {
         let platform = GamePlatform.detect(romURL: library.romURL(for: game))
         detectedPlatform = platform
+        // Nothing else is playing now (a waiting game was ended first): close any session
+        // still open, so a console that runs one game at a time is free for this one.
+        EmulatorSession.closeAll(except: running.current?.session)
         // Mark the save as open before the emulator opens it, so sync won't replace it.
         OpenGames.shared.insert(saveURL: library.saveURL(for: game))
         do {

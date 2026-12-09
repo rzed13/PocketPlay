@@ -468,9 +468,10 @@ N3DSCore *n3ds_create(const char *rom_path, const char *save_path, const char *u
 void n3ds_destroy(N3DSCore *core) {
     if (!core) return;
     if (active == core) {
-        n3ds_flush_save(core);
-        Core::System::GetInstance().Shutdown();
+        // Let go of the one-game lock even if the save can't be packed or shutdown throws.
         active = nullptr;
+        try { n3ds_flush_save(core); } catch (...) {}
+        try { Core::System::GetInstance().Shutdown(); } catch (...) {}
     }
     delete core;
 }

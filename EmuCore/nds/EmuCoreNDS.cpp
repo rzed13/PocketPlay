@@ -423,11 +423,13 @@ NDSCore *nds_create(const char *rom_path, const char *save_path, const NDSOption
 
 void nds_destroy(NDSCore *core) {
     if (!core) return;
-    nds_flush_save(core);
-    core->nds->Stop();
+    // The one-game lock is let go whatever happens below: a save that can't be
+    // written (its file deleted, the disk full) must never leave the DS "in use".
+    if (active == core) active = nullptr;
+    try { nds_flush_save(core); } catch (...) {}
+    try { core->nds->Stop(); } catch (...) {}
     core->nds.reset();
     core->net.reset();
-    if (active == core) active = nullptr;
     delete core;
 }
 
