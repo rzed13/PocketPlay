@@ -97,4 +97,121 @@ final class ControllerMappingTests: XCTestCase {
         XCTAssertEqual(ControllerInputs.name(of: "dpad.left"), "D-pad Left")
         XCTAssertEqual(ControllerInputs.name(of: "buttonB"), "B (right)")
     }
+
+    // MARK: Several inputs per button
+
+    /// By default the d-pad and the left stick both move, and both together still do.
+    func testDpadAndStickBothMove() {
+        let pad = ControllerMapping.defaultGamepad
+        for direction in ["up", "down", "left", "right"] {
+            let button = ControllerAction(rawValue: direction)!.gameButton!
+            XCTAssertEqual(pad.resolve(["dpad.\(direction)"], previous: []).buttons, [button])
+            XCTAssertEqual(pad.resolve(["leftStick.\(direction)"], previous: []).buttons, [button])
+            XCTAssertEqual(pad.resolve(["dpad.\(direction)", "leftStick.\(direction)"], previous: []).buttons, [button])
+        }
+        // Home opens the menu as well as the Menu button.
+        XCTAssertEqual(pad.resolve(["buttonHome"], previous: []).justPressed, [.menu])
+    }
+
+    func testAddingKeepsTheOtherInputs() {
+        var mapping = ControllerMapping.defaultGamepad
+        mapping.assign("dpad.up", to: .up)              // just the d-pad, as remapping did before
+        mapping.add("leftStick.up", to: .up)
+        mapping.add("rightStick.up", to: .up)
+        XCTAssertEqual(mapping.inputs(for: .up), ["dpad.up", "leftStick.up", "rightStick.up"])
+        XCTAssertEqual(mapping.resolve(["rightStick.up"], previous: []).buttons, [.up])
+        // Adding an input moves it off whatever else had it.
+        mapping.add("buttonB", to: .b)
+        XCTAssertEqual(mapping.inputs(for: .b), ["buttonA", "buttonB"])
+        XCTAssertFalse(mapping.inputs(for: .a).contains("buttonB"))
+    }
+
+    func testRemovingOneInputKeepsTheOther() {
+        var mapping = ControllerMapping.defaultGamepad
+        mapping.remove("dpad.left", from: .left)
+        XCTAssertEqual(mapping.inputs(for: .left), ["leftStick.left"])
+        XCTAssertEqual(mapping.resolve(["leftStick.left"], previous: []).buttons, [.left])
+        XCTAssertEqual(mapping.resolve(["dpad.left"], previous: []).buttons, [])
+        mapping.save(.gamepad("Test"), defaults: store)
+        XCTAssertEqual(ControllerMapping.load(.gamepad("Test"), defaults: store).inputs(for: .left), ["leftStick.left"])
+    }
+
+    /// A mapping saved before several inputs were possible: a direction set to just the d-pad
+    /// gets the stick back (and the other way round), custom buttons stay, and it's done once.
+    func testOldSingleMappingsAreMigrated() {
+        let kind = ControllerKind.gamepad("Old")
+        store.set(["up": ["dpad.up"], "down": ["leftStick.down"], "left": ["dpad.left"], "right": ["dpad.right"],
+                   "a": ["buttonA"], "b": ["buttonB"], "r": ["leftStick.left"]], forKey: kind.storageKey)
+        let migrated = ControllerMapping.load(kind, defaults: store)
+        XCTAssertEqual(migrated.inputs(for: .up), ["dpad.up", "leftStick.up"])
+        XCTAssertEqual(migrated.inputs(for: .down), ["leftStick.down", "dpad.down"])
+        XCTAssertEqual(migrated.inputs(for: .right), ["dpad.right", "leftStick.right"])
+        // The stick's left was set to R: it stays there.
+        XCTAssertEqual(migrated.inputs(for: .left), ["dpad.left"])
+        XCTAssertEqual(migrated.inputs(for: .r), ["leftStick.left"])
+        XCTAssertEqual(migrated.inputs(for: .a), ["buttonA"])
+        XCTAssertEqual(migrated.inputs(for: .b), ["buttonB"])
+        // Once: removing the stick again afterwards sticks.
+        var edited = migrated
+        edited.remove("leftStick.up", from: .up)
+        edited.save(kind, defaults: store)
+        XCTAssertEqual(ControllerMapping.load(kind, defaults: store).inputs(for: .up), ["dpad.up"])
+    }
+}
+
+/// With a controller in use the game fills the display, keeping its shape and the safe area.
+final class ControllerOnlyLayoutTests: XCTestCase {
+    let shapes: [(String, CGSize, UIEdgeInsets)] = [
+        ("phone portrait", CGSize(width: 402, height: 874), UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)),
+        ("phone landscape", CGSize(width: 874, height: 402), UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62)),
+        ("closed portrait", CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)),
+        ("closed landscape", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)),
+        ("open portrait", CGSize(width: 669, height: 951), UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0)),
+        ("open landscape", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 20, bottom: 16, right: 20)),
+    ]
+
+    func testGameFillsTheSafeAreaAtItsShape() {
+        for (name, size, insets) in shapes {
+            let safe = CGRect(x: insets.left, y: insets.top, width: size.width - insets.left - insets.right,
+                              height: size.height - insets.top - insets.bottom)
+            for platform in [GamePlatform.gb, .gba, .snes] {
+                let l = SkinLayout.controllerOnly(size: size, insets: insets, platform: platform)
+                XCTAssertTrue(l.controllerOnly)
+                XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(l.screen), "\(name) \(platform): in the safe area")
+                XCTAssertEqual(l.screen.width / l.screen.height, DisplaySettings.aspect(for: platform), accuracy: 0.01)
+                // As large as fits: it touches the safe area's sides or its top and bottom.
+                XCTAssertTrue(abs(l.screen.width - safe.width) < 1 || abs(l.screen.height - safe.height) < 1, "\(name) \(platform): fills")
+                XCTAssertEqual(l.screen.midX, safe.midX, accuracy: 0.5); XCTAssertEqual(l.screen.midY, safe.midY, accuracy: 0.5)
+                XCTAssertTrue([l.dpad, l.a, l.b, l.l, l.r, l.start, l.select, l.home].allSatisfy(\.isEmpty), "\(name): no touch controls")
+                XCTAssertFalse(l.menu.isEmpty, "\(name): a Menu key")
+                XCTAssertTrue(safe.contains(l.menu), "\(name): Menu key in the safe area")
+            }
+            for platform in [GamePlatform.nds, .n3ds] {
+                let l = SkinLayout.controllerOnly(size: size, insets: insets, platform: platform)
+                let topAspect: CGFloat = platform == .n3ds ? 5.0 / 3.0 : 4.0 / 3.0
+                XCTAssertEqual(l.upperScreen.width / l.upperScreen.height, topAspect, accuracy: 0.01)
+                XCTAssertEqual(l.lowerScreen.width / l.lowerScreen.height, 4.0 / 3.0, accuracy: 0.01)
+                XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(l.screen), "\(name) \(platform): in the safe area")
+                if size.width > size.height {
+                    XCTAssertGreaterThan(l.lowerScreen.minX, l.upperScreen.maxX, "\(name): side by side")
+                    XCTAssertEqual(l.lowerScreen.height, l.upperScreen.height, accuracy: 0.5)
+                } else {
+                    XCTAssertGreaterThan(l.lowerScreen.minY, l.upperScreen.maxY, "\(name): stacked")
+                }
+                XCTAssertTrue(abs(l.screen.width - safe.width) < 1 || abs(l.screen.height - safe.height) < 1, "\(name) \(platform): fills")
+                // The touch screen still takes touches.
+                XCTAssertEqual(l.touchScreen, l.lowerScreen)
+                XCTAssertNotNil(l.touchScreenPixel(at: CGPoint(x: l.lowerScreen.midX, y: l.lowerScreen.midY)))
+                XCTAssertEqual(l.screenParts.count, 2)
+                XCTAssertFalse(l.menu.intersects(l.lowerScreen), "\(name) \(platform): Menu key off the touch screen")
+            }
+        }
+    }
+
+    func testSettingDefaultsOnAndSwitches() throws {
+        let store = try XCTUnwrap(UserDefaults(suiteName: "HideTouch-\(UUID())"))
+        XCTAssertTrue(HideTouchControlsSetting.isOn(store), "on by default")
+        store.set(false, forKey: HideTouchControlsSetting.key)
+        XCTAssertFalse(HideTouchControlsSetting.isOn(store))
+    }
 }

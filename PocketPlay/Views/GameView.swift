@@ -19,6 +19,10 @@ struct GameView: View {
     @State private var states: SaveStateStore?
     /// Chosen in Settings › Skins; changes show straight away, even on a paused game.
     @AppStorage(FullScreenSetting.key) private var fullScreenLandscape = false
+    @AppStorage(HideTouchControlsSetting.key) private var hideTouchControls = true
+    /// With a controller in use, the small Menu key shows for a few seconds after a touch.
+    @State private var menuKeyShown = true
+    @State private var menuKeyTouches = 0
     @AppStorage(SkinColor.storageKey) private var skinColor = SkinColor.classic.rawValue
     /// A slot waiting for the "made with another core version" confirmation.
     @State private var versionWarningSlot: Int?
@@ -65,7 +69,17 @@ struct GameView: View {
                                            platform: platform,
                                            fullScreen: fullScreenLandscape)
             let editing = editingLayoutID == defaultLayout.layoutID ? editingLayout : nil
-            let layout = defaultLayout.applying(editing ?? savedLayout(platform, defaultLayout.layoutID))
+            // A controller in use (and not editing the touch layout): the game fills the display.
+            let skinHidden = hideTouchControls && controllers.hasGamepad && editingLayoutID == nil
+            let layout: SkinLayout = {
+                guard skinHidden else { return defaultLayout.applying(editing ?? savedLayout(platform, defaultLayout.layoutID)) }
+                var bare = SkinLayout.controllerOnly(size: geo.size,
+                                                     insets: UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                                          bottom: insets.bottom, right: insets.trailing),
+                                                     platform: platform)
+                bare.controlOpacity = menuKeyShown ? 1 : 0
+                return bare
+            }()
             ZStack(alignment: .topLeading) {
                 if let session {
                     // The game screen sits under the skin, which leaves a hole for it
@@ -82,7 +96,7 @@ struct GameView: View {
                     }
                     ControllerSkin(layout: layout, style: SkinStyle(platform: detectedPlatform ?? game.platform,
                                                                     color: SkinColor(rawValue: skinColor) ?? .classic),
-                                   input: session.input, onHome: quit) {
+                                   input: session.input, onHome: quit, onTouch: showMenuKey) {
                         openMenu()
                     }
                     if editing != nil {
@@ -138,6 +152,8 @@ struct GameView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .animation(.easeInOut(duration: 0.35), value: skinHidden)
+            .onChange(of: skinHidden) { hidden in if hidden { showMenuKey() } }
             .onChange(of: defaultLayout.layoutID) { _ in
                 // Turned the phone or opened the fold mid-edit: that's a different layout.
                 if editingLayoutID != nil { endEditing(save: false, platform: platform, layoutID: "") }
@@ -314,6 +330,17 @@ struct GameView: View {
     }
 
     // MARK: Menu
+
+    /// Shows the small Menu key (controller in use), fading it out again after a few seconds.
+    private func showMenuKey() {
+        menuKeyTouches += 1
+        let touch = menuKeyTouches
+        withAnimation(.easeOut(duration: 0.2)) { menuKeyShown = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard touch == menuKeyTouches else { return }
+            withAnimation(.easeIn(duration: 0.4)) { menuKeyShown = false }
+        }
+    }
 
     private func openMenu() {
         session?.setPaused(true)

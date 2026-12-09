@@ -209,6 +209,9 @@ struct SkinLayout {
     /// a controller panel across the bottom, its top edge cut by a notch holding the
     /// wordmark, with L and R (if any) as tabs either side of it.
     var phonePortrait = false
+    /// A game controller is in use: no skin, just the game and a small Menu key
+    /// (`controlOpacity` fades it out and back).
+    var controllerOnly = false
     /// Phone portrait: where the panel's edge runs beside the notch, and the notch itself
     /// (its floor is the panel's top between the tabs).
     var panelTop: CGFloat = 0
@@ -1096,6 +1099,8 @@ struct ControllerSkin: UIViewRepresentable {
     let style: SkinStyle
     let input: InputState
     var onHome: () -> Void = {}
+    /// Any touch at all (brings the faded Menu key back when a controller is in use).
+    var onTouch: () -> Void = {}
     let onMenu: () -> Void
 
     func makeUIView(context: Context) -> SkinView {
@@ -1103,6 +1108,7 @@ struct ControllerSkin: UIViewRepresentable {
         view.input = input
         view.onMenu = onMenu
         view.onHome = onHome
+        view.onTouch = onTouch
         view.layout = layout
         return view
     }
@@ -1111,6 +1117,7 @@ struct ControllerSkin: UIViewRepresentable {
         view.input = input
         view.onMenu = onMenu
         view.onHome = onHome
+        view.onTouch = onTouch
         view.style = style
         view.layout = layout
     }
@@ -1122,6 +1129,7 @@ final class SkinView: UIView {
     var input: InputState?
     var onMenu: (() -> Void)?
     var onHome: (() -> Void)?
+    var onTouch: (() -> Void)?
     var layout = SkinLayout() { didSet { setNeedsDisplay() } }
     var style: SkinStyle { didSet { setNeedsDisplay() } }
 
@@ -1152,10 +1160,12 @@ final class SkinView: UIView {
     // MARK: Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        onTouch?()
         for touch in touches {
             let point = touch.location(in: self)
             if hitRect(layout.menu, slack: 6).contains(point) {
-                onMenu?()
+                // A faded Menu key only comes back on the first tap.
+                if !(layout.controllerOnly && layout.controlOpacity < 0.05) { onMenu?() }
                 continue
             }
             if hitRect(layout.home, slack: 6).contains(point) {
@@ -1303,6 +1313,10 @@ final class SkinView: UIView {
             drawPhonePortrait(ctx)
             return
         }
+        if layout.controllerOnly {
+            drawControllerOnly(ctx)
+            return
+        }
         drawBody(ctx)
         drawBezel(ctx)
         drawWordmark()
@@ -1354,6 +1368,32 @@ final class SkinView: UIView {
         }
         overScreen(ctx, layout.menu) { drawMenuKey(ctx) }
         overScreen(ctx, layout.home) { drawHomeKey(ctx) }
+    }
+
+    // MARK: Controller in use
+
+    /// Black round the game's screens, and the faded Menu key.
+    private func drawControllerOnly(_ ctx: CGContext) {
+        ctx.saveGState()
+        let outside = UIBezierPath(rect: bounds)
+        for screen in (layout.lowerScreen.isEmpty ? [layout.screen] : [layout.upperScreen, layout.lowerScreen]) {
+            outside.append(UIBezierPath(rect: screen))
+        }
+        outside.usesEvenOddFillRule = true
+        outside.addClip()
+        UIColor.black.setFill()
+        UIRectFill(bounds)
+        ctx.restoreGState()
+        guard layout.controlOpacity > 0.02, !layout.menu.isEmpty else { return }
+        faded(ctx, layout.controlOpacity) {
+            UIColor(white: 0.15, alpha: 0.6).setFill()
+            UIBezierPath(ovalIn: layout.menu).fill()
+            let ring = UIBezierPath(ovalIn: layout.menu.insetBy(dx: 0.75, dy: 0.75))
+            ring.lineWidth = 1.5
+            UIColor.white.withAlphaComponent(0.35).setStroke()
+            ring.stroke()
+            drawText("≡", in: layout.menu, size: 18, color: UIColor.white.withAlphaComponent(0.85), weight: .bold)
+        }
     }
 
     // MARK: Phone portrait

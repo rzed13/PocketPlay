@@ -10,9 +10,15 @@ import SwiftUI
 struct ControllersView: View {
     @State private var connected: [GCController] = GCController.controllers()
     @State private var hasKeyboard = GCKeyboard.coalesced != nil
+    @AppStorage(HideTouchControlsSetting.key) private var hideTouchControls = true
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Hide Touch Controls When a Controller Is Connected", isOn: $hideTouchControls)
+            } footer: {
+                Text("The game fills the screen while a controller is connected. Open the menu with the controller's Menu button, or tap the screen for a small menu key in the corner.")
+            }
             Section {
                 ForEach(gamepadKinds, id: \.self) { kind in
                     NavigationLink {
@@ -76,6 +82,8 @@ struct ControllerMappingView: View {
 
     @State private var mapping: ControllerMapping
     @State private var listening: ControllerAction?
+    /// Listening to add another input (rather than replace them).
+    @State private var adding = false
     @State private var confirmReset = false
     @StateObject private var listener = ButtonListener()
 
@@ -92,8 +100,8 @@ struct ControllerMappingView: View {
                 Text("Game Buttons")
             } footer: {
                 Text(listening == nil
-                     ? "Tap a button, then press the \(kind == .keyboard ? "key" : "button") to use for it. An input can only do one thing, so it moves off any other button."
-                     : "Press the \(kind == .keyboard ? "key" : "button") to use, or tap Cancel.")
+                     ? "Tap a button, then press the \(kind == .keyboard ? "key" : "button") to use for it. Tap + to add another, so either works (say the d-pad and the left stick). Swipe or touch and hold to remove one. An input can only do one thing, so it moves off any other button."
+                     : "Press the \(kind == .keyboard ? "key" : "button") to \(adding ? "add" : "use"), or tap Cancel.")
             }
             Section("Shortcuts") {
                 ForEach(ControllerAction.allCases.filter { $0.gameButton == nil }) { row($0) }
@@ -121,22 +129,39 @@ struct ControllerMappingView: View {
     }
 
     private func row(_ action: ControllerAction) -> some View {
-        Button {
-            listening == action ? stopListening() : startListening(for: action)
-        } label: {
-            LabeledContent(action.title) {
-                if listening == action {
-                    Text(kind == .keyboard ? "Press a key…" : "Press a button…").foregroundStyle(.tint)
-                } else {
-                    Text(inputNames(for: action)).foregroundStyle(.secondary)
+        HStack(spacing: 14) {
+            Button {
+                listening == action ? stopListening() : startListening(for: action, adding: false)
+            } label: {
+                LabeledContent(action.title) {
+                    if listening == action {
+                        Text(kind == .keyboard ? "Press a key…" : "Press a button…").foregroundStyle(.tint)
+                    } else {
+                        Text(inputNames(for: action)).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                    }
                 }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .foregroundStyle(.primary)
+            Button {
+                listening == action ? stopListening() : startListening(for: action, adding: true)
+            } label: {
+                Image(systemName: "plus.circle")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Add another input for \(action.title)")
         }
-        .foregroundStyle(.primary)
         .swipeActions {
+            ForEach(mapping.inputs(for: action), id: \.self) { input in
+                Button("Remove \(name(of: input))", role: .destructive) { remove(input, from: action) }
+            }
+        }
+        .contextMenu {
+            ForEach(mapping.inputs(for: action), id: \.self) { input in
+                Button("Remove \(name(of: input))", role: .destructive) { remove(input, from: action) }
+            }
             if !mapping.inputs(for: action).isEmpty {
-                Button("Clear", role: .destructive) {
+                Button("Clear All", role: .destructive) {
                     mapping.clear(action)
                     mapping.save(kind)
                 }
@@ -148,16 +173,26 @@ struct ControllerMappingView: View {
     private func inputNames(for action: ControllerAction) -> String {
         let ids = mapping.inputs(for: action)
         guard !ids.isEmpty else { return "Not set" }
-        let pad = GCController.controllers().first { ControllerInputs.kind(of: $0) == kind }?.extendedGamepad
-        let keyboard = GCKeyboard.coalesced?.keyboardInput
-        return ids.map { ControllerInputs.name(of: $0, pad: pad, keyboard: keyboard) }.joined(separator: " / ")
+        return ids.map(name(of:)).joined(separator: ", ")
     }
 
-    private func startListening(for action: ControllerAction) {
+    private func name(of input: String) -> String {
+        let pad = GCController.controllers().first { ControllerInputs.kind(of: $0) == kind }?.extendedGamepad
+        return ControllerInputs.name(of: input, pad: pad, keyboard: GCKeyboard.coalesced?.keyboardInput)
+    }
+
+    private func remove(_ input: String, from action: ControllerAction) {
+        mapping.remove(input, from: action)
+        mapping.save(kind)
+    }
+
+    private func startListening(for action: ControllerAction, adding: Bool) {
+        stopListening()
         listening = action
+        self.adding = adding
         listener.start(kind: kind) { input in
             guard listening == action else { return }
-            mapping.assign(input, to: action)
+            if self.adding { mapping.add(input, to: action) } else { mapping.assign(input, to: action) }
             stopListening()
             mapping.save(kind)
         }

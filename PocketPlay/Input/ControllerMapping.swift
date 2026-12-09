@@ -86,7 +86,7 @@ struct ControllerMapping: Equatable {
         .l: ["leftShoulder", "leftTrigger"], .r: ["rightShoulder", "rightTrigger"],
         .up: ["dpad.up", "leftStick.up"], .down: ["dpad.down", "leftStick.down"],
         .left: ["dpad.left", "leftStick.left"], .right: ["dpad.right", "leftStick.right"],
-        .menu: ["buttonMenu"], .fastForward: [],
+        .menu: ["buttonMenu", "buttonHome"], .fastForward: [],
     ])
 
     static let defaultKeyboard = ControllerMapping(inputs: [
@@ -109,6 +109,22 @@ struct ControllerMapping: Equatable {
             inputs[other]?.removeAll { $0 == input }
         }
         inputs[action] = [input]
+    }
+
+    /// Adds `input` to the inputs for `action`, keeping the ones it has, and takes it off
+    /// any other action.
+    mutating func add(_ input: String, to action: ControllerAction) {
+        for other in ControllerAction.allCases where other != action {
+            inputs[other]?.removeAll { $0 == input }
+        }
+        var list = inputs[action] ?? []
+        if !list.contains(input) { list.append(input) }
+        inputs[action] = list
+    }
+
+    /// Takes one input off `action`, leaving its others.
+    mutating func remove(_ input: String, from action: ControllerAction) {
+        inputs[action]?.removeAll { $0 == input }
     }
 
     mutating func clear(_ action: ControllerAction) {
@@ -160,6 +176,10 @@ struct ControllerMapping: Equatable {
 
     // MARK: Storage
 
+    /// Saved mappings carry this, so older ones are brought up to date once.
+    static let storageVersion = 2
+    private static let versionKey = "_version"
+
     static func load(_ kind: ControllerKind, defaults store: UserDefaults = .standard) -> ControllerMapping {
         guard let saved = store.dictionary(forKey: kind.storageKey) as? [String: [String]] else {
             return defaults(for: kind)
@@ -168,14 +188,35 @@ struct ControllerMapping: Equatable {
         for action in ControllerAction.allCases {
             inputs[action] = saved[action.rawValue] ?? defaults(for: kind).inputs(for: action)
         }
-        return ControllerMapping(inputs: inputs)
+        var mapping = ControllerMapping(inputs: inputs)
+        let version = saved[versionKey]?.first.flatMap(Int.init) ?? 1
+        if version < storageVersion {
+            if kind != .keyboard { mapping.migrateMovement() }
+            mapping.save(kind, defaults: store, notify: false)
+        }
+        return mapping
     }
 
-    func save(_ kind: ControllerKind, defaults store: UserDefaults = .standard) {
+    /// Mappings from before an input could have several: a direction set to just the d-pad
+    /// (or just the left stick) gets the other back too, unless that's now doing something else.
+    mutating func migrateMovement() {
+        for direction in ["up", "down", "left", "right"] {
+            guard let action = ControllerAction(rawValue: direction) else { continue }
+            let pad = "dpad.\(direction)", stick = "leftStick.\(direction)"
+            let list = inputs(for: action)
+            for (has, missing) in [(pad, stick), (stick, pad)] where list.contains(has) && !list.contains(missing) {
+                let usedElsewhere = ControllerAction.allCases.contains { $0 != action && inputs(for: $0).contains(missing) }
+                if !usedElsewhere { inputs[action] = list + [missing] }
+            }
+        }
+    }
+
+    func save(_ kind: ControllerKind, defaults store: UserDefaults = .standard, notify: Bool = true) {
         var saved: [String: [String]] = [:]
         for (action, list) in inputs { saved[action.rawValue] = list }
+        saved[Self.versionKey] = [String(Self.storageVersion)]
         store.set(saved, forKey: kind.storageKey)
-        NotificationCenter.default.post(name: .controllerMappingChanged, object: nil)
+        if notify { NotificationCenter.default.post(name: .controllerMappingChanged, object: nil) }
     }
 
     /// Gamepad kinds whose buttons have been changed, so they can be edited while unplugged.
@@ -227,12 +268,15 @@ enum ControllerInputs {
         return list
     }
 
-    /// Ids of the gamepad inputs held down now. Sticks count past halfway.
+    /// How far a stick must lean before it counts as a direction (past the dead zone).
+    static let stickThreshold: Float = 0.4
+
+    /// Ids of the gamepad inputs held down now. Sticks count once past the dead zone.
     static func pressed(on pad: GCExtendedGamepad) -> Set<String> {
         var set = Set<String>()
         for (id, button) in buttons(of: pad) {
             let isStick = id.hasPrefix("leftStick.") || id.hasPrefix("rightStick.")
-            if isStick ? button.value > 0.5 : button.isPressed { set.insert(id) }
+            if isStick ? button.value > stickThreshold : button.isPressed { set.insert(id) }
         }
         return set
     }

@@ -12,6 +12,8 @@ import GameController
 @MainActor
 final class GameControllerInput: ObservableObject {
     @Published private(set) var connectedControllerName: String?
+    /// A gamepad (not just a keyboard) is connected: the touch controls can step aside.
+    @Published private(set) var hasGamepad = false
 
     /// Called when the mapped Menu input is pressed, so the game screen can open its menu.
     var onMenuPressed: (() -> Void)?
@@ -64,12 +66,14 @@ final class GameControllerInput: ObservableObject {
 
     private func attachAll() {
         lock.lock(); mappings = [:]; held = [:]; lock.unlock()
+        refreshConnected()
         GCController.controllers().forEach(attach)
         attachKeyboard()
     }
 
     private func refreshConnected() {
         connectedControllerName = GCController.controllers().first?.vendorName
+        hasGamepad = GCController.controllers().contains { $0.extendedGamepad != nil }
         if GCController.controllers().isEmpty {
             input.setAll([], source: .controller)
         }
@@ -87,7 +91,10 @@ final class GameControllerInput: ObservableObject {
             var pressed = ControllerInputs.pressed(on: pad)
             if self.analogStick {
                 let stick = pad.leftThumbstick
-                self.input.setAnalog(SIMD2(stick.xAxis.value, stick.yAxis.value), source: .controller)
+                var value = SIMD2(stick.xAxis.value, stick.yAxis.value)
+                // A small dead zone, so a resting stick doesn't drift.
+                if (value * value).sum().squareRoot() < 0.12 { value = .zero }
+                self.input.setAnalog(value, source: .controller)
                 pressed.subtract(["leftStick.up", "leftStick.down", "leftStick.left", "leftStick.right"])
             }
             self.update(pressed, kind: kind, id: id, source: .controller)
