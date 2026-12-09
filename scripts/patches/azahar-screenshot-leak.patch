@@ -1,0 +1,11 @@
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -1494,6 +1494,8 @@
+     // Image data has been copied directly to host memory
+     device.destroyFramebuffer(frame.framebuffer);
+     device.destroyImageView(frame.image_view);
++    // PocketPlay: free the frame's image too (the staging path does); it leaked one a call.
++    vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
+ 
+     return true;
+ }

@@ -211,33 +211,22 @@ extension SkinView {
         }
     }
 
-    /// The green power light and a dim charge light, labelled, with a small cluster of
-    /// holes between them. On its side only the power light shows, top right.
+    /// The power light and the charge light, each named, following the battery: power green
+    /// (red when low and unplugged), charge amber while charging, green when full, off
+    /// otherwise. Upright on the clamshell, a small cluster of holes sits between them.
     private func drawPowerLights(compactRow: Bool) {
-        let row = layout.ledRow
-        guard !row.isEmpty else { return }
-        let dot: CGFloat = 6
+        guard !layout.powerLight.isEmpty else { return }
         let labelColor = style.label.withAlphaComponent(0.75)
-        let font = UIFont.systemFont(ofSize: 7, weight: .bold)
-        if compactRow {
-            let power = CGRect(x: row.maxX - dot - 2, y: row.midY - dot / 2, width: dot, height: dot)
-            drawLED(power)
-            drawText("POWER", in: CGRect(x: row.minX, y: row.minY, width: power.minX - 6 - row.minX, height: row.height),
-                     font: font, color: labelColor, align: .right, kern: 1)
-            return
+        let battery = BatteryStatus.current
+        drawLED(layout.powerLight)
+        drawLED(layout.chargeLight, color: battery.chargeColor ?? UIColor(red: 0.85, green: 0.5, blue: 0.2, alpha: 1),
+                lit: battery.chargeColor != nil)
+        for label in layout.lightLabels {
+            drawText(label.text, in: label.frame, font: SkinLayout.lightFont, color: labelColor,
+                     align: compactRow ? .right : .center, kern: 1)
         }
-        // The power light at the row's left end, the charge light at its right, each named below.
-        let power = CGRect(x: row.minX - dot / 2, y: row.midY - dot / 2, width: dot, height: dot)
-        drawLED(power)
-        drawText("POWER", in: CGRect(x: power.midX - 25, y: power.maxY + 3, width: 50, height: 9),
-                 font: font, color: labelColor, kern: 1)
-        let charge = CGRect(x: row.maxX - dot / 2, y: row.midY - dot / 2, width: dot, height: dot)
-        UIColor.black.withAlphaComponent(0.5).setFill()
-        UIBezierPath(ovalIn: charge.insetBy(dx: -1.2, dy: -1.2)).fill()
-        UIColor(red: 0.55, green: 0.32, blue: 0.12, alpha: 1).setFill()
-        UIBezierPath(ovalIn: charge).fill()
-        drawText("CHARGE", in: CGRect(x: charge.midX - 25, y: charge.maxY + 3, width: 50, height: 9),
-                 font: font, color: labelColor, kern: 1)
+        guard !compactRow else { return }
+        let row = layout.ledRow
         // A little cluster of holes between them.
         let centre = CGPoint(x: row.midX, y: row.midY)
         for (dx, dy) in [(0.0, 0.0), (-4.0, -4.0), (4.0, -4.0), (-4.0, 4.0), (4.0, 4.0)] {
@@ -264,7 +253,7 @@ extension SkinView {
         drawGlossyShoulder(ctx, layout.l, "L")
         drawGlossyShoulder(ctx, layout.r, "R")
         drawGlossyDPad(ctx, layout.dpad)
-        if !layout.circlePad.isEmpty { drawCirclePad(ctx, layout.circlePad) }
+        if !layout.circlePad.isEmpty { drawCirclePad(ctx, layout.circlePad, part: .well) }
         for (rect, letter, button) in [(layout.x, "X", GameButton.x), (layout.y, "Y", .y), (layout.a, "A", .a), (layout.b, "B", .b)] {
             drawGlossyKey(ctx, rect, letter: letter, color: style.keyColor(button))
         }
@@ -452,6 +441,7 @@ extension SkinView {
             Self.mix(p.outline, .black, 0.35).setFill()
             bezel.fill()
         }
+        drawPowerLights(compactRow: true)
     }
 
     // MARK: Compact controls
@@ -460,16 +450,24 @@ extension SkinView {
         drawTab(ctx, layout.l, "L", leftSide: true, p)
         drawTab(ctx, layout.r, "R", leftSide: false, p)
         drawChunkyDPad(ctx, layout.dpad, p)
-        drawChunkyCirclePad(ctx, layout.circlePad, p)
+        drawChunkyCirclePad(ctx, layout.circlePad, p, part: .well)
         for (rect, letter) in [(layout.x, "X"), (layout.y, "Y"), (layout.a, "A"), (layout.b, "B")] {
             drawChunkyKey(ctx, rect, letter: letter, p)
         }
-        for rect in [layout.menu, layout.home, layout.start, layout.select] where !rect.isEmpty {
-            chunky(ctx, UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)), rect, p, lineWidth: 1.8)
+        let keys = [layout.menu, layout.home, layout.start, layout.select].filter { !$0.isEmpty }
+        for rect in keys {
+            // Round keys, or a pill when the key is wider than tall (its name printed on it).
+            let shape = rect.insetBy(dx: 1, dy: 1)
+            let path = rect.width > rect.height + 1
+                ? UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2) : UIBezierPath(ovalIn: shape)
+            chunky(ctx, path, rect, p, lineWidth: 1.8)
         }
         let printed = SkinStyle.luma(p.bottom) > 0.74 ? Self.mix(p.bottom, p.outline, 0.7) : UIColor(white: 1, alpha: 0.92)
+        let onKey = Self.mix(p.fill, .black, 0.62)
         for label in layout.keyLabels {
-            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont.withSize(label.size), color: printed, kern: SkinLayout.dsLabelKern)
+            let inside = keys.contains { $0.contains(CGPoint(x: label.frame.midX, y: label.frame.midY)) }
+            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont.withSize(label.size),
+                     color: inside ? onKey : printed, kern: SkinLayout.dsLabelKern)
         }
     }
 
@@ -522,8 +520,16 @@ extension SkinView {
     }
 
     /// The 3DS circle pad: a sunken ring in the shell and a round, slightly dished cap.
-    private func drawChunkyCirclePad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette) {
+    func drawChunkyCirclePad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette, part: CirclePadPart = .both) {
         guard !rect.isEmpty else { return }
+        if part != .well {
+            let cap = rect.insetBy(dx: rect.width * 0.16, dy: rect.height * 0.16)
+            chunky(ctx, UIBezierPath(ovalIn: cap), cap, p, lineWidth: 2.2)
+            let dish = cap.insetBy(dx: cap.width * 0.22, dy: cap.height * 0.22)
+            Self.shade(p.fill, 0.9).withAlphaComponent(0.7).setFill()
+            UIBezierPath(ovalIn: dish).fill()
+        }
+        guard part != .cap else { return }
         let well = UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
         ctx.saveGState()
         well.addClip()
@@ -533,11 +539,6 @@ extension SkinView {
         well.lineWidth = 2
         p.outline.setStroke()
         well.stroke()
-        let cap = rect.insetBy(dx: rect.width * 0.16, dy: rect.height * 0.16)
-        chunky(ctx, UIBezierPath(ovalIn: cap), cap, p, lineWidth: 2.2)
-        let dish = cap.insetBy(dx: cap.width * 0.22, dy: cap.height * 0.22)
-        Self.shade(p.fill, 0.9).withAlphaComponent(0.7).setFill()
-        UIBezierPath(ovalIn: dish).fill()
     }
 
     private func drawChunkyKey(_ ctx: CGContext, _ rect: CGRect, letter: String, _ p: DSPalette) {

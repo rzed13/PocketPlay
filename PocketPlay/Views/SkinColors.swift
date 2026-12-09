@@ -395,7 +395,7 @@ struct SkinPreview: View {
         let format = UIGraphicsImageRendererFormat()
         format.scale = max(scale, 0.5)
         format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in view.draw(view.bounds) }
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in view.draw(view.bounds); view.drawCircleCapAtRest() }
     }
 
     var body: some View {

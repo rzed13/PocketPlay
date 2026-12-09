@@ -24,6 +24,19 @@
 #include <mgba/core/serialize.h>
 #include <mgba/core/version.h>
 #include <mgba-util/vfs.h>
+#include <mgba/core/log.h>
+#include <stdarg.h>
+
+/* mGBA prints every BIOS call, DMA and register write by default: thousands of lines a
+ * second while a game starts, enough to stall the first second of play. Only errors are kept. */
+static void quiet_log(struct mLogger *logger, int category, enum mLogLevel level, const char *format, va_list args) {
+    (void)logger;
+    if (!(level & (mLOG_FATAL | mLOG_ERROR))) return;
+    fprintf(stderr, "[mGBA] %s: ", mLogCategoryName(category));
+    vfprintf(stderr, format, args);
+    fputc('\n', stderr);
+}
+static struct mLogger quiet_logger = { .log = quiet_log, .filter = NULL };
 
 // Audio resampling is our own code (BandlimitedSynth.c), not mGBA's blip_buf.
 struct blip_t;
@@ -299,6 +312,7 @@ EmuCore *emu_create(const char *rom_path, const char *save_path,
         return NULL;
     }
 
+    mLogSetDefaultLogger(&quiet_logger);
     struct mCore *core = mCoreFindVF(rom);
     if (!core) {
         rom->close(rom);

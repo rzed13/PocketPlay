@@ -171,6 +171,9 @@ final class AudioOutput {
 
     var isEngineRunning: Bool { engine.isRunning }
 
+    /// When sound first played (0 until it has).
+    var firstSoundAt: CFTimeInterval { ring.firstSoundAt }
+
     /// Sound sources attached to the engine (for the tests: there should never be more than one).
     var sourceNodeCount: Int { engine.attachedNodes.filter { $0 is AVAudioSourceNode }.count }
 }
@@ -183,6 +186,17 @@ final class SampleRing {
     private var count = 0      // frames buffered
     private var lock = os_unfair_lock()
     private var target = 0.06
+    /// Plays only once a full cushion is buffered: at start, and again after running dry,
+    /// so a slow first frame or a hiccup gives one clean pause instead of crackling.
+    private var primed = false
+    /// Frames of fade-in left after (re)priming, so sound never starts with a click.
+    private var fadeIn = 0
+    static let fadeFrames = 192   // 4 ms at 48 kHz
+    /// When the first sound was played (for the launch timing log).
+    private var firstSound: CFTimeInterval = 0
+    var firstSoundAt: CFTimeInterval {
+        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return firstSound
+    }
 
     /// Seconds of sound the frame loop aims to keep buffered.
     var targetSeconds: Double {
@@ -196,6 +210,8 @@ final class SampleRing {
         readIndex = 0
         count = min(Int(silenceSeconds * sampleRate), capacity)
         for i in 0..<(count * 2) { storage[i] = 0 }
+        primed = true
+        fadeIn = 0
     }
 
     func bufferError(sampleRate: Double) -> Double {
@@ -203,8 +219,12 @@ final class SampleRing {
         return Double(count) / sampleRate - target
     }
 
-    init(capacityFrames: Int) {
+    /// Smoothing off plays samples exactly as written, as soon as there are any (tests).
+    private let smooth: Bool
+
+    init(capacityFrames: Int, smooth: Bool = true) {
         capacity = capacityFrames
+        self.smooth = smooth
         storage = [Int16](repeating: 0, count: capacityFrames * 2)
     }
 
@@ -217,6 +237,7 @@ final class SampleRing {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
         readIndex = 0
         count = 0
+        primed = false
     }
 
     func write(_ samples: UnsafePointer<Int16>, frames: Int) {
@@ -246,6 +267,18 @@ final class SampleRing {
     func read(into left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int, muted: Bool) {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
         let scale: Float = muted ? 0 : 1.0 / 32768.0
+        // Not playing yet: wait for the cushion (target, at most what one request needs more).
+        if smooth && !primed {
+            let cushion = Int(target * 48_000)
+            guard count >= max(cushion, frames) else {
+                left.update(repeating: 0, count: frames)
+                right.update(repeating: 0, count: frames)
+                return
+            }
+            primed = true
+            fadeIn = Self.fadeFrames
+            if firstSound == 0 { firstSound = CACurrentMediaTime() }
+        }
         let available = min(frames, count)
         storage.withUnsafeBufferPointer { buffer in
             let base = buffer.baseAddress!
@@ -263,6 +296,24 @@ final class SampleRing {
             }
         }
         count -= available
+        // Ease in after starting, so the first sample isn't a step.
+        if fadeIn > 0 {
+            let n = min(fadeIn, available)
+            for i in 0..<n {
+                let g = Float(Self.fadeFrames - fadeIn + i + 1) / Float(Self.fadeFrames)
+                left[i] *= g; right[i] *= g
+            }
+            fadeIn -= n
+        }
+        if available < frames && smooth {
+            // Ran dry: ease out what's left rather than cut off, and wait for a full cushion again.
+            let n = min(available, Self.fadeFrames)
+            for i in 0..<n {
+                let g = Float(n - i) / Float(n)
+                left[available - n + i] *= g; right[available - n + i] *= g
+            }
+            primed = false
+        }
         if available < frames {
             (left + available).update(repeating: 0, count: frames - available)
             (right + available).update(repeating: 0, count: frames - available)

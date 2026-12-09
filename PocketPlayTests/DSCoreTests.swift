@@ -386,6 +386,8 @@ final class DSLayoutTests: XCTestCase {
                 XCTAssertTrue(l.bounds.contains(a), "\(name): \(first) off the display")
                 XCTAssertLessThanOrEqual(a.maxY, size.height - insets.bottom + 0.5, "\(name): \(first) on the home indicator")
                 for (second, b) in named[(i + 1)...] where !(Set(["a", "b", "x", "y"]).isSuperset(of: [first, second])) {
+                    // A key's name printed on the key itself is fine.
+                    if first.uppercased() == second.uppercased() && (a.contains(b) || b.contains(a)) { continue }
                     XCTAssertFalse(a.intersects(b), "\(name): \(first) overlaps \(second)")
                 }
                 // Off both screens unless in full screen, so touches there reach the game.
@@ -418,16 +420,34 @@ final class DSLayoutTests: XCTestCase {
                     XCTAssertEqual(l.r.minX, l.lowerScreen.minX, accuracy: 0.5, name)
                 }
                 XCTAssertTrue(l.panel.contains(l.upperScreen) && l.panel.contains(l.lowerScreen), name)
+                let upright = size.width < size.height
                 let rowNames = l.keyLabels.filter { $0.text != "HOME" }
-                XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], name)
+                XCTAssertEqual(rowNames.map(\.text), upright ? ["MENU", "SELECT", "START"] : ["MENU", "START", "SELECT"], name)
                 XCTAssertEqual(l.keyLabels.filter { $0.text == "HOME" }.count, 1, "\(name): Home named")
-                for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
-                    XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, "\(name): \(label.text) beside its key")
-                    XCTAssertTrue(label.frame.minX >= key.maxX || label.frame.maxX <= key.minX, name)
+                let rowKeys = upright ? [l.menu, l.select, l.start] : [l.menu, l.start, l.select]
+                for (label, key) in zip(rowNames, rowKeys) {
+                    if upright {
+                        // Equal pills with their names on them.
+                        XCTAssertTrue(key.insetBy(dx: -0.5, dy: -0.5).contains(label.frame), "\(name): \(label.text) on its key")
+                        XCTAssertEqual(key.size.width, l.menu.width, accuracy: 0.5, "\(name): equal keys")
+                        XCTAssertGreaterThan(key.width, key.height, "\(name): a pill")
+                    } else {
+                        XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, "\(name): \(label.text) beside its key")
+                        XCTAssertTrue(label.frame.minX >= key.maxX || label.frame.maxX <= key.minX, name)
+                    }
                 }
                 XCTAssertEqual(l.menu.midY, l.start.midY, accuracy: 0.5, name)
                 XCTAssertEqual(l.start.midY, l.select.midY, accuracy: 0.5, name)
-                XCTAssertTrue(l.menu.midX < l.start.midX && l.start.midX < l.select.midX, "\(name): Menu, Start, Select")
+                if upright {
+                    // Grouped in the middle: Menu, Home | Select, Start, mirrored.
+                    XCTAssertTrue(l.menu.midX < l.home.midX && l.home.midX < l.select.midX && l.select.midX < l.start.midX,
+                                  "\(name): Menu, Home, Select, Start")
+                    XCTAssertEqual((l.menu.midX + l.start.midX) / 2, size.width / 2, accuracy: 0.5, "\(name): centred")
+                    XCTAssertEqual((l.home.midX + l.select.midX) / 2, size.width / 2, accuracy: 0.5, "\(name): mirrored")
+                    XCTAssertLessThan(l.start.maxX - l.menu.minX, size.width * 0.7, "\(name): grouped, not edge to edge")
+                } else {
+                    XCTAssertTrue(l.menu.midX < l.start.midX && l.start.midX < l.select.midX, "\(name): Menu, Start, Select")
+                }
                 if size.width < size.height {
                     XCTAssertGreaterThan(l.menu.minY, max(l.dpad.maxY, l.b.maxY) - 1, "\(name): the row along the bottom")
                 } else {
@@ -539,7 +559,8 @@ final class DSLayoutTests: XCTestCase {
                 // The keys' names stay in the safe area, clear of everything else.
                 for label in l.keyLabels {
                     XCTAssertTrue(safe.contains(label.frame), "\(name): \(label.text) outside the safe area")
-                    for control in controls + [l.upperScreen, l.lowerScreen] {
+                    // A name printed on its own key is fine.
+                    for control in controls + [l.upperScreen, l.lowerScreen] where !control.contains(label.frame) {
                         XCTAssertFalse(label.frame.intersects(control), "\(name): \(label.text) overlaps a control")
                     }
                 }
@@ -584,15 +605,21 @@ final class DSLayoutTests: XCTestCase {
             near(l.dpad, c.dpad, "d-pad")
             near([l.a, l.b, l.x, l.y].reduce(CGRect.null) { $0.union($1) }, c.face, "keys")
             near(l.l, c.l, "L"); near(l.r, c.r, "R")
-            near(l.start, c.start, "Start"); near(l.select, c.select, "Select"); near(l.menu, c.menu, "Menu")
             near(l.lowerScreen, c.lower, "touch screen")
             if let upper = c.upper { near(l.upperScreen, upper, "top screen") }
-            let rowNames = l.keyLabels.filter { $0.text != "HOME" }
-            XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], c.name)
             XCTAssertFalse(l.home.isEmpty, "\(c.name): a Home key")
-            for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
-                XCTAssertGreaterThan(label.frame.minX, key.maxX, "\(c.name): \(label.text) to the right of its key")
-                XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, c.name)
+            if c.size.width > c.size.height {
+                // On its side the keys keep the reference's places, named to the right.
+                near(l.start, c.start, "Start"); near(l.select, c.select, "Select"); near(l.menu, c.menu, "Menu")
+                let rowNames = l.keyLabels.filter { $0.text != "HOME" }
+                XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], c.name)
+                for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
+                    XCTAssertGreaterThan(label.frame.minX, key.maxX, "\(c.name): \(label.text) to the right of its key")
+                    XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, c.name)
+                }
+            } else {
+                // Upright they share one row under the touch screen, each named under it.
+                XCTAssertEqual(l.keyLabels.map(\.text), ["MENU", "HOME", "SELECT", "START"], c.name)
             }
             // The 3DS: the same places, its circle pad where the DS has the d-pad.
             let n3ds = SkinLayout(size: c.size, insets: c.insets, platform: .n3ds)
@@ -650,7 +677,8 @@ final class DSLayoutTests: XCTestCase {
                     XCTAssertLessThanOrEqual(label.frame.maxX, size.width, "\(name): \(label.text) on screen")
                 }
                 let byText = Dictionary(uniqueKeysWithValues: l.keyLabels.map { ($0.text, $0.frame) })
-                if let start = byText["START"], let select = byText["SELECT"] {
+                // (Upright, all four keys share one row under the touch screen: SkinLayoutTests.)
+                if size.width > size.height, let start = byText["START"], let select = byText["SELECT"] {
                     XCTAssertEqual(start.minX, select.minX, accuracy: 0.5, "\(name): START and SELECT in a column")
                     XCTAssertEqual(start.midY, l.start.midY, accuracy: 0.5, "\(name): START centred on its key")
                     XCTAssertEqual(select.midY, l.select.midY, accuracy: 0.5, "\(name): SELECT centred on its key")
@@ -682,13 +710,13 @@ final class DSLayoutTests: XCTestCase {
             near(key.midX, x, 1, "\(name) across")
             near(key.midY, y, 4, "\(name) down")
         }
-        near(p.menu.midX, 32.7, 1, "Menu")
-        // Home joins the row, between Menu and Start, so Start moves along a little.
-        XCTAssertTrue(p.menu.midX < p.home.midX && p.home.midX < p.start.midX, "Menu, Home, Start")
+        // Menu, Home, Select and Start grouped in the middle of the bottom row.
+        XCTAssertTrue(p.menu.midX < p.home.midX && p.home.midX < p.select.midX && p.select.midX < p.start.midX,
+                      "Menu, Home, Select, Start")
         near(p.home.midY, p.menu.midY, 0.5, "Home in the row")
-        near(p.select.midX, 360, 1, "Select")
+        near((p.menu.midX + p.start.midX) / 2, 393 / 2, 0.5, "the group centred")
         near(p.menu.midY, 811.7, 4, "the row")
-        near(p.menu.width, 18, 0.5, "the row's keys")
+        near(p.menu.height, 18, 0.5, "the row's keys")
         near(p.panel.minX, 8.3, 0.5, "panel left")
         near(p.panel.maxX, 385, 0.5, "panel right")
         near(p.panel.maxY, 594, 4, "panel bottom")
@@ -719,5 +747,50 @@ final class DSLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(q.dpad.minX, 59, "clear of the island's side")
         XCTAssertLessThanOrEqual(q.a.maxX, 852 - 59, "clear of the other side")
     }
-}
 
+    /// Every DS and 3DS skin with a shell shows both the power and the charge light, named,
+    /// on the display and clear of the screens, the controls and their names.
+    func testEveryDSLayoutHasPowerAndChargeLights() {
+        let shapes: [(String, CGSize, UIEdgeInsets)] = [
+            ("closed portrait", CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)),
+            ("closed landscape", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)),
+            ("open portrait", CGSize(width: 669, height: 951), UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0)),
+            ("open landscape", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 20, bottom: 16, right: 20)),
+            ("iPhone portrait", CGSize(width: 402, height: 874), UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)),
+            ("iPhone landscape", CGSize(width: 874, height: 402), UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62)),
+            ("small iPhone portrait", CGSize(width: 375, height: 667), UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)),
+            ("small iPhone landscape", CGSize(width: 667, height: 375), UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)),
+            ("Max portrait", CGSize(width: 440, height: 956), UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)),
+            ("Max landscape", CGSize(width: 956, height: 440), UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62)),
+        ]
+        for (name, size, insets) in shapes {
+            for platform in [GamePlatform.nds, .n3ds] {
+                let l = SkinLayout(size: size, insets: insets, platform: platform)
+                let what = "\(name) \(platform)"
+                XCTAssertFalse(l.powerLight.isEmpty, "\(what): a power light")
+                XCTAssertFalse(l.chargeLight.isEmpty, "\(what): a charge light")
+                XCTAssertEqual(Set(l.lightLabels.map(\.text)), ["POWER", "CHARGE"], what)
+                let parts = [l.powerLight, l.chargeLight] + l.lightLabels.map(\.frame)
+                XCTAssertFalse(l.powerLight.intersects(l.chargeLight), what)
+                let taken = ([l.upperScreen, l.lowerScreen, l.dpad, l.circlePad, l.a, l.b, l.x, l.y, l.l, l.r,
+                              l.menu, l.home, l.start, l.select, l.wordmark] + l.keyLabels.map(\.frame)).filter { !$0.isEmpty }
+                for part in parts {
+                    XCTAssertTrue(l.bounds.contains(part), "\(what): a light off the display")
+                    XCTAssertFalse(taken.contains { $0.intersects(part) }, "\(what): a light over the screens or a control")
+                }
+            }
+        }
+    }
+
+    /// The charge light follows the battery; the power light goes red when it's low.
+    func testBatteryDrivesTheLights() {
+        XCTAssertEqual(BatteryStatus.from(state: .charging, level: 0.1), BatteryStatus(charge: .charging, isLow: false))
+        XCTAssertEqual(BatteryStatus.from(state: .full, level: 1), BatteryStatus(charge: .full, isLow: false))
+        XCTAssertEqual(BatteryStatus.from(state: .unplugged, level: 0.15), BatteryStatus(charge: .unplugged, isLow: true))
+        XCTAssertEqual(BatteryStatus.from(state: .unplugged, level: 0.5), BatteryStatus(charge: .unplugged, isLow: false))
+        XCTAssertEqual(BatteryStatus.from(state: .unknown, level: -1), BatteryStatus(charge: .unplugged, isLow: false))
+        XCTAssertNotNil(BatteryStatus(charge: .charging, isLow: false).chargeColor)
+        XCTAssertNotNil(BatteryStatus(charge: .full, isLow: false).chargeColor)
+        XCTAssertNil(BatteryStatus(charge: .unplugged, isLow: false).chargeColor)
+    }
+}

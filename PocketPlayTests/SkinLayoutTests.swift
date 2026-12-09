@@ -573,4 +573,74 @@ final class PhoneLayoutTests: XCTestCase {
             XCTAssertFalse(bare.menu.isEmpty || bare.home.isEmpty || bare.menu.intersects(bare.home), "\(name) controller: Menu and Home")
         }
     }
+
+    static let duoShapes: [(String, CGSize, UIEdgeInsets)] = [
+        ("closed portrait", CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)),
+        ("open portrait", CGSize(width: 669, height: 951), UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0)),
+    ]
+
+    /// Upright on the foldable: Menu, Home, Select and Start all one size, a size bigger
+    /// than before, Menu and Home mirroring Select and Start about the middle.
+    func testDuoPortraitKeysEqualAndMirrored() {
+        for (name, size, insets) in Self.duoShapes {
+            let mid = size.width / 2
+            for platform in GamePlatform.allCases {
+                let l = SkinLayout(size: size, insets: insets, platform: platform)
+                let what = "\(name) \(platform)"
+                let keys = [l.menu, l.home, l.select, l.start]
+                for k in keys {
+                    XCTAssertEqual(k.width, l.menu.width, accuracy: 0.5, "\(what): keys one size")
+                    XCTAssertEqual(k.height, l.menu.height, accuracy: 0.5, "\(what): keys one size")
+                }
+                if platform == .nds || platform == .n3ds {
+                    // One row under the touch screen: Menu ↔ Start, Home ↔ Select.
+                    XCTAssertGreaterThanOrEqual(l.menu.minY, l.lowerScreen.maxY + 5, "\(what): row under the touch screen")
+                    for k in keys { XCTAssertEqual(k.midY, l.menu.midY, accuracy: 0.5, "\(what): one row") }
+                    XCTAssertEqual((l.menu.midX + l.start.midX) / 2, mid, accuracy: 0.5, "\(what): Menu mirrors Start")
+                    XCTAssertEqual((l.home.midX + l.select.midX) / 2, mid, accuracy: 0.5, "\(what): Home mirrors Select")
+                    XCTAssertGreaterThanOrEqual(l.menu.width, 18, "\(what): a size bigger")
+                    for label in l.keyLabels where ["MENU", "HOME", "SELECT", "START"].contains(label.text) {
+                        let key = [l.menu, l.home, l.select, l.start][["MENU", "HOME", "SELECT", "START"].firstIndex(of: label.text)!]
+                        XCTAssertEqual(label.frame.midX, key.midX, accuracy: 0.5, "\(what): \(label.text) centred under its key")
+                    }
+                } else {
+                    // Menu over Select, Home over Start, the pairs centred.
+                    XCTAssertEqual(l.menu.midX, l.select.midX, accuracy: 0.5, "\(what): Menu over Select")
+                    XCTAssertEqual(l.home.midX, l.start.midX, accuracy: 0.5, "\(what): Home over Start")
+                    XCTAssertEqual((l.menu.midX + l.home.midX) / 2, mid, accuracy: 0.5, "\(what): centred")
+                    XCTAssertEqual(l.menu.midY, l.home.midY, accuracy: 0.5, what)
+                    XCTAssertEqual(l.select.midY, l.start.midY, accuracy: 0.5, what)
+                    XCTAssertGreaterThanOrEqual(l.menu.width, 52 * 1.15, "\(what): a size bigger")
+                }
+            }
+        }
+    }
+
+    /// Wherever the 3DS's circle pad and d-pad appear together: the same size, one directly
+    /// over the other or beside it on the same line, apart, on the display, clear of the rest.
+    func testCirclePadAndDpadMatch() {
+        var shapes = Self.duoShapes + [("closed landscape", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)),
+                                       ("open landscape", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 20, bottom: 16, right: 20))]
+        for phone in Self.phones {
+            shapes.append(("\(phone.name) portrait", phone.size, phone.portrait))
+            shapes.append(("\(phone.name) landscape", CGSize(width: phone.size.height, height: phone.size.width), phone.landscape))
+        }
+        for (name, size, insets) in shapes {
+            let l = SkinLayout(size: size, insets: insets, platform: .n3ds)
+            guard !l.circlePad.isEmpty else { continue }
+            let (pad, dpad) = (l.circlePad, l.dpad)
+            XCTAssertEqual(pad.width, dpad.width, accuracy: 1, "\(name): circle pad and d-pad one size")
+            let stacked = abs(pad.midX - dpad.midX) < 1, beside = abs(pad.midY - dpad.midY) < 1
+            XCTAssertTrue(stacked || beside, "\(name): circle pad over or beside the d-pad, in line")
+            if stacked { XCTAssertLessThan(pad.maxY, dpad.minY, "\(name): circle pad above the d-pad") }
+            XCTAssertFalse(pad.intersects(dpad), name)
+            for part in [pad, dpad] {
+                XCTAssertTrue(l.bounds.contains(part), "\(name): on the display")
+                for other in [l.upperScreen, l.lowerScreen, l.a, l.b, l.x, l.y, l.l, l.r, l.menu, l.home, l.start, l.select]
+                    + l.keyLabels.map(\.frame) where !other.isEmpty {
+                    XCTAssertFalse(part.intersects(other), "\(name): circle pad or d-pad over something")
+                }
+            }
+        }
+    }
 }
