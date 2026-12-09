@@ -322,3 +322,71 @@ final class QuickSyncTests: XCTestCase {
         }
     }
 }
+
+/// Deleting a save or the save states from the library's game menu.
+@MainActor
+final class DeleteSaveTests: XCTestCase {
+    private var folder: URL!
+    private var cloud: FolderCloud!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("DeleteSave-\(UUID().uuidString)")
+        cloud = try FolderCloud(folder: folder.appendingPathComponent("Cloud"))
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    func testDeletedSaveGoesEverywhereAndCanBeRestored() async throws {
+        let phone = TestDevice("Phone", in: folder), tablet = TestDevice("Tablet", in: folder)
+        let mine = try phone.addGame("Quest.gb", title: "QUEST")
+        let theirs = try tablet.addGame("Quest.gb", title: "QUEST")
+        try phone.writeSave([1, 2], for: mine)
+        _ = try await phone.sync(cloud)
+        _ = try await tablet.sync(cloud)
+        XCTAssertEqual(tablet.save(of: theirs), [1, 2])
+
+        phone.library.deleteSave(of: mine)
+        XCTAssertNil(phone.save(of: mine))
+        XCTAssertTrue(phone.backups.contains { $0.hasSuffix("Deleted/Quest/Quest.sav") })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: phone.library.savesFolder.appendingPathComponent("Quest.sav").path))
+        _ = try await phone.sync(cloud)
+        XCTAssertNotNil(cloud.record(.save(mine.sha1!))?.deletedAt)
+        _ = try await tablet.sync(cloud)
+        XCTAssertNil(tablet.save(of: theirs), "gone on the tablet too")
+        XCTAssertTrue(tablet.backups.contains { $0.hasSuffix(".sav") }, "kept there too")
+
+        // Not fetched back before a game starts, either.
+        _ = try await tablet.engine(cloud).fetchNewer(game: theirs.sha1!)
+        XCTAssertNil(tablet.save(of: theirs))
+
+        let deleted = try await tablet.engine(cloud).deletedSavesAndStates()
+        XCTAssertEqual(deleted.map(\.key), [.save(mine.sha1!)])
+        try await tablet.engine(cloud).restore(game: theirs.sha1!, kinds: [.save])
+        _ = try await tablet.sync(cloud)
+        _ = try await phone.sync(cloud)
+        XCTAssertEqual(tablet.save(of: theirs), [1, 2])
+        XCTAssertEqual(phone.save(of: mine), [1, 2])
+    }
+
+    func testDeletedStatesGoEverywhere() async throws {
+        let phone = TestDevice("Phone", in: folder), tablet = TestDevice("Tablet", in: folder)
+        let mine = try phone.addGame("Quest.gb", title: "QUEST")
+        let theirs = try tablet.addGame("Quest.gb", title: "QUEST")
+        let store = SaveStateStore(folder: phone.library.statesFolder(for: mine))
+        try Data([1]).write(to: store.stateURL(1))
+        try Data([2]).write(to: store.stateURL(4))
+        _ = try await phone.sync(cloud)
+        _ = try await tablet.sync(cloud)
+        XCTAssertEqual(tablet.library.stateSlots(theirs), [1, 4])
+
+        phone.library.deleteStates(of: mine)
+        XCTAssertEqual(phone.library.stateSlots(mine), [])
+        _ = try await phone.sync(cloud)
+        _ = try await tablet.sync(cloud)
+        XCTAssertEqual(tablet.library.stateSlots(theirs), [])
+
+        try await tablet.engine(cloud).restore(game: theirs.sha1!, kinds: [.state])
+        _ = try await tablet.sync(cloud)
+        XCTAssertEqual(tablet.library.stateSlots(theirs), [1, 4])
+    }
+}

@@ -7,23 +7,27 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
-    @EnvironmentObject private var library: GameLibrary
-    @EnvironmentObject private var running: RunningGame
+    @EnvironmentObject fileprivate var library: GameLibrary
+    @EnvironmentObject fileprivate var running: RunningGame
     @EnvironmentObject private var sync: SaveSyncManager
     @State private var showingImporter = false
     @State private var showingSettings = false
     @State private var importProblems: [String] = []
-    @State private var playing: Game?
+    @State fileprivate var playing: Game?
     /// A conflicted game tapped to play: asks which copy to keep first.
     @State private var choosingCopy: Game?
     /// Choosing a copy didn't work: why, and the game, to play anyway or not.
     @State private var choiceFailed: (game: Game, message: String)?
     /// Dropped saves the player put off choosing for until next launch.
     @State private var postponedImports: Set<String> = []
-    private var nextImport: SaveImport? { library.pendingSaveImports.first { !postponedImports.contains($0.id) } }
+    fileprivate var nextImport: SaveImport? { library.pendingSaveImports.first { !postponedImports.contains($0.id) } }
     /// Saves matching no game that the player put off assigning until next launch.
-    @State private var postponedUnmatched: Set<URL> = []
-    private var nextUnmatched: URL? { library.unmatchedSaves.first { !postponedUnmatched.contains($0) } }
+    @State fileprivate var postponedUnmatched: Set<URL> = []
+    fileprivate var nextUnmatched: URL? { library.unmatchedSaves.first { !postponedUnmatched.contains($0) } }
+    enum SaveKind { case save, states }
+    /// A game whose save or save states the player asked to delete, waiting for them to confirm.
+    @State fileprivate var deletingSaves: (game: Game, kind: SaveKind)?
+
     /// A game with no save here, waiting for the cloud's before it starts.
     @State private var waitingForSave: Game?
     @State private var showSaveWait = false
@@ -170,35 +174,7 @@ struct LibraryView: View {
             } message: { pending in
                 Text("\(pending.droppedName) was added in the Files app, and \(pending.title) already has a different save. The one you don't use is kept in Saves > Sync Backups.")
             }
-            .sheet(isPresented: Binding(get: { nextUnmatched != nil && playing == nil && nextImport == nil },
-                                        set: { if !$0, let url = nextUnmatched { postponedUnmatched.insert(url) } })) {
-                if let url = nextUnmatched {
-                    NavigationStack {
-                        List {
-                            Section {
-                                ForEach(library.games.filter { $0.sha1 != nil }.sorted { $0.title < $1.title }) { game in
-                                    Button(game.title) {
-                                        postponedUnmatched.insert(url)
-                                        library.assignSave(url, to: game)
-                                    }
-                                }
-                            } header: {
-                                Text("\(url.lastPathComponent) was added in the Files app, and its name doesn't match a game. Which game is it for?")
-                                    .textCase(nil)
-                            } footer: {
-                                Text("If the game already has a different save, you'll choose which to keep; the other goes to Saves > Sync Backups.")
-                            }
-                        }
-                        .navigationTitle("Save Added")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Not Now") { postponedUnmatched.insert(url) }
-                            }
-                        }
-                    }
-                }
-            }
+            .modifier(SaveDialogs(view: self))
             .overlay {
                 if showSaveWait, let game = waitingForSave {
                     VStack(spacing: 14) {
@@ -340,6 +316,16 @@ struct LibraryView: View {
                 Label("Remove Artwork", systemImage: "photo.badge.minus")
             }
         }
+        if library.hasSave(game) {
+            Button(role: .destructive) { deletingSaves = (game, .save) } label: {
+                Label("Delete Save…", systemImage: "externaldrive.badge.minus")
+            }
+        }
+        if !library.stateSlots(game).isEmpty {
+            Button(role: .destructive) { deletingSaves = (game, .states) } label: {
+                Label("Delete All Save States…", systemImage: "square.stack.3d.down.forward")
+            }
+        }
         Button(role: .destructive) {
             running.discard(gameID: game.id)
             library.delete(game)
@@ -472,5 +458,57 @@ private struct ResumeBar: View {
         .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
         .contentShape(Rectangle())
         .onTapGesture(perform: onResume)
+    }
+}
+
+/// The library's dialogs about saves: deleting one, and a dropped save that matches no game.
+private struct SaveDialogs: ViewModifier {
+    let view: LibraryView
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(view.deletingSaves.map { $0.kind == .save ? "Delete the save for \($0.game.title)?"
+                                                                      : "Delete all save states for \($0.game.title)?" } ?? "",
+                                isPresented: Binding(get: { view.deletingSaves != nil }, set: { if !$0 { view.deletingSaves = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    guard let target = view.deletingSaves else { return }
+                    view.running.discard(gameID: target.game.id)
+                    if target.kind == .save { view.library.deleteSave(of: target.game) } else { view.library.deleteStates(of: target.game) }
+                    view.deletingSaves = nil
+                }
+                Button("Cancel", role: .cancel) { view.deletingSaves = nil }
+            } message: {
+                Text("The game starts from the beginning next time. A copy is kept in Saves > Sync Backups. With sync on, it's deleted on your other devices too, and Games in the Cloud › Recently Deleted can bring it back for 30 days.")
+            }
+            .sheet(isPresented: Binding(get: { view.nextUnmatched != nil && view.playing == nil && view.nextImport == nil },
+                                        set: { if !$0, let url = view.nextUnmatched { view.postponedUnmatched.insert(url) } })) {
+                if let url = view.nextUnmatched {
+                    NavigationStack {
+                        List {
+                            Section {
+                                ForEach(view.library.games.filter { $0.sha1 != nil }.sorted { $0.title < $1.title }) { game in
+                                    Button(game.title) {
+                                        view.postponedUnmatched.insert(url)
+                                        view.library.assignSave(url, to: game)
+                                    }
+                                }
+                            } header: {
+                                Text("\(url.lastPathComponent) was added in the Files app, and its name doesn't match a game. Which game is it for?")
+                                    .textCase(nil)
+                            } footer: {
+                                Text("If the game already has a different save, you'll choose which to keep; the other goes to Saves > Sync Backups.")
+                            }
+                        }
+                        .navigationTitle("Save Added")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Not Now") { view.postponedUnmatched.insert(url) }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }

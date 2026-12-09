@@ -112,6 +112,29 @@ struct CloudGamesView: View {
                     Text("Deleted on one of your devices. Restoring brings the game back on all of them, with its save and states. Kept for 30 days.")
                 }
             }
+            let deletedSaves = Dictionary(grouping: sync.deletedSaves) { "\($0.key.gameID)-\($0.key.kind.rawValue)" }
+            if !deletedSaves.isEmpty {
+                Section {
+                    ForEach(deletedSaves.keys.sorted(), id: \.self) { group in
+                        let records = deletedSaves[group]!
+                        let first = records[0]
+                        let title = library.game(sha1: first.key.gameID)?.title ?? "A game not on this device"
+                        LabeledContent {
+                            Button("Restore") {
+                                Task { await sync.restore(first.key.kind, of: first.key.gameID, library: library, running: running) }
+                            }
+                            .disabled(sync.isChangingCloudGames)
+                        } label: {
+                            Text(title)
+                            Text(first.key.kind == .save ? "Save" : "\(records.count) save state\(records.count == 1 ? "" : "s")")
+                        }
+                    }
+                } header: {
+                    Text("Recently Deleted Saves")
+                } footer: {
+                    Text("Restoring brings it back on all your devices, replacing nothing: if the game has a save again since, you choose which to keep.")
+                }
+            }
             if let message = sync.lastMessage, !loading {
                 Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
             }

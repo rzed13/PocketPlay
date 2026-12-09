@@ -89,6 +89,8 @@ final class SaveSyncManager: ObservableObject {
     /// The cloud's games, live and deleted, as last read for Games in the Cloud.
     @Published private(set) var cloudGames: [RemoteRecord]?
     @Published private(set) var isChangingCloudGames = false
+    /// Saves and save states deleted in the last 30 days, for Games in the Cloud › Recently Deleted.
+    @Published private(set) var deletedSaves: [RemoteRecord] = []
     /// Until the first sync here has fetched everything: records done, and to do.
     @Published private(set) var setupProgress: (done: Int, total: Int)?
     /// The first sync with this service and account has fetched everything.
@@ -268,7 +270,6 @@ final class SaveSyncManager: ObservableObject {
         // Put the open game's latest in-game save on disk so it can be sent.
         await running.flushSave()
         library.refreshFilesFolder()
-        await bringInOldSavesOnce(library: library)
         guard var engine = engine(library: library) else {
             lastMessage = "Sync failed: couldn't tell which account is signed in. Try again in a moment."
             lastFailure = lastMessage
@@ -310,6 +311,9 @@ final class SaveSyncManager: ObservableObject {
         gameTransfer = nil
         reloadConflicts()
         library.refreshFilesFolder()
+        // After the first sync: saves from 0.2.x's cloud folder fill in games that
+        // still have none here or in the cloud (sent by the next sync).
+        if await bringInOldSavesOnce(library: library) > 0 { syncAgain = true }
         if service == .iCloud { iCloud.releaseLargeFiles() }
     }
 
@@ -369,6 +373,7 @@ final class SaveSyncManager: ObservableObject {
         guard let engine = engine(library: library) else { cloudGames = nil; return }
         do {
             cloudGames = try await engine.cloudGames()
+            deletedSaves = try await engine.deletedSavesAndStates()
         } catch {
             lastMessage = "Couldn't read the games in the cloud: \(error.localizedDescription)"
         }
@@ -413,6 +418,21 @@ final class SaveSyncManager: ObservableObject {
         library.refreshFilesFolder()
     }
 
+    /// Brings back a save, or all save states, deleted in the last 30 days.
+    func restore(_ kind: RecordKind, of gameID: String, library: GameLibrary, running: RunningGame) async {
+        guard let engine = engine(library: library), !isChangingCloudGames else { return }
+        isChangingCloudGames = true
+        do {
+            try await engine.restore(game: gameID, kinds: [kind])
+            lastMessage = kind == .save ? "Restored the save." : "Restored the save states."
+        } catch {
+            lastMessage = "Couldn't restore it: \(error.localizedDescription)"
+        }
+        isChangingCloudGames = false
+        await refreshCloudGames(library: library)
+        await sync(library: library, running: running)
+    }
+
     /// Brings back a game deleted in the last 30 days, with its save and states.
     func restore(_ record: RemoteRecord, library: GameLibrary, running: RunningGame) async {
         guard let engine = engine(library: library), !isChangingCloudGames else { return }
@@ -432,19 +452,20 @@ final class SaveSyncManager: ObservableObject {
 
     /// Once per service: saves kept by earlier versions of the app (one cloud
     /// folder per game) fill in games here that have no save. Nothing is replaced.
-    private func bringInOldSavesOnce(library: GameLibrary) async {
+    private func bringInOldSavesOnce(library: GameLibrary) async -> Int {
         let key = Self.oldSavesKey(service)
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        if (try? await bringInOldSaves(library: library, replaceNone: true)) != nil {
-            UserDefaults.standard.set(true, forKey: key)
-        }
+        guard !UserDefaults.standard.bool(forKey: key), let url = storeURL(for: service),
+              SyncStore.load(from: url).setUp else { return 0 }
+        guard let count = try? await bringInOldSaves(library: library) else { return 0 }
+        UserDefaults.standard.set(true, forKey: key)
+        return count
     }
 
     /// Reads the folder earlier versions synced saves to and imports each game's
-    /// save and states (matched by name). With `replaceNone`, only games without a
-    /// save take one; otherwise a different save waits for the player's choice.
+    /// save and states (matched by name), for games with no save here, in the
+    /// cloud or deleted. Blank saves are skipped. Nothing is replaced.
     @discardableResult
-    func bringInOldSaves(library: GameLibrary, replaceNone: Bool) async throws -> Int {
+    func bringInOldSaves(library: GameLibrary) async throws -> Int {
         let old: SyncCloud
         switch service {
         case .off: return 0
@@ -458,16 +479,19 @@ final class SaveSyncManager: ObservableObject {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("PocketPlay Old Saves \(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         var count = 0
+        let known = storeURL(for: service).map { SyncStore.load(from: $0).records } ?? [:]
         let byFolder = Dictionary(grouping: files.filter { $0.name.contains("/") }, by: { String($0.name.split(separator: "/")[0]) })
         for (folder, entries) in byFolder {
             guard let save = entries.first(where: { $0.name == "\(folder)/\(folder).sav" }) else { continue }
             let local = scratch.appendingPathComponent(save.name)
-            guard let game = library.matchingGame(for: local) else { continue }
-            if replaceNone, FileManager.default.fileExists(atPath: library.saveURL(for: game).path),
-               !FileHash.isBlank(library.saveURL(for: game)) { continue }
+            guard let game = library.matchingGame(for: local), let sha1 = game.sha1 else { continue }
+            // Only a game with no save anywhere: none here, none in the cloud, and
+            // none deleted (a save the player deleted stays deleted).
+            if library.hasSave(game) || known[.save(sha1)] != nil || library.deletions.all[.save(sha1)] != nil { continue }
             for entry in entries where entry.name.hasSuffix(".sav") || entry.name.contains("/States/") {
                 try await old.get(entry, to: scratch.appendingPathComponent(entry.name)) { _ in }
             }
+            if FileHash.isBlank(local) { continue }
             try library.importSave(local, into: game, move: false)
             count += 1
         }

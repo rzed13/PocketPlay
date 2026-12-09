@@ -319,8 +319,6 @@ struct SaveSyncView: View {
     @EnvironmentObject private var library: GameLibrary
     @EnvironmentObject private var running: RunningGame
     @State private var choosing: GameConflict?
-    @State private var bringingIn = false
-    @State private var importResult: String?
 
     var body: some View {
         Form {
@@ -429,28 +427,8 @@ struct SaveSyncView: View {
                     }
                     .disabled(sync.isSyncing || sync.problem(with: sync.service) != nil)
                     GameTransferStatus()
-                    Button {
-                        bringingIn = true
-                        Task {
-                            do {
-                                let count = try await sync.bringInOldSaves(library: library, replaceNone: false)
-                                importResult = count == 0 ? "No saves from the earlier version matched a game here."
-                                    : "Brought in saves for \(count) game\(count == 1 ? "" : "s"). Any that differ from a save here are waiting for you to choose in the library."
-                            } catch {
-                                importResult = "Couldn't read the earlier version's saves: \(error.localizedDescription)"
-                            }
-                            bringingIn = false
-                        }
-                    } label: {
-                        HStack {
-                            Text("Bring In Saves from Earlier Version")
-                            Spacer()
-                            if bringingIn { ProgressView() }
-                        }
-                    }
-                    .disabled(bringingIn || sync.isSyncing || sync.problem(with: sync.service) != nil)
                 } footer: {
-                    if let message = importResult ?? sync.lastMessage {
+                    if let message = sync.lastMessage {
                         Text(message)
                     }
                 }

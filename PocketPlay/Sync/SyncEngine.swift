@@ -173,11 +173,22 @@ struct SyncEngine {
         return try await run.allRecords(of: .game)
     }
 
-    /// Brings back a deleted game and its save and states, if the cloud still has them.
-    func restore(game sha1: String, now: Date = Date()) async throws {
+    /// Saves and states deleted in the last 30 days whose files the cloud still has.
+    func deletedSavesAndStates(now: Date = Date()) async throws -> [RemoteRecord] {
+        let run = try await Run(engine: self, now: now, listing: .records)
+        defer { run.finish() }
+        return try await (run.allRecords(of: .save) + run.allRecords(of: .state)).filter {
+            guard let when = $0.deletedAt else { return false }
+            return now.timeIntervalSince(when) < PendingDeletions.lifetime && !$0.files.isEmpty
+        }
+    }
+
+    /// Brings back a deleted game and its save and states (or only some kinds),
+    /// if the cloud still has them.
+    func restore(game sha1: String, kinds: Set<RecordKind> = Set(RecordKind.allCases), now: Date = Date()) async throws {
         let run = try await Run(engine: self, now: now)
         defer { run.finish() }
-        try await run.restore(game: sha1)
+        try await run.restore(game: sha1, kinds: kinds)
         try await run.settleMarker()
     }
 
@@ -671,10 +682,10 @@ private final class Run {
         return records.sorted { ($0.metadata["title"] ?? "") < ($1.metadata["title"] ?? "") }
     }
 
-    func restore(game sha1: String) async throws {
+    func restore(game sha1: String, kinds: Set<RecordKind>) async throws {
         for (path, file) in listing.sorted(by: { $0.key < $1.key }) where path.hasPrefix("Records/") && path.hasSuffix(".json") {
             let name = String(path.dropFirst("Records/".count).dropLast(".json".count))
-            guard let key = RecordKey(name), key.gameID == sha1,
+            guard let key = RecordKey(name), key.gameID == sha1, kinds.contains(key.kind),
                   let record = try await record(at: file, for: key), record.deletedAt != nil, !record.files.isEmpty else { continue }
             guard record.files.values.allSatisfy({ listing[$0.blob] != nil }) else { continue }
             let file = listing[path]

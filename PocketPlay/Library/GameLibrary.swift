@@ -254,6 +254,52 @@ final class GameLibrary: ObservableObject {
         remove(game)
     }
 
+    /// Whether the game has a battery save here (a blank one doesn't count).
+    func hasSave(_ game: Game) -> Bool {
+        let url = saveURL(for: game)
+        return FileManager.default.fileExists(atPath: url.path) && !FileHash.isBlank(url)
+    }
+
+    /// Its save states' slots here.
+    func stateSlots(_ game: Game) -> [Int] {
+        let folder = statesFolderURL(for: game)
+        return (0...8).filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent("slot-\($0).ss").path) }
+    }
+
+    /// Deletes a game's battery save (a copy goes to Sync Backups first). With
+    /// sync, it's deleted on every device, and can be restored for 30 days.
+    func deleteSave(of game: Game) {
+        let fm = FileManager.default
+        let url = saveURL(for: game)
+        guard fm.fileExists(atPath: url.path) else { return }
+        let backup = deletedBackupFolder(for: game)
+        try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
+        try? fm.copyItem(at: url, to: unusedURL(in: backup, named: baseName(game) + ".sav"))
+        if DeletePolicy.deletesEverywhere, let sha1 = game.sha1 { deletions.add([.save(sha1)]) }
+        try? fm.removeItem(at: url)
+        refreshFilesFolder()
+    }
+
+    /// Deletes all of a game's save states, as `deleteSave` does its save.
+    func deleteStates(of game: Game) {
+        let fm = FileManager.default
+        let folder = statesFolderURL(for: game)
+        let slots = stateSlots(game)
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path), !names.isEmpty else { return }
+        let backup = deletedBackupFolder(for: game).appendingPathComponent("States", isDirectory: true)
+        try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
+        for name in names { try? fm.copyItem(at: folder.appendingPathComponent(name), to: unusedURL(in: backup, named: name)) }
+        if DeletePolicy.deletesEverywhere, let sha1 = game.sha1 { deletions.add(slots.map { .state(sha1, slot: $0) }) }
+        for name in names { try? fm.removeItem(at: folder.appendingPathComponent(name)) }
+        refreshFilesFolder()
+    }
+
+    private func deletedBackupFolder(for game: Game) -> URL {
+        backupsFolder
+            .appendingPathComponent(SyncEngine.stampFormatter.string(from: Date()) + " Deleted", isDirectory: true)
+            .appendingPathComponent(Self.safeName(game.title), isDirectory: true)
+    }
+
     /// Takes a game off this device: save and states to Sync Backups, then its files.
     func remove(_ game: Game) {
         let fm = FileManager.default
