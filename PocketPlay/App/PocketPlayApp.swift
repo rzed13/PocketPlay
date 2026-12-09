@@ -25,8 +25,13 @@ struct PocketPlayApp: App {
                 .environmentObject(running)
                 .environmentObject(sync)
                 // Games opened from the Files app or shared from other apps.
-                .onOpenURL { url in if url.isFileURL { library.importFiles([url]) } }
+                .onOpenURL { url in
+                    if url.isFileURL { library.importFiles([url]) }
+                    // The home-screen widget: pocketplay://play/<game>.
+                    if let id = WidgetShelf.gameID(in: url) { ShortcutLaunch.shared.pending = id }
+                }
                 .task {
+                    library.refreshWidget()
                     // Keep the DS online servers' addresses current (at most once a day).
                     if library.games.contains(where: { $0.platform == .nds }) { await DSOnline.refreshList() }
                 }

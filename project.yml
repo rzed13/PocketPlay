@@ -35,6 +35,8 @@ targets:
       - path: PocketPlay/Resources/BootROMs
         type: folder
         buildPhase: resources
+      # Built into the widget too.
+      - path: Shared
       - path: EmuCore
         # EmuCore/snes, EmuCore/nds and EmuCore/n3ds are built into Vendor/bsnes.xcframework,
         # Vendor/melonDS.xcframework and Vendor/Azahar.xcframework by scripts/build-bsnes.sh,
@@ -47,6 +49,8 @@ targets:
                    "Bcj2.c", "Ppmd7.c", "Ppmd7Dec.c", "7zFile.c", "7zStream.c"]
         compilerFlags: ["-D_7ZIP_PPMD_SUPPPORT", "-w"]
     dependencies:
+      # The Continue Playing home-screen widget.
+      - target: PocketPlayWidget
       - framework: Vendor/mGBA.xcframework
         embed: false
       - framework: Vendor/SameBoy.xcframework
@@ -67,6 +71,7 @@ targets:
       - sdk: libc++.tbd
       - sdk: GameController.framework
       - sdk: AVFoundation.framework
+      - sdk: WidgetKit.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app
@@ -90,6 +95,26 @@ targets:
       testTargets:
         - PocketPlayTests
 
+  # Continue Playing: reads the recent games the app writes to the App Group.
+  PocketPlayWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PocketPlayWidget
+      - path: Shared
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app.widget
+        INFOPLIST_FILE: PocketPlayWidget/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: PocketPlayWidget/PocketPlayWidget.entitlements
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+
   # Layout regression checks: xcodebuild test -scheme PocketPlay -destination 'platform=iOS Simulator,name=iPhone Duo'
   # The multi-simulator sync check's UI steps (driven by a script; not part of the PocketPlay scheme).
   PocketPlayE2E:
@@ -111,6 +136,8 @@ targets:
     sources:
       - path: PocketPlayTests
         excludes: ["Fixtures/**"]
+      # The widget's views, to draw them in a test.
+      - path: PocketPlayWidget/PocketPlayWidget.swift
       # The 3DS test program (built from Fixtures/3ds/smoke.c by make-smoke.py).
       - path: "PocketPlayTests/Fixtures/3ds/PocketPlay Smoke.3dsx"
         buildPhase: resources
@@ -120,6 +147,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app.tests
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) POCKETPLAY_TESTS"
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/EmuCore/include
         HEADER_SEARCH_PATHS: $(SRCROOT)/EmuCore/include
 
