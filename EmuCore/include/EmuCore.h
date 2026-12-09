@@ -90,6 +90,9 @@ void emu_set_3ds_options(const char *user_dir);
 /// 3DS: how many times the console's resolution games are drawn at (1-3), used by
 /// games opened after this call. Higher is sharper and costs GPU time.
 void emu_set_3ds_resolution(unsigned factor);
+
+/// Tests a 3DS save's file steps and PocketPlay's packing in `user_dir` (see n3ds_self_test_saves).
+bool emu_3ds_self_test_saves(const char *user_dir, char *report, size_t report_len);
 /// The 3DS circle pad, -1...1 on each axis (up is positive y). Other systems ignore it.
 void emu_set_analog(EmuCore *core, float x, float y);
 void emu_touch(EmuCore *core, int x, int y);
