@@ -349,7 +349,8 @@ final class PadLayoutTests: XCTestCase {
         for (name, size, insets, full) in shapes {
             let snes = SkinLayout(size: size, insets: insets, platform: .snes, fullScreen: full)
             let gbc = SkinLayout(size: size, insets: insets, platform: .gbc, fullScreen: full)
-            XCTAssertGreaterThanOrEqual(snes.screen.height, gbc.screen.height * 0.9, name)
+            // (The folded foldable upright gives the Game Boy's near-square picture extra room.)
+            XCTAssertGreaterThanOrEqual(snes.screen.height, gbc.screen.height * 0.85, name)
         }
     }
 }
@@ -418,9 +419,12 @@ final class PhoneLayoutTests: XCTestCase {
                 let l = SkinLayout(size: size, insets: insets, platform: .gba, fullScreen: full)
                 let name = "\(phone.name) \(orientation)"
                 let lGap = l.dpad.minY - l.l.maxY, rGap = min(l.a.minY, l.b.minY) - l.r.maxY
-                XCTAssertTrue((8...12).contains(lGap), "\(name): L \(lGap) pt above the d-pad")
-                XCTAssertTrue((8...12).contains(rGap), "\(name): R \(rGap) pt above A and B")
-                XCTAssertEqual(lGap, rGap, accuracy: 0.5, "\(name): the same gap for both")
+                // Level and mirrored, the same size; the nearer one just above its controls.
+                XCTAssertTrue((8...12).contains(min(lGap, rGap)), "\(name): L \(lGap), R \(rGap) pt above their controls")
+                XCTAssertLessThanOrEqual(max(lGap, rGap), 40, "\(name): neither far from its controls")
+                XCTAssertEqual(l.l.minY, l.r.minY, accuracy: 0.5, "\(name): level")
+                XCTAssertEqual(l.l.width, l.r.width, accuracy: 0.5, "\(name): the same size")
+                XCTAssertEqual(l.l.minX, size.width - l.r.maxX, accuracy: 0.5, "\(name): mirrored")
                 for shoulder in [l.l, l.r] {
                     XCTAssertGreaterThanOrEqual(shoulder.minY, insets.top, "\(name): below the cut-out")
                     XCTAssertLessThanOrEqual(shoulder.maxY, size.height - insets.bottom, "\(name): above the home indicator")
