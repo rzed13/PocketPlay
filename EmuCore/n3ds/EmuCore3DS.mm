@@ -35,6 +35,8 @@
 #include "core/core.h"
 #include "core/file_sys/archive_extsavedata.h"
 #include "core/file_sys/archive_source_sd_savedata.h"
+#include "core/file_sys/directory_backend.h"
+#include "core/file_sys/file_backend.h"
 #include "core/frontend/applets/default_applets.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -219,7 +221,9 @@ void collect(const std::string &root, const std::string &relative, std::vector<s
     for (NSString *item in walk) {
         BOOL isDir = NO;
         [NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:item] isDirectory:&isDir];
-        if (!isDir) out.push_back(relative + item.UTF8String);
+        // A folder is kept as its name with a closing "/" (and no bytes): a game can make an
+        // empty folder and expect to find it again.
+        out.push_back(relative + item.UTF8String + (isDir ? "/" : ""));
     }
 }
 
@@ -236,8 +240,11 @@ bool packSave(const std::vector<std::string> &folders, const std::string &path) 
         if (!out) return false;
         out.write(kSaveMagic, sizeof kSaveMagic);
         for (const auto &file : files) {
-            std::ifstream in(root + file, std::ios::binary);
-            std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::vector<char> bytes;
+            if (file.back() != '/') {
+                std::ifstream in(root + file, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
             const uint32_t nameLength = uint32_t(file.size());
             const uint64_t size = bytes.size();
             out.write(reinterpret_cast<const char *>(&nameLength), 4);
@@ -276,6 +283,10 @@ bool unpackSave(const std::vector<std::string> &folders, const std::string &path
         std::vector<char> bytes(size);
         if (!in.read(bytes.data(), std::streamsize(size))) return false;
         const std::string target = root + name;
+        if (name.back() == '/') {
+            if (!FileUtil::CreateFullPath(target)) return false;
+            continue;
+        }
         FileUtil::CreateFullPath(target);
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         out.write(bytes.data(), std::streamsize(size));
@@ -283,6 +294,8 @@ bool unpackSave(const std::vector<std::string> &folders, const std::string &path
     }
     return true;
 }
+
+bool setUpOnce();
 
 /// Runs a game's save through the steps a game takes (format, create, write, flush, close,
 /// folders), then through PocketPlay's packing into one file and back, against the real

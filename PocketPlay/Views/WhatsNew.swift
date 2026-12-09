@@ -43,10 +43,23 @@ enum WhatsNewTracker {
     static let lastVersionKey = "whatsNew.lastVersion"
 
     /// Called on reaching the library: the notes to show now, recording this version as seen.
-    static func pending(_ store: UserDefaults = .standard, current: String = ReleaseNotes.currentVersion) -> [ReleaseNotes] {
+    static func pending(_ store: UserDefaults = .standard, current: String = ReleaseNotes.currentVersion,
+                        installedBefore: Bool = installedBeforeThisLaunch) -> [ReleaseNotes] {
         let last = store.string(forKey: lastVersionKey)
         store.set(current, forKey: lastVersionKey)
+        // Versions before 0.6.2 didn't note themselves: an older install shows this version's notes.
+        if last == nil && installedBefore {
+            return ReleaseNotes.all.filter { $0.version == current }
+        }
         return ReleaseNotes.toShow(after: last, current: current)
+    }
+
+    /// Whether the library was made well before now (an update), not on this first launch.
+    static var installedBeforeThisLaunch: Bool {
+        let library = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("library.json")
+        guard let made = (try? library.resourceValues(forKeys: [.creationDateKey]))?.creationDate else { return false }
+        return made < Date().addingTimeInterval(-600)
     }
 }
 

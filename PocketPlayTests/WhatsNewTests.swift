@@ -19,9 +19,13 @@ final class WhatsNewTests: XCTestCase {
     func testTrackerRecordsTheVersion() {
         let store = UserDefaults(suiteName: "WhatsNewTests")!
         store.removePersistentDomain(forName: "WhatsNewTests")
-        XCTAssertTrue(WhatsNewTracker.pending(store, current: "0.5.0").isEmpty, "first run shows nothing")
+        XCTAssertTrue(WhatsNewTracker.pending(store, current: "0.5.0", installedBefore: false).isEmpty, "a fresh install shows nothing")
         XCTAssertEqual(store.string(forKey: WhatsNewTracker.lastVersionKey), "0.5.0")
-        XCTAssertTrue(WhatsNewTracker.pending(store, current: "0.5.0").isEmpty, "only once")
+        XCTAssertTrue(WhatsNewTracker.pending(store, current: "0.5.0", installedBefore: true).isEmpty, "only once")
+        store.removePersistentDomain(forName: "WhatsNewTests")
+        let current = ReleaseNotes.currentVersion
+        XCTAssertEqual(WhatsNewTracker.pending(store, current: current, installedBefore: true).map(\.version), [current],
+                       "an update from a version that didn't note itself shows this version")
     }
 
     func testEveryVersionHasNotes() {
