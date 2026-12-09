@@ -24,7 +24,7 @@ extern "C" {
 /// frame's transfers stay together, which is how games send their packets.
 typedef struct EmuNetLink EmuNetLink;
 
-enum { EMU_NET_LINK_MAX_PACKET = 1400 };
+#define EMU_NET_LINK_MAX_PACKET 1400
 
 /// `player` 0 is the parent (the phone that hosted), 1 the other. NULL if the
 /// core isn't a GBA game on mGBA. The core must outlive the link.
