@@ -104,6 +104,9 @@ struct Game: Identifiable, Codable, Hashable {
     var romFileName: String
     var dateAdded: Date
     var lastPlayed: Date?
+    /// CRC-32 of the game file, 8 lowercase hex digits: tells save sync which
+    /// game a cloud record was made with. Worked out after import; nil until then.
+    var romChecksum: String? = nil
 }
 
 extension UTType {

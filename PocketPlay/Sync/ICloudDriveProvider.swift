@@ -21,6 +21,30 @@ final class ICloudDriveProvider: SaveSyncProvider {
         FileManager.default.url(forUbiquityContainerIdentifier: containerIdentifier)
     }
 
+    private static let accountsKey = "iCloud.accounts"
+
+    /// A short name for the iCloud account signed in now, the same every launch,
+    /// or nil when there's none. Apple's identity token can only be compared,
+    /// so the tokens seen are kept (archived) with the name given to each.
+    static func accountKey(defaults: UserDefaults = .standard) -> String? {
+        guard let token = FileManager.default.ubiquityIdentityToken as? NSObject else { return nil }
+        var known = defaults.dictionary(forKey: accountsKey) as? [String: Data] ?? [:]
+        for (key, data) in known.sorted(by: { $0.key < $1.key }) {
+            guard let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else { continue }
+            unarchiver.requiresSecureCoding = false
+            if let seen = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? NSObject, seen.isEqual(token) {
+                return key
+            }
+        }
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.encode(token, forKey: NSKeyedArchiveRootObjectKey)
+        archiver.finishEncoding()
+        let key = SyncStateFiles.accountKey(archiver.encodedData.base64EncodedString())
+        known[key] = archiver.encodedData
+        defaults.set(known, forKey: accountsKey)
+        return key
+    }
+
     private func folder() throws -> URL {
         guard let container = Self.containerURL() else { throw SyncError.unavailable("iCloud Drive isn't available.") }
         let folder = container.appendingPathComponent("Documents/Saves", isDirectory: true)
@@ -54,6 +78,18 @@ final class ICloudDriveProvider: SaveSyncProvider {
             try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
         }
         return Self.remoteSave(at: destination, path: path)
+    }
+
+    func remoteFile(at path: String) async throws -> RemoteSave? {
+        let url = try folder().appendingPathComponent(path)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) { return Self.remoteSave(at: url, path: path) }
+        // Only a ".X.icloud" stand-in: it's in iCloud but not on this device yet.
+        // A coordinated read (download) waits for it.
+        let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
+        guard fm.fileExists(atPath: placeholder.path) else { return nil }
+        try? fm.startDownloadingUbiquitousItem(at: url)
+        return RemoteSave(name: path, modified: .distantPast, id: url.path, revision: "pending", size: nil)
     }
 
     private static func relativePath(of url: URL, in folder: URL) -> String {

@@ -32,19 +32,24 @@ struct LibraryCatalog: SyncCatalog {
     let savesFolder: URL
     /// Each game's states folder, by game folder name.
     let stateFolders: [String: URL]
+    /// Each game file's CRC-32, by game folder name, where it's known.
+    let checksums: [String: String]
 
-    init(savesFolder: URL, stateFolders: [String: URL]) {
+    init(savesFolder: URL, stateFolders: [String: URL], checksums: [String: String] = [:]) {
         self.savesFolder = savesFolder
         self.stateFolders = stateFolders
+        self.checksums = checksums
     }
 
     @MainActor
     init(library: GameLibrary) {
-        var folders: [String: URL] = [:]
+        var folders: [String: URL] = [:], checksums: [String: String] = [:]
         for game in library.games {
-            folders[Self.gameFolder(forSave: library.saveURL(for: game))] = library.statesFolder(for: game)
+            let folder = Self.gameFolder(forSave: library.saveURL(for: game))
+            folders[folder] = library.statesFolder(for: game)
+            checksums[folder] = game.romChecksum
         }
-        self.init(savesFolder: library.savesFolder, stateFolders: folders)
+        self.init(savesFolder: library.savesFolder, stateFolders: folders, checksums: checksums)
     }
 
     static let syncedSlots = 0...8
@@ -98,4 +103,6 @@ struct LibraryCatalog: SyncCatalog {
     }
 
     func isInUse(_ game: String) -> Bool { OpenGames.shared.contains(game) }
+
+    func romChecksum(of game: String) -> String? { checksums[game] }
 }

@@ -86,6 +86,12 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         guard let refresh = tokens["refresh_token"] as? String else { throw SyncError.server("Google didn't return a refresh token.") }
         Self.refreshToken = refresh
         store(tokens)
+        UserDefaults.standard.removeObject(forKey: Self.emailKey)
+        await fetchAccountEmail()
+    }
+
+    /// Looks up which account is signed in: sync remembers each account's saves separately.
+    func fetchAccountEmail() async {
         if let about = try? await json(request(path: "drive/v3/about?fields=user(emailAddress)")),
            let user = about["user"] as? [String: Any], let email = user["emailAddress"] as? String {
             UserDefaults.standard.set(email, forKey: Self.emailKey)
@@ -173,11 +179,32 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
 
     private static let folderType = "application/vnd.google-apps.folder"
 
+    func remoteFile(at path: String) async throws -> RemoteSave? {
+        guard let parent = try await folder(at: (path as NSString).deletingLastPathComponent, create: false) else {
+            return nil
+        }
+        let name = (path as NSString).lastPathComponent
+        let query = "'\(parent)' in parents and name='\(Self.quoted(name))' and trashed=false"
+        let found = try await json(request(path: "drive/v3/files?fields=files(\(Self.fileFields))&q=" + Self.escape(query)))
+        // If Drive holds duplicates, the newest one counts, as in a listing.
+        return (found["files"] as? [[String: Any]] ?? [])
+            .compactMap { Self.remoteSave(from: $0, path: path) }
+            .max { $0.modified < $1.modified }
+    }
+
     /// The Drive ID of a folder inside "PocketPlay Saves", creating it (and its parents) if needed.
     private func folder(at path: String) async throws -> String {
+        try await folder(at: path, create: true)!
+    }
+
+    /// The Drive ID of a folder inside "PocketPlay Saves"; if it doesn't exist,
+    /// creates it (and its parents) or returns nil.
+    private func folder(at path: String, create: Bool) async throws -> String? {
         if path.isEmpty { return try await folderIdentifier() }
         if let id = folderIDs[path] { return id }
-        let parent = try await folder(at: (path as NSString).deletingLastPathComponent)
+        guard let parent = try await folder(at: (path as NSString).deletingLastPathComponent, create: create) else {
+            return nil
+        }
         let name = (path as NSString).lastPathComponent
         let query = "'\(parent)' in parents and name='\(Self.quoted(name))' and mimeType='\(Self.folderType)' and trashed=false"
         let found = try await json(request(path: "drive/v3/files?fields=files(id)&q=" + Self.escape(query)))
@@ -185,6 +212,7 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
             folderIDs[path] = id
             return id
         }
+        guard create else { return nil }
         let body = try JSONSerialization.data(withJSONObject: ["name": name, "mimeType": Self.folderType, "parents": [parent]])
         let created = try await json(request(path: "drive/v3/files?fields=id", method: "POST", body: body,
                                              contentType: "application/json"))
