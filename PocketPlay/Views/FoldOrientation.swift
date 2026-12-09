@@ -61,11 +61,40 @@ enum FoldOrientation {
         guard now != lastPosture else { return }
         if holdsUpright(arriving: now, from: lastPosture, device: UIDevice.current.orientation) {
             holdUpright = true
-            update(scene)
         } else if holdUpright, now != .open {
             holdUpright = false
-            update(scene)
         }
+        // Every fold or unfold: ask iOS again what's allowed, so nothing from the other screen lingers.
+        update(scene)
+    }
+
+    /// The open screen can refuse to turn (it runs in a windowing mode that ignores orientation
+    /// locks), leaving the game sideways although the phone is upright. Then the game turns its
+    /// own picture and controls upright: the degrees to turn it by, 0 when iOS got it right.
+    /// Only on the open foldable; never on other phones.
+    static func counterTurn(posture: Posture, interface: UIInterfaceOrientation, device: UIDeviceOrientation,
+                            holding: Bool) -> Double {
+        guard posture == .open, interface.isLandscape else { return 0 }
+        let upright = device == .portrait || (holding && !device.isLandscape && device != .portraitUpsideDown)
+        guard upright else { return 0 }
+        // Interface landscape right (home edge on the right): the phone was turned clockwise
+        // back to upright, so the game turns counter-clockwise; and the other way about.
+        return interface == .landscapeRight ? -90 : 90
+    }
+
+    static func counterTurn(scene: UIWindowScene?) -> Double {
+        guard let scene else { return 0 }
+        let geometry = scene.effectiveGeometry
+        return counterTurn(posture: posture(screen: scene.coordinateSpace.bounds.size),
+                           interface: geometry.interfaceOrientation,
+                           device: UIDevice.current.orientation, holding: holdUpright)
+    }
+
+    /// A safe area seen from inside content turned by `degrees` (±90).
+    static func turned(_ insets: UIEdgeInsets, by degrees: Double) -> UIEdgeInsets {
+        if degrees < 0 { return UIEdgeInsets(top: insets.left, left: insets.bottom, bottom: insets.right, right: insets.top) }
+        if degrees > 0 { return UIEdgeInsets(top: insets.right, left: insets.top, bottom: insets.left, right: insets.bottom) }
+        return insets
     }
 
     private static func startObserving() {
@@ -86,9 +115,8 @@ enum FoldOrientation {
         let scenes = scene.map { [$0] } ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {
             for window in scene.windows { window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
-            if holdUpright {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
-            }
+            // Holding upright asks for portrait; otherwise every way up is allowed again.
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: holdUpright ? .portrait : .allButUpsideDown)) { _ in }
         }
     }
 }
@@ -125,7 +153,7 @@ enum FoldDiagnostics {
             "screen \(Int(size.width))×\(Int(size.height))  posture \(posture)",
             "interface \(scene.map { name($0.effectiveGeometry.interfaceOrientation) } ?? "?")  device \(name(UIDevice.current.orientation))",
             "insets t\(Int(insets.top)) l\(Int(insets.left)) b\(Int(insets.bottom)) r\(Int(insets.right))",
-            "hold upright \(FoldOrientation.holdUpright)",
+            "hold upright \(FoldOrientation.holdUpright)  turned \(Int(FoldOrientation.counterTurn(scene: scene)))°",
         ]
         if posture == .closed { lines.append("case hinge \(ClosedLidLayout.hingeEdge(size: size, insets: insets))") }
         return lines.joined(separator: "\n")

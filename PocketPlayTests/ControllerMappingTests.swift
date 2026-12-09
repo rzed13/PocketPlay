@@ -196,7 +196,7 @@ final class ControllerOnlyLayoutTests: XCTestCase {
                 XCTAssertEqual(l.lowerScreen.width / l.lowerScreen.height, 4.0 / 3.0, accuracy: 0.01)
                 XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(l.screen), "\(name) \(platform): in the safe area")
                 if size.width > size.height {
-                    XCTAssertGreaterThan(l.lowerScreen.minX, l.upperScreen.maxX, "\(name): side by side")
+                    XCTAssertGreaterThan(l.upperScreen.minX, l.lowerScreen.maxX, "\(name): side by side, touch screen left")
                     XCTAssertEqual(l.lowerScreen.height, l.upperScreen.height, accuracy: 0.5)
                 } else {
                     XCTAssertGreaterThan(l.lowerScreen.minY, l.upperScreen.maxY, "\(name): stacked")

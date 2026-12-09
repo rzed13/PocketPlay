@@ -14,7 +14,7 @@ final class DisplayE2E: XCTestCase {
     func testDisplaySettings() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
+        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
         app.launch()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Charlie")).firstMatch.waitForExistence(timeout: 20))
         app.buttons["Settings"].firstMatch.tap()

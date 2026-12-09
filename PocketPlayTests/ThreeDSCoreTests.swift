@@ -178,7 +178,9 @@ final class ThreeDSLayoutTests: XCTestCase {
     func testScreensAreLargeAndControlsStayOffThemAndEachOther() {
         for (name, size, insets, full) in shapes where full {
             let l = SkinLayout(size: size, insets: insets, platform: .n3ds, fullScreen: full)
-            XCTAssertEqual(l.screen.width / l.screen.height, 5.0 / 6.0, accuracy: 0.01, name)
+            // Wide phones: side by side (FullScreenFillTests); the foldable: stacked.
+            if size.height / size.width < 0.6 { XCTAssertEqual(l.screenParts.count, 2, name) }
+            else { XCTAssertEqual(l.screen.width / l.screen.height, 5.0 / 6.0, accuracy: 0.01, name) }
             XCTAssertTrue(l.bounds.contains(l.screen.insetBy(dx: 0.5, dy: 0.5)), "\(name): screen off the display")
             XCTAssertFalse(l.circlePad.isEmpty, "\(name): no circle pad")
             let named: [(String, CGRect)] = [("circle pad", l.circlePad), ("dpad", l.dpad), ("a", l.a), ("b", l.b),

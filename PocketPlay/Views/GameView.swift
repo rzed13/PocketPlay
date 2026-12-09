@@ -19,9 +19,9 @@ struct GameView: View {
     @State private var states: SaveStateStore?
     /// Chosen in Settings › Skins; changes show straight away, even on a paused game.
     @AppStorage(FullScreenSetting.key) private var fullScreenLandscape = false
-    @AppStorage(StretchSetting.key) private var stretchToFill = false
     @AppStorage(FoldDiagnostics.key) private var foldDiagnostics = false
-    @AppStorage(DSScreensSetting.key) private var dsScreens = DSScreensSetting.stacked.rawValue
+    /// The open foldable left the game sideways while the phone is upright: turn it ourselves.
+    @State private var uprightTurn: Double = 0
     @AppStorage(HideTouchControlsSetting.key) private var hideTouchControls = true
     @AppStorage(DuoLidSetting.key) private var pauseWhenDuoClosed = true
     /// With a controller in use, the small Menu key shows for a few seconds after a touch.
@@ -60,6 +60,18 @@ struct GameView: View {
     /// even if the file's extension was wrong.
     @State private var detectedPlatform: GamePlatform?
 
+    /// Once the screen has settled after a fold, unfold or turn (and again once any turn
+    /// animation is over), see whether iOS left the game sideways on an upright phone.
+    private func checkUprightTurn() {
+        for delay in [0.6, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                let turn = FoldOrientation.counterTurn(scene: scene)
+                if turn != uprightTurn { uprightTurn = turn }
+            }
+        }
+    }
+
     init(game: Game) {
         self.game = game
         // The controller mapper needs the session's input; it is re-pointed in `start()`.
@@ -71,23 +83,24 @@ struct GameView: View {
         GeometryReader { safe in
           GeometryReader { geo in
             let insets = safe.safeAreaInsets
+            let turn = uprightTurn
+            // The game's own size and safe area: the screen's, or across it when turned upright.
+            let size = turn == 0 ? geo.size : CGSize(width: geo.size.height, height: geo.size.width)
+            let edges = FoldOrientation.turned(UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                            bottom: insets.bottom, right: insets.trailing), by: turn)
             let platform = detectedPlatform ?? game.platform
-            let stretch = library.extras(for: game).settings.stretch ?? stretchToFill
-            let defaultLayout = SkinLayout(size: geo.size,
-                                           insets: UIEdgeInsets(top: insets.top, left: insets.leading,
-                                                                bottom: insets.bottom, right: insets.trailing),
+            let defaultLayout = SkinLayout(size: size,
+                                           insets: edges,
                                            platform: platform,
-                                           fullScreen: fullScreenLandscape, stretch: stretch,
-                                           dsScreens: DSScreensSetting(rawValue: dsScreens) ?? .stacked)
+                                           fullScreen: fullScreenLandscape)
             let editing = editingLayoutID == defaultLayout.layoutID ? editingLayout : nil
             // A controller in use (and not editing the touch layout): the game fills the display.
             let skinHidden = hideTouchControls && controllers.hasGamepad && editingLayoutID == nil
             let layout: SkinLayout = {
                 guard skinHidden else { return defaultLayout.applying(editing ?? savedLayout(platform, defaultLayout.layoutID)) }
-                var bare = SkinLayout.controllerOnly(size: geo.size,
-                                                     insets: UIEdgeInsets(top: insets.top, left: insets.leading,
-                                                                          bottom: insets.bottom, right: insets.trailing),
-                                                     platform: platform, stretch: stretch)
+                var bare = SkinLayout.controllerOnly(size: size,
+                                                     insets: edges,
+                                                     platform: platform)
                 bare.controlOpacity = menuKeyShown ? 1 : 0
                 return bare
             }()
@@ -95,8 +108,7 @@ struct GameView: View {
                 if let session {
                     // The game screen sits under the skin, which leaves a hole for it
                     // and may lay controls over its corners in landscape.
-                    ScreenView(session: session, platform: detectedPlatform ?? game.platform, parts: layout.screenParts,
-                               stretch: layout.stretched)
+                    ScreenView(session: session, platform: detectedPlatform ?? game.platform, parts: layout.screenParts)
                         .frame(width: layout.screen.width, height: layout.screen.height)
                         .offset(x: layout.screen.minX, y: layout.screen.minY)
                         .allowsHitTesting(false)
@@ -134,7 +146,7 @@ struct GameView: View {
                         PauseMenuView(title: game.title,
                                       accent: Color(SkinStyle(platform: detectedPlatform ?? game.platform,
                                                                         color: currentSkinColor).accent),
-                                      landscape: geo.size.width > geo.size.height,
+                                      landscape: size.width > size.height,
                                       session: session,
                                       canQuickLoad: quickRevision >= 0 && states?.latestQuickSaveSlot != nil,
                                       onQuickSave: quickSave,
@@ -151,30 +163,32 @@ struct GameView: View {
                                       onCheats: platform == .n3ds ? nil : { showingCheats = true },
                                       recording: recorder != nil,
                                       onRecord: toggleRecording)
-                            .frame(width: geo.size.width, height: geo.size.height)
+                            .frame(width: size.width, height: size.height)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                             .zIndex(1)
                     }
                 } else if let loadError {
                     Color.black
                     errorView(loadError)
-                        .frame(width: geo.size.width, height: geo.size.height)
+                        .frame(width: size.width, height: size.height)
                 } else {
                     Color.black
                     ProgressView().tint(.white)
-                        .frame(width: geo.size.width, height: geo.size.height)
+                        .frame(width: size.width, height: size.height)
                 }
                 if let toast {
                     Text(toast)
                         .padding(.horizontal, 16).padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .frame(width: geo.size.width)
-                        .offset(y: insets.top + 20)
+                        .frame(width: size.width)
+                        .offset(y: edges.top + 20)
                         .transition(.opacity)
                         .allowsHitTesting(false)
                         .zIndex(2)
                 }
             }
+            .frame(width: size.width, height: size.height)
+            .rotationEffect(.degrees(turn))
             .frame(width: geo.size.width, height: geo.size.height)
             .animation(.easeInOut(duration: 0.35), value: skinHidden)
             .onChange(of: skinHidden) { _ in menuKeyShown = false }
@@ -183,9 +197,16 @@ struct GameView: View {
                 if editingLayoutID != nil { endEditing(save: false, platform: platform, layoutID: "") }
             }
             // Fold, unfold or turn: re-judge the way up from the screen it lands on.
-            .onAppear { FoldOrientation.screenChanged(geo.size, scene: nil) }
+            .onAppear {
+                FoldOrientation.screenChanged(geo.size, scene: nil)
+                checkUprightTurn()
+            }
             .onChange(of: geo.size) { size in
                 FoldOrientation.screenChanged(size, scene: nil)
+                checkUprightTurn()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                checkUprightTurn()
             }
             .overlay(alignment: .center) {
                 if foldDiagnostics {

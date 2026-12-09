@@ -44,14 +44,11 @@ struct ScreenView: UIViewRepresentable {
     var platform: GamePlatform
     /// The DS skins show the two screens apart; empty shows the picture whole.
     var parts: [ScreenPart] = []
-    /// Stretch to Fill: the picture fills the view whatever its shape.
-    var stretch = false
 
     func makeUIView(context: Context) -> ScreenUIView {
         let view = ScreenUIView()
         view.platform = platform
         view.parts = parts
-        view.stretch = stretch
         view.followsTV = true
         // Each frame is drawn once: on the TV while one shows the game, otherwise here.
         session.onFrame = { [weak view] frame in
@@ -64,7 +61,6 @@ struct ScreenView: UIViewRepresentable {
     func updateUIView(_ uiView: ScreenUIView, context: Context) {
         uiView.platform = platform
         uiView.parts = parts
-        uiView.stretch = stretch
         TVOutput.shared.beginGame(platform: platform)
     }
 
@@ -109,9 +105,6 @@ final class ScreenUIView: UIView {
     /// Pieces of the picture drawn apart (the DS's two screens); empty draws it whole.
     var parts: [ScreenPart] = [] {
         didSet { if parts != oldValue { setNeedsLayout() } }
-    }
-    var stretch = false {
-        didSet { if stretch != oldValue { setNeedsLayout() } }
     }
     /// The fallback's pieces, when `parts` is set.
     private var partLayers: [CALayer] = []
@@ -215,7 +208,7 @@ final class ScreenUIView: UIView {
         // Settings › Display › Screen Position places it; a touch screen keeps filling its window.
         let fit = platform.hasTouchScreen ? ScreenFit() : ScreenFit.current()
         lastFit = fit
-        let rect = stretch ? bounds : fit.frame(for: shown, in: bounds)
+        let rect = fit.frame(for: shown, in: bounds)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         metalLayer.frame = rect
