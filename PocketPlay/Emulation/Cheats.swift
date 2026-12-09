@@ -71,6 +71,9 @@ enum CheatParser {
 
     /// The code's lines, upper-cased and spaced the usual way, or why it can't be read.
     static func normalize(_ code: String, format: CheatFormat, platform: GamePlatform) -> Result<[String], Problem> {
+        // The keyboard's smart punctuation turns "-" into a dash.
+        let code = code.replacingOccurrences(of: "\u{2013}", with: "-").replacingOccurrences(of: "\u{2014}", with: "-")
+            .replacingOccurrences(of: "\u{2212}", with: "-")
         let lines = code.uppercased().split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard !lines.isEmpty else { return .failure(.empty) }

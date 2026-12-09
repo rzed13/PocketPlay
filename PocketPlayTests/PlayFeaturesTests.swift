@@ -28,6 +28,7 @@ final class PlayFeaturesTests: XCTestCase {
         XCTAssertEqual(normalized("01ff01a0", .gameShark, .gb), ["01FF01A0"])
         XCTAssertEqual(normalized("7715df\n00A-17B-C49", .gameGenie, .gbc), ["771-5DF", "00A-17B-C49"])
         XCTAssertNil(normalized("01FF01", .gameShark, .gb))
+        XCTAssertEqual(normalized("771\u{2013}5DF", .gameGenie, .gb), ["771-5DF"], "a smart-punctuation dash")
         XCTAssertNil(normalized("hello", .gameGenie, .gb))
         XCTAssertNil(normalized("  \n", .gameShark, .gb))
     }
