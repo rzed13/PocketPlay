@@ -211,8 +211,9 @@ private final class Run {
             keys.formUnion(store.agreed.keys.filter { $0.kind == kind })
             for key in keys.sorted() {
                 if let only, !only.contains(key.gameID) { continue }
-                // Saves and states belong to a game: they sync only where the game is.
-                if kind != .game && games[key.gameID] == nil { continue }
+                // Saves and states belong to a game: they sync only where the game is
+                // (or where it was just deleted, to delete them everywhere).
+                if kind != .game && games[key.gameID] == nil && pending[key] == nil { continue }
                 do {
                     try await sync(key, local: locals[key], deletedAt: pending[key])
                 } catch {

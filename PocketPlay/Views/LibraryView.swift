@@ -18,6 +18,9 @@ struct LibraryView: View {
     @State private var choosingCopy: Game?
     /// Choosing a copy didn't work: why, and the game, to play anyway or not.
     @State private var choiceFailed: (game: Game, message: String)?
+    /// Dropped saves the player put off choosing for until next launch.
+    @State private var postponedImports: Set<String> = []
+    private var nextImport: SaveImport? { library.pendingSaveImports.first { !postponedImports.contains($0.id) } }
     /// The cloud couldn't be checked before a game started: why, and the game.
     @State private var prepareWarning: (game: Game, message: String)?
     @State private var renaming: Game?
@@ -149,12 +152,13 @@ struct LibraryView: View {
             } message: { warning in
                 Text(warning.message)
             }
-            .confirmationDialog(library.pendingSaveImports.first.map { "Use the save you added for \($0.title)?" } ?? "",
-                                isPresented: Binding(get: { !library.pendingSaveImports.isEmpty && playing == nil },
+            .confirmationDialog(nextImport.map { "Use the save you added for \($0.title)?" } ?? "",
+                                isPresented: Binding(get: { nextImport != nil && playing == nil },
                                                      set: { _ in }),
-                                titleVisibility: .visible, presenting: library.pendingSaveImports.first) { pending in
+                                titleVisibility: .visible, presenting: nextImport) { pending in
                 Button("Use \(pending.droppedName)") { library.resolveImport(pending, useImported: true) }
                 Button("Keep the Current Save") { library.resolveImport(pending, useImported: false) }
+                Button("Decide Later", role: .cancel) { postponedImports.insert(pending.id) }
             } message: { pending in
                 Text("\(pending.droppedName) was added in the Files app, and \(pending.title) already has a different save. The one you don't use is kept in Saves > Sync Backups.")
             }

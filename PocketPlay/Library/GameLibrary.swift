@@ -270,7 +270,7 @@ final class GameLibrary: ObservableObject {
     private func watchStateDeletes() {
         let store = storeStates.standardizedFileURL.path
         let deletions = self.deletions
-        SaveStateStore.didDelete = { folder, slot in
+        SaveStateStore.deleteObservers.append { folder, slot in
             guard DeletePolicy.deletesEverywhere,
                   folder.deletingLastPathComponent().standardizedFileURL.path == store else { return }
             deletions.add([.state(folder.lastPathComponent, slot: slot)])

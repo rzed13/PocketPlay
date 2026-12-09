@@ -84,13 +84,14 @@ final class SaveStateStore {
     }
 
     /// Told when the player deletes a state, so sync deletes it on other devices too.
-    static var didDelete: ((_ folder: URL, _ slot: Int) -> Void)?
+    /// Each library checks whether the folder is one of its own.
+    static var deleteObservers: [(_ folder: URL, _ slot: Int) -> Void] = []
 
     func delete(_ slot: Int) {
         try? FileManager.default.removeItem(at: stateURL(slot))
         try? FileManager.default.removeItem(at: thumbnailURL(slot))
         try? FileManager.default.removeItem(at: infoURL(slot))
-        Self.didDelete?(folder, slot)
+        for observer in Self.deleteObservers { observer(folder, slot) }
     }
 
     // MARK: Quick save
