@@ -51,6 +51,8 @@ struct LibraryView: View {
     /// Link Cable: the GBA or Game Boy game whose player 2 is being chosen, then the pair playing.
     @State private var linkSource: Game?
     @State private var linking: LinkPair?
+    /// Link Cable › With a Nearby Phone: this phone's game.
+    @State private var nearbyGame: Game?
     @State private var showingSoundtracks = false
     /// Browsing with a game controller: the tile it has highlighted.
     @StateObject private var gamepad = LibraryGamepad()
@@ -89,7 +91,7 @@ struct LibraryView: View {
 
     /// Nothing covers the library, so a controller browses it.
     private var libraryInFront: Bool {
-        playing == nil && linking == nil && linkSource == nil && !showingSoundtracks && !showingSettings && showingInfo == nil && !showingImporter && renaming == nil
+        playing == nil && linking == nil && nearbyGame == nil && linkSource == nil && !showingSoundtracks && !showingSettings && showingInfo == nil && !showingImporter && renaming == nil
     }
 
     private func handle(_ command: LibraryCommand) {
@@ -355,7 +357,15 @@ struct LibraryView: View {
                     running.end {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { linking = LinkPair(first: first, second: second) }
                     }
+                } onNearby: {
+                    linkSource = nil
+                    running.end {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { nearbyGame = first }
+                    }
                 }
+            }
+            .fullScreenCover(item: $nearbyGame) { game in
+                NearbyLinkView(game: game).environmentObject(library)
             }
             .fullScreenCover(item: $linking) { pair in
                 LinkPlayView(pair: pair).environmentObject(library)

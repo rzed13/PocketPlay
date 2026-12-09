@@ -24,7 +24,13 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DS online play reaches the server you choose in Online Multiplayer. If you enter a server on your own network, PocketPlay needs to reach it there.</string>
+	<string>The link cable finds nearby phones running PocketPlay so two games can trade and battle. DS online play reaches the server you choose in Online Multiplayer, which may be on your own network.</string>
+	<!-- The two-phone link cable (MultipeerConnectivity, service type pp-link). -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_pp-link._tcp</string>
+		<string>_pp-link._udp</string>
+	</array>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>PocketPlay saves game screenshots to your photo library.</string>
 	<!-- Google sign-in returns to the app through its reversed client ID. -->

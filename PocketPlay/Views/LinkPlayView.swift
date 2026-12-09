@@ -9,11 +9,23 @@ struct LinkCablePicker: View {
     let first: Game
     let games: [Game]
     let onLink: (Game) -> Void
+    /// With a Nearby Phone: the other player is on another phone.
+    var onNearby: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationView {
             List {
+                if let onNearby {
+                    Section {
+                        Button(action: onNearby) {
+                            Label("With a Nearby Phone", systemImage: "antenna.radiowaves.left.and.right")
+                        }
+                        .accessibilityIdentifier("link.nearby")
+                    } footer: {
+                        Text("Link with a friend's phone, or your other one. Each plays its own game and keeps its own save.")
+                    }
+                }
                 Section {
                     ForEach(games) { game in
                         Button { onLink(game) } label: {
@@ -28,7 +40,7 @@ struct LinkCablePicker: View {
                         .accessibilityIdentifier("link.partner.\(game.title)")
                     }
                 } header: {
-                    Text("Player 2 plays")
+                    Text("On this phone, player 2 plays")
                 } footer: {
                     Text("Both games run on this device, joined by a link cable, for trading and battles. "
                          + "Tap the small screen to switch players. If both play \(first.title), "
