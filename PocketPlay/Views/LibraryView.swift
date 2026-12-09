@@ -51,6 +51,7 @@ struct LibraryView: View {
     /// Link Cable: the GBA game whose player 2 is being chosen, then the pair playing.
     @State private var linkSource: Game?
     @State private var linking: LinkPair?
+    @State private var showingSoundtracks = false
     /// Browsing with a game controller: the tile it has highlighted.
     @StateObject private var gamepad = LibraryGamepad()
     @State private var highlighted: UUID?
@@ -88,7 +89,7 @@ struct LibraryView: View {
 
     /// Nothing covers the library, so a controller browses it.
     private var libraryInFront: Bool {
-        playing == nil && linking == nil && linkSource == nil && !showingSettings && showingInfo == nil && !showingImporter && renaming == nil
+        playing == nil && linking == nil && linkSource == nil && !showingSoundtracks && !showingSettings && showingInfo == nil && !showingImporter && renaming == nil
     }
 
     private func handle(_ command: LibraryCommand) {
@@ -209,6 +210,10 @@ struct LibraryView: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button { showingSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
+                }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button { showingSoundtracks = true } label: { Image(systemName: "music.note") }
+                        .accessibilityLabel("Soundtracks")
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if !library.games.isEmpty {
@@ -338,6 +343,9 @@ struct LibraryView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
+            .sheet(isPresented: $showingSoundtracks) {
+                SoundtrackListView(documents: library.documents)
+            }
             .sheet(item: $linkSource) { first in
                 LinkCablePicker(first: first, games: library.games.filter { $0.platform == .gba }
                                     .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }) { second in
@@ -423,6 +431,8 @@ struct LibraryView: View {
     /// Plays a game, first asking which copy to keep if its saves are conflicted.
     /// The game's newest save is fetched first (so it never starts on an old or blank one).
     private func open(_ game: Game) {
+        // A game's sound and a soundtrack would play over each other.
+        SoundtrackPlayer.shared.stop()
         // A sync started on opening the app is still running: the game waits for
         // it ("Syncing save…"), so it starts from the newest save, not an older one.
         if running.current?.game.id != game.id, sync.shouldWaitForSync {

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AVFoundation
+import UIKit
 import os
 
 /// Plays the core's stereo int16 samples through AVAudioEngine.
@@ -23,6 +24,10 @@ final class AudioOutput {
     private var observers: [NSObjectProtocol] = []
 
     var isMuted = false
+    /// Keep playing with the app in the background (the soundtrack player).
+    /// The app may run in the background for that, so every other sound
+    /// stops when it leaves the screen, as before.
+    var playsInBackground = false
     /// This game's volume (its own settings), 0...1.
     var volume: Float = 1 { didSet { sourceNode?.volume = volume } }
 
@@ -91,6 +96,11 @@ final class AudioOutput {
                   let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
                   [.newDeviceAvailable, .oldDeviceUnavailable, .override].contains(reason) else { return }
             self?.outputChanged()
+        })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
+                                            queue: .main) { [weak self] _ in
+            guard let self, !self.playsInBackground else { return }
+            self.engine.pause()
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
                                             object: nil, queue: .main) { [weak self] _ in

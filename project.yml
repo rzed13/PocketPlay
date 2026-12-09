@@ -141,6 +141,12 @@ targets:
       # The 3DS test program (built from Fixtures/3ds/smoke.c by make-smoke.py).
       - path: "PocketPlayTests/Fixtures/3ds/PocketPlay Smoke.3dsx"
         buildPhase: resources
+      # The soundtrack player's test files (made by Fixtures/music/make-music.py).
+      - path: "PocketPlayTests/Fixtures/music/Test Tones.gbs"
+        buildPhase: resources
+      - path: "PocketPlayTests/Fixtures/music/Test Tones"
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: PocketPlay
     settings:
