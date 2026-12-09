@@ -36,8 +36,8 @@ final class LibraryE2E: XCTestCase {
         app.launchArguments = ["-saveSyncService", "none"]
         app.launch()
         XCTAssertTrue(tile(app, "Alpha").waitForExistence(timeout: 20), "the test games")
-        // Page dots: Recent and one per console.
-        for page in ["Recent", "GB", "GBA"] {
+        // Page dots: All and one per console.
+        for page in ["All", "GB", "GBA"] {
             XCTAssertTrue(app.buttons[page].firstMatch.waitForExistence(timeout: 5), "the \(page) page dot")
         }
         shot("1-recent")
@@ -63,8 +63,8 @@ final class LibraryE2E: XCTestCase {
         XCTAssertTrue(tile(app, "Charlie").exists)
         shot("3-gba")
 
-        // Search on Recent.
-        tap(app.buttons["Recent"].firstMatch, "the Recent page dot")
+        // Search on All.
+        tap(app.buttons["All"].firstMatch, "the All page dot")
         let search = app.searchFields.firstMatch
         if !search.waitForExistence(timeout: 3) { app.swipeDown() }
         tap(search, "the search field")
@@ -77,7 +77,14 @@ final class LibraryE2E: XCTestCase {
 
         // Sort.
         tap(app.buttons["Sort"].firstMatch, "Sort")
-        tap(app.buttons["Date Added"].firstMatch, "Date Added")
+        tap(app.buttons["Name"].firstMatch, "Name")
+        XCTAssertLessThan(tile(app, "Alpha").frame.minY + tile(app, "Alpha").frame.minX / 1000,
+                          tile(app, "Charlie").frame.minY + tile(app, "Charlie").frame.minX / 1000, "A to Z")
+        tap(app.buttons["Sort"].firstMatch, "Sort")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Name")).firstMatch, "Name again")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertGreaterThan(tile(app, "Alpha").frame.minY + tile(app, "Alpha").frame.minX / 1000,
+                             tile(app, "Charlie").frame.minY + tile(app, "Charlie").frame.minX / 1000, "Z to A")
         shot("5-sorted")
 
         // Game Info.
@@ -93,14 +100,14 @@ final class LibraryE2E: XCTestCase {
         // Settings › Library: Recent off.
         tap(app.buttons["Settings"].firstMatch, "Settings")
         tap(app.buttons["Library"].firstMatch, "Library settings")
-        let recent = app.switches["Show Recent"].firstMatch
+        let recent = app.switches["Show All"].firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 5))
         recent.switches.firstMatch.exists ? recent.switches.firstMatch.tap() : recent.tap()
         shot("7-settings")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         tap(app.buttons["Done"].firstMatch, "Done")
         XCTAssertTrue(app.buttons["Favorites"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Recent"].exists, "Recent turned off")
+        XCTAssertFalse(app.buttons["All"].exists, "All turned off")
         shot("8-no-recent")
     }
 }

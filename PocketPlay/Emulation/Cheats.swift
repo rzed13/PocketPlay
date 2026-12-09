@@ -80,7 +80,8 @@ enum CheatParser {
         var out: [String] = []
         for line in lines {
             let hex = line.filter(\.isHexDigit)
-            let onlyHexAndSeparators = line.allSatisfy { $0.isHexDigit || $0 == " " || $0 == "-" || $0 == ":" }
+            // Tabs and other spaces from pasted web pages count as spaces.
+            let onlyHexAndSeparators = line.allSatisfy { $0.isHexDigit || $0.isWhitespace || $0 == "-" || $0 == ":" }
             guard onlyHexAndSeparators else { return .failure(.badLine(String(line))) }
             switch (format, platform) {
             case (.gameShark, .gb), (.gameShark, .gbc):

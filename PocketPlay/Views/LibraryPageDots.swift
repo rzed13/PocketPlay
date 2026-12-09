@@ -4,7 +4,7 @@
 
 import SwiftUI
 
-/// The library's page dots: a clock for Recent, a star for Favorites, and a
+/// The library's page dots: a grid for All, a star for Favorites, and a
 /// small outline of each console for its page. The page on screen is filled
 /// in. Tapping one goes to that page.
 struct LibraryPageDots: View {
@@ -43,7 +43,7 @@ private struct PageMark: View {
     var body: some View {
         switch page {
         case .recent:
-            Image(systemName: selected ? "clock.fill" : "clock").font(.system(size: 14, weight: .semibold))
+            Image(systemName: selected ? "square.grid.2x2.fill" : "square.grid.2x2").font(.system(size: 14, weight: .semibold))
         case .favorites:
             Image(systemName: selected ? "star.fill" : "star").font(.system(size: 14, weight: .semibold))
         case .console(let platform):
