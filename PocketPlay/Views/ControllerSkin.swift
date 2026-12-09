@@ -225,12 +225,15 @@ struct SkinLayout {
     var lid: CGRect = .zero
     var hinge: CGRect = .zero
     var base: CGRect = .zero
-    /// Clamshell: speaker grilles beside the top screen.
+    /// Clamshell: speaker grilles beside the top screen, a small mark under each.
     var speakers: [CGRect] = []
+    var speakerMarks: [CGRect] = []
+    /// Clamshell upright: where the hinge's seams cross it.
+    var hingeSeams: [CGFloat] = []
     /// Clamshell: the power and charge lights, with their labels.
     var ledRow: CGRect = .zero
     /// Compact: the names of Menu, Start and Select, printed beside their keys.
-    struct KeyLabel { var text: String; var frame: CGRect }
+    struct KeyLabel { var text: String; var frame: CGRect; var size: CGFloat = 12 }
     var keyLabels: [KeyLabel] = []
 
     var landscape: Bool { mode == .landscape }
@@ -238,10 +241,8 @@ struct SkinLayout {
     /// The lower of the two stacked screens (DS, 3DS), which takes touches; empty otherwise.
     var touchScreen: CGRect {
         guard hasTouchScreen, !screen.isEmpty else { return .zero }
-        if !lowerScreen.isEmpty {
-            return CGRect(x: lowerScreen.minX + touchArea.minX * lowerScreen.width, y: lowerScreen.minY,
-                          width: touchArea.width * lowerScreen.width, height: lowerScreen.height)
-        }
+        // The screens drawn apart: the lower one shows just the touch screen.
+        if !lowerScreen.isEmpty { return lowerScreen }
         return CGRect(x: screen.minX + touchArea.minX * screen.width, y: screen.minY + touchArea.minY * screen.height,
                       width: touchArea.width * screen.width, height: touchArea.height * screen.height)
     }
@@ -289,8 +290,9 @@ struct SkinLayout {
         touchPixels = platform.touchScreenSize
         hasFaceDiamond = platform.hasFourFaceButtons
         roundStartSelect = platform == .gba
-        if platform == .nds && !fullScreen {
-            layoutDS(size: size, insets: insets)
+        // Full screen is for landscape only: upright, the DS and 3DS keep their skins.
+        if (platform == .nds || platform == .n3ds) && !(fullScreen && size.width > size.height) {
+            layoutDS(size: size, insets: insets, platform: platform)
             return
         }
         if size.width > size.height {
@@ -311,7 +313,44 @@ struct SkinLayout {
             layoutPortrait(size: size, insets: insets, aspect: aspect, platform: platform)
         }
         if platform.hasCirclePad { placeCirclePad() }
+        if hasFaceDiamond && !fullScreen { sizePadLobes() }
     }
+
+    /// The pad's moulded lobes, one round the d-pad and one round the keys, both the same
+    /// size: as big as on the pad, but kept on the display and clear of everything else.
+    var padLobeRadius: CGFloat = 0
+    var padLobeCentres: (left: CGPoint, right: CGPoint) {
+        let keys = [a, b, x, y].reduce(CGRect.null) { $0.union($1) }
+        return (CGPoint(x: dpad.midX, y: dpad.midY), CGPoint(x: keys.midX, y: keys.midY))
+    }
+
+    /// How far a point is from a rectangle (0 inside it).
+    static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+        let dx = max(rect.minX - point.x, 0, point.x - rect.maxX), dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+        return hypot(dx, dy)
+    }
+
+    /// What the lobes keep clear of: the shoulders, Menu and Home with their names, the
+    /// screen's frame and the wordmark.
+    var padLobeObstacles: [CGRect] {
+        [l, r, menu, menuLabel, home, homeLabel, bezel.isEmpty ? screen : bezel, wordmark].filter { !$0.isEmpty }
+    }
+
+    private mutating func sizePadLobes() {
+        guard !dpad.isEmpty else { return }
+        let keys = [a, b, x, y].reduce(CGRect.null) { $0.union($1) }
+        let side = max(dpad.width, keys.width)
+        let (left, right) = padLobeCentres
+        var radius = min(side * 0.72, left.x - 4, size.width - right.x - 4, size.height - max(left.y, right.y) - 4)
+        for obstacle in padLobeObstacles {
+            radius = min(radius, Self.distance(from: left, to: obstacle) - 4, Self.distance(from: right, to: obstacle) - 4)
+        }
+        // Never so small it leaves no rim round the d-pad and keys.
+        padLobeRadius = max(radius, side * 0.54)
+    }
+
+    /// How much smaller the controls are on the open foldable on its side.
+    static let openLandscapeTrim: CGFloat = 0.87
 
     static func square(center: CGPoint, side: CGFloat) -> CGRect {
         CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
@@ -456,14 +495,16 @@ struct SkinLayout {
         let corner = Self.displayCornerRadius(size: size, insets: insets)
 
         // Controls around the edges first; the screen is then fitted between them.
-        let dpadSide = min(h * 0.36, 180)
-        let button = min(h * 0.17, 80)
-        let shoulderWidth: CGFloat = 130
+        // The open foldable keeps them a size smaller, so the game gets the room.
+        let trim: CGFloat = Self.isOpenFoldable(size: size) ? Self.openLandscapeTrim : 1
+        let dpadSide = (min(h * 0.36, 180) * trim).rounded()
+        let button = (min(h * 0.17, 80) * trim).rounded()
+        let shoulderWidth: CGFloat = (130 * trim).rounded()
         let gap: CGFloat = 10
 
         displaySize = size
         displayCorner = corner
-        let shoulderHeight: CGFloat = hasShoulders ? 40 : 0
+        let shoulderHeight: CGFloat = hasShoulders ? (40 * trim).rounded() : 0
         // GBA on a short (phone) display: plain L and R up top, level, just below the
         // display's rounded corners. On a roomy one they go down by the d-pad and A/B (below).
         let topShoulders = hasShoulders && !roomy
@@ -1300,13 +1341,9 @@ final class SkinView: UIView {
     /// joined by a bridge where Select and Start sit, raised a little from the
     /// plastic around it. Drawn behind the screen's frame.
     private func drawPadShape(_ ctx: CGContext) {
-        let pad = layout.dpad
-        guard !pad.isEmpty, layout.hasFaceDiamond else { return }
-        let keys = [layout.a, layout.b, layout.x, layout.y].reduce(CGRect.null) { $0.union($1) }
-        let left = CGPoint(x: pad.midX, y: pad.midY), right = CGPoint(x: keys.midX, y: keys.midY)
-        // As big as on the pad, but whole: kept inside the display's sides and bottom.
-        let radius = max(min(max(pad.width, keys.width) * 0.78, left.x - 4, bounds.width - right.x - 4,
-                             bounds.height - max(left.y, right.y) - 4), max(pad.width, keys.width) * 0.6)
+        let radius = layout.padLobeRadius
+        guard !layout.dpad.isEmpty, layout.hasFaceDiamond, radius > 0 else { return }
+        let (left, right) = layout.padLobeCentres
         let lobes = CGMutablePath()
         lobes.addEllipse(in: CGRect(x: left.x - radius, y: left.y - radius, width: 2 * radius, height: 2 * radius))
         lobes.addEllipse(in: CGRect(x: right.x - radius, y: right.y - radius, width: 2 * radius, height: 2 * radius))
@@ -1629,7 +1666,7 @@ final class SkinView: UIView {
 
     /// The cross: bevelled edges, shaded faces, a dimple in the middle.
     /// A round recess with a domed, finely ridged cap in it, drawn at rest.
-    private func drawCirclePad(_ ctx: CGContext, _ rect: CGRect) {
+    func drawCirclePad(_ ctx: CGContext, _ rect: CGRect) {
         guard !rect.isEmpty else { return }
         if hasShellDetail { drawWell(ctx, UIBezierPath(ovalIn: rect)) }
         let cap = rect.insetBy(dx: rect.width * 0.12, dy: rect.height * 0.12)

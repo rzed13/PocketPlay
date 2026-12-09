@@ -122,6 +122,13 @@ struct SkinsView: View {
     @State private var platform: GamePlatform = .gb
     /// The width the foldable's previews have, measured once laid out.
     @State private var previewWidth: CGFloat = 0
+    /// This device's shapes, worked out again whenever the window may have changed: on
+    /// coming back to the app (iOS lays the window out in other orientations for its
+    /// app-switcher snapshots while away), on rotating and on folding or unfolding.
+    @State private var device = PreviewDevice.current
+    /// Bumped to rebuild the previews from scratch, measuring their width afresh.
+    @State private var layoutPass = 0
+    @Environment(\.scenePhase) private var scenePhase
     #if SHOW_DEV_TOOLS
     @AppStorage(DevSettings.showAllPreviewsKey) private var showAllPreviews = false
     #endif
@@ -140,6 +147,7 @@ struct SkinsView: View {
                 }
                 .pickerStyle(.segmented)
                 previews
+                    .id(layoutPass)
                     .padding(.vertical, 6)
             } footer: {
                 Text("The shape follows the game you're playing; the colour applies to all of them.")
@@ -189,18 +197,37 @@ struct SkinsView: View {
             }
         }
         .navigationTitle("Skins")
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { refreshPreviews() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            refreshPreviews()
+        }
+        .background(GeometryReader { geo in
+            // The whole screen's size: changes on rotating, folding and unfolding.
+            Color.clear.onChange(of: geo.size) { _ in refreshPreviews() }
+        })
+    }
+
+    private func refreshPreviews() {
+        device = PreviewDevice.current
+        layoutPass += 1
+    }
+
+    /// The foldable's preview heights for a row `width` wide: each pair (portrait, then
+    /// landscape) shares a row, so their widths plus the gap fill it, never more.
+    static func foldableRowHeights(width: CGFloat) -> (portrait: CGFloat, landscape: CGFloat) {
+        let width = max(width, 100)
+        return (min(200, (width - 12) / (466.0 / 678.0 + 669.0 / 951.0)),
+                min(160, (width - 12) / (678.0 / 466.0 + 951.0 / 669.0)))
     }
 
     /// This device's shapes: closed, open and open landscape on the foldable;
     /// portrait and landscape on other iPhones.
     @ViewBuilder private var previews: some View {
-        let device = PreviewDevice.current
         if device.isFoldable {
             // Sized to the width there is, so nothing is cut off on the narrow closed screen.
-            // Each pair shares a row: heights that make the two widths add up to the row.
-            let width = max(previewWidth, 100)
-            let portrait = min(200, (width - 12) / (466.0 / 678.0 + 669.0 / 951.0))
-            let landscape = min(160, (width - 12) / (678.0 / 466.0 + 951.0 / 669.0))
+            let (portrait, landscape) = Self.foldableRowHeights(width: previewWidth)
             VStack(spacing: 12) {
                 HStack(alignment: .bottom, spacing: 12) {
                     captioned("Closed") { SkinPreview(platform: platform, color: color, shape: .foldableClosed, height: portrait) }
@@ -280,15 +307,26 @@ struct PreviewDevice {
     let isFoldable: Bool
 
     @MainActor static var current: PreviewDevice {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let bounds = scene?.screen.bounds.size ?? CGSize(width: 393, height: 852)
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive } ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
+        // The window's own size and insets, read together, so they always agree on which
+        // way up it is (the screen's orientation can lag behind while iOS lays the window
+        // out sideways for a snapshot).
+        let bounds = window?.bounds.size ?? scene?.screen.bounds.size ?? CGSize(width: 393, height: 852)
+        let safe = window?.safeAreaInsets ?? UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        return make(window: bounds, safe: safe)
+    }
+
+    /// This device's shapes from its window's size and safe area, the same whichever way
+    /// up the window is.
+    static func make(window bounds: CGSize, safe: UIEdgeInsets) -> PreviewDevice {
         let short = min(bounds.width, bounds.height), long = max(bounds.width, bounds.height)
-        let safe = scene?.windows.first?.safeAreaInsets ?? UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
         // This phone's insets in each orientation, worked out from the current one:
         // the notch/island side moves to the left and right in landscape, and the
         // home indicator strip is 34 pt upright and 21 pt sideways on Face ID iPhones.
         let edge = max(safe.top, safe.left, safe.right)
-        let landscapeNow = (scene?.interfaceOrientation.isLandscape) ?? false
+        let landscapeNow = bounds.width > bounds.height
         let homePortrait: CGFloat = landscapeNow ? (safe.bottom > 0 ? 34 : 0) : safe.bottom
         let homeLandscape: CGFloat = landscapeNow ? safe.bottom : (safe.bottom > 0 ? 21 : 0)
         // Rounded corners scale with the screen (about 55 pt on a 393 pt-wide iPhone);

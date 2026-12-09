@@ -70,11 +70,29 @@ final class SkinLayoutTests: XCTestCase {
     }
 
     func testOpenLandscapeControlsNearBothEdges() {
-        for platform in GamePlatform.allCases {
+        // The DS and 3DS follow their own reference layouts (DSCoreTests).
+        for platform in GamePlatform.allCases where platform != .nds && platform != .n3ds {
             let l = SkinLayout(size: openLandscapeSize, insets: openLandscapeInsets, platform: platform)
             let rightGap = openLandscapeSize.width - faceKeys(l).maxX
             XCTAssertLessThanOrEqual(leftGroup(l).minX, 30, "\(platform) d-pad near the left edge")
             XCTAssertEqual(leftGroup(l).minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
+        }
+    }
+
+    /// The open foldable on its side: the d-pad, keys and shoulders a size smaller than the
+    /// plain landscape rule gives, so the game gets the room; still mirrored edge to edge.
+    func testOpenLandscapeControlsAreTrimmedForABiggerGame() {
+        let h = openLandscapeSize.height
+        for platform in GamePlatform.allCases where platform != .nds && platform != .n3ds {
+            let l = SkinLayout(size: openLandscapeSize, insets: openLandscapeInsets, platform: platform)
+            XCTAssertEqual(l.dpad.width, (min(h * 0.36, 180) * SkinLayout.openLandscapeTrim).rounded(), accuracy: 1, "\(platform) d-pad")
+            XCTAssertLessThanOrEqual(l.dpad.width, min(h * 0.36, 180) * 0.9, "\(platform) d-pad at least 10% smaller")
+            XCTAssertGreaterThanOrEqual(l.dpad.width, min(h * 0.36, 180) * 0.85, "\(platform) d-pad at most 15% smaller")
+            if !l.hasFaceDiamond {
+                XCTAssertLessThanOrEqual(l.a.width, min(h * 0.17, 80) * 0.9, "\(platform) A at least 10% smaller")
+            }
+            if !l.l.isEmpty { XCTAssertEqual(l.l.width, l.r.width, accuracy: 0.5) }
+            print("open-landscape-trim \(platform) screen \(l.screen.size) dpad \(l.dpad.width) a \(l.a.width)")
         }
     }
 
@@ -83,7 +101,7 @@ final class SkinLayoutTests: XCTestCase {
     func testClosedLandscapeMenuAndHomeTopRight() {
         for insets in [closedCameraLeft, closedCameraRight] {
             // The DS skin has its own row of Menu, Start and Select (DSLayoutTests).
-            for platform in GamePlatform.allCases where platform != .nds {
+            for platform in GamePlatform.allCases where platform != .nds && platform != .n3ds {
                 let l = SkinLayout(size: closedSize, insets: insets, platform: platform)
                 XCTAssertGreaterThan(l.menu.minX, closedSize.width * 0.75, "\(platform) menu on the right")
                 XCTAssertLessThan(l.menu.maxY, closedSize.height * 0.2, "\(platform) menu at the top")
@@ -95,7 +113,7 @@ final class SkinLayoutTests: XCTestCase {
 
     func testClosedLandscapeButtonsMirrorTheDpad() {
         for insets in [closedCameraLeft, closedCameraRight] {
-            for platform in GamePlatform.allCases {
+            for platform in GamePlatform.allCases where platform != .nds && platform != .n3ds {
                 let l = SkinLayout(size: closedSize, insets: insets, platform: platform)
                 let rightGap = closedSize.width - faceKeys(l).maxX
                 let abBottom = closedSize.height - max(l.a.maxY, l.b.maxY)
@@ -130,7 +148,7 @@ final class SkinLayoutTests: XCTestCase {
             (closedSize, closedCameraLeft, false), (closedSize, closedCameraRight, false),
             (closedSize, closedCameraLeft, true), (closedSize, closedCameraRight, true)]
         for (size, insets, fullScreen) in cases {
-            for platform in GamePlatform.allCases {
+            for platform in GamePlatform.allCases where fullScreen || (platform != .nds && platform != .n3ds) {
                 let l = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: fullScreen)
                 let keys = [l.a, l.b, l.x, l.y, l.ab].filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
                 XCTAssertEqual(leftGroup(l).midY, keys.midY, accuracy: 2, "\(platform) d-pad level with A/B at \(size) fs=\(fullScreen)")
@@ -243,6 +261,41 @@ final class PadLayoutTests: XCTestCase {
             }
             XCTAssertEqual(l.screen.width / l.screen.height, 8.0 / 7.0, accuracy: 0.01, name)
             XCTAssertTrue(l.speaker.isEmpty && l.led.isEmpty, "\(name): the pad has no speaker or light")
+        }
+    }
+
+    /// The pad's lobes clear every other control and the screen, both the same size; the
+    /// keys spaced evenly: L as far above the d-pad as R above X, Select and Start (and Menu
+    /// and Home when in a row) mirrored about the middle, and nothing touching their names.
+    func testPadLobesAndSpacingAreEven() {
+        for (name, size, insets, full) in shapes where !full {
+            let l = SkinLayout(size: size, insets: insets, platform: .snes)
+            let (left, right) = l.padLobeCentres
+            XCTAssertGreaterThan(l.padLobeRadius, l.dpad.width * 0.5, "\(name): a rim round the d-pad")
+            for obstacle in l.padLobeObstacles {
+                XCTAssertGreaterThanOrEqual(SkinLayout.distance(from: left, to: obstacle), l.padLobeRadius + 2, "\(name): left lobe touches \(obstacle)")
+                XCTAssertGreaterThanOrEqual(SkinLayout.distance(from: right, to: obstacle), l.padLobeRadius + 2, "\(name): right lobe touches \(obstacle)")
+            }
+            XCTAssertEqual(l.dpad.minY - l.l.maxY, l.x.minY - l.r.maxY, accuracy: 1, "\(name): L and R as far above the d-pad and keys")
+            XCTAssertEqual(l.l.width, l.r.width, accuracy: 0.5, name)
+            XCTAssertEqual(l.l.minX, size.width - l.r.maxX, accuracy: 1, "\(name): L and R mirrored")
+            let middle = (left.x + right.x) / 2
+            XCTAssertEqual((l.select.minX + l.start.maxX) / 2, middle, accuracy: 1, "\(name): Select and Start centred")
+            XCTAssertEqual(l.select.midY, l.start.midY, accuracy: 0.5, name)
+            if abs(l.menu.midY - l.home.midY) < 0.5 {
+                XCTAssertEqual((l.menu.minX + l.home.maxX) / 2, size.width / 2, accuracy: 1, "\(name): Menu and Home centred")
+            }
+            // Select and Start carry their names underneath.
+            let named = [("select", l.select.union(l.select.offsetBy(dx: 0, dy: 17))), ("start", l.start.union(l.start.offsetBy(dx: 0, dy: 17))),
+                         ("menu", l.menuLabel.isEmpty ? l.menu : l.menu.union(l.menuLabel)),
+                         ("home", l.homeLabel.isEmpty ? l.home : l.home.union(l.homeLabel)), ("l", l.l), ("r", l.r),
+                         ("dpad", l.dpad), ("keys", [l.a, l.b, l.x, l.y].reduce(CGRect.null) { $0.union($1) }), ("wordmark", l.wordmark)]
+                .filter { !$0.1.isEmpty }
+            for (i, (first, a)) in named.enumerated() {
+                for (second, b) in named[(i + 1)...] {
+                    XCTAssertFalse(a.intersects(b), "\(name): \(first) overlaps \(second)")
+                }
+            }
         }
     }
 

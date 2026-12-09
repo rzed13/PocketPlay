@@ -173,8 +173,10 @@ final class ThreeDSCoreTests: XCTestCase {
 final class ThreeDSLayoutTests: XCTestCase {
     let shapes = PadLayoutTests().shapes
 
+    /// Full screen: one picture, both screens stacked, see-through keys over it. (Skinned,
+    /// the 3DS takes the DS's two-screen layouts: DSLayoutTests.)
     func testScreensAreLargeAndControlsStayOffThemAndEachOther() {
-        for (name, size, insets, full) in shapes {
+        for (name, size, insets, full) in shapes where full {
             let l = SkinLayout(size: size, insets: insets, platform: .n3ds, fullScreen: full)
             XCTAssertEqual(l.screen.width / l.screen.height, 5.0 / 6.0, accuracy: 0.01, name)
             XCTAssertTrue(l.bounds.contains(l.screen.insetBy(dx: 0.5, dy: 0.5)), "\(name): screen off the display")
@@ -199,13 +201,14 @@ final class ThreeDSLayoutTests: XCTestCase {
         let l = SkinLayout(size: CGSize(width: 466, height: 678), insets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
                            platform: .n3ds)
         let t = l.touchScreen
-        XCTAssertEqual(t.minY, l.screen.midY, accuracy: 0.01)
-        XCTAssertEqual(t.maxY, l.screen.maxY, accuracy: 0.01)
-        XCTAssertEqual(t.width, l.screen.width * 0.8, accuracy: 0.01, "320 of the top screen's 400")
-        XCTAssertEqual(t.midX, l.screen.midX, accuracy: 0.01)
+        // Its own 4:3 screen, centred under the wide top one.
+        XCTAssertEqual(t, l.lowerScreen)
+        XCTAssertEqual(t.width / t.height, 4.0 / 3.0, accuracy: 0.01)
+        XCTAssertGreaterThan(t.minY, l.upperScreen.maxY)
+        XCTAssertEqual(t.midX, l.upperScreen.midX, accuracy: 0.5)
         XCTAssertTrue(l.touchScreenPixel(at: CGPoint(x: t.minX, y: t.minY))! == (0, 0))
         XCTAssertTrue(l.touchScreenPixel(at: CGPoint(x: t.maxX - 0.01, y: t.maxY - 0.01))! == (319, 239))
-        XCTAssertNil(l.touchScreenPixel(at: CGPoint(x: t.minX - 2, y: t.midY)), "the black beside it isn't touch-sensitive")
+        XCTAssertNil(l.touchScreenPixel(at: CGPoint(x: t.minX - 2, y: t.midY)), "the shell beside it isn't touch-sensitive")
         XCTAssertNil(l.touchScreenPixel(at: CGPoint(x: t.midX, y: t.minY - 1)), "nor is the top screen")
     }
 

@@ -83,51 +83,60 @@ extension SkinView {
         UIRectFill(bounds)
         if layout.landscape {
             glossyPanel(ctx, UIBezierPath(rect: bounds), bounds, p)
-            darkGlass(ctx, UIBezierPath(roundedRect: layout.panel, cornerRadius: 12), layout.panel)
-            // The thin divider between the two screens.
-            let divider = CGRect(x: layout.upperScreen.maxX, y: layout.panel.minY + 6,
-                                 width: layout.lowerScreen.minX - layout.upperScreen.maxX, height: layout.panel.height - 12)
-            UIColor(white: 0.16, alpha: 1).setFill()
-            UIBezierPath(rect: divider.insetBy(dx: divider.width * 0.3, dy: 0)).fill()
+            // Each screen in its own dark glass, a thin groove in the shell between them.
+            for frame in [layout.upperBezel, layout.lowerBezel] where !frame.isEmpty {
+                darkGlass(ctx, UIBezierPath(roundedRect: frame, cornerRadius: 6), frame)
+            }
+            let middle = (layout.upperBezel.maxX + layout.lowerBezel.minX) / 2
+            let groove = CGRect(x: middle - 1, y: layout.panel.minY, width: 2, height: layout.panel.height)
+            Self.shade(p.bottom, 0.6).setFill()
+            UIRectFill(groove)
+            UIColor.white.withAlphaComponent(p.light ? 0.5 : 0.15).setFill()
+            UIRectFill(groove.offsetBy(dx: 2, dy: 0).insetBy(dx: 0.5, dy: 0))
             drawEmbossedWordmark(layout.wordmark, on: Self.shade(p.top, 0.98), size: 14)
             drawPowerLights(compactRow: true)
             return
         }
 
-        // The lid, glossy, with its lower edge catching the light.
-        glossyPanel(ctx, UIBezierPath(rect: layout.lid), layout.lid, p)
-        Self.shade(p.bottom, 0.55).setFill()
-        UIRectFill(CGRect(x: 0, y: layout.lid.maxY - 1.5, width: bounds.width, height: 1.5))
-
-        // The hinge: a rounded bar with two seams and the wordmark pressed into it.
-        let hinge = layout.hinge
-        ctx.saveGState()
-        ctx.clip(to: hinge)
-        Self.linear(ctx, colors: [Self.shade(p.bottom, 0.62), Self.shade(p.top, 0.95), Self.shade(p.bottom, 0.78), Self.shade(p.bottom, 0.5)],
-                    from: CGPoint(x: 0, y: hinge.minY), to: CGPoint(x: 0, y: hinge.maxY))
-        ctx.restoreGState()
-        for y in [hinge.minY + 4, hinge.maxY - 5] {
-            UIColor.black.withAlphaComponent(0.28).setFill()
-            UIRectFill(CGRect(x: 0, y: y, width: bounds.width, height: 1))
-            UIColor.white.withAlphaComponent(0.12).setFill()
-            UIRectFill(CGRect(x: 0, y: y + 1, width: bounds.width, height: 1))
+        // The lid and the lower half: glossy, rounded, set on black.
+        let radius = min(layout.lid.width, layout.lid.height) * 0.05
+        for part in [layout.lid, layout.base] where !part.isEmpty {
+            let path = UIBezierPath(roundedRect: part, cornerRadius: radius)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 4, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+            p.bottom.setFill()
+            path.fill()
+            ctx.restoreGState()
+            glossyPanel(ctx, path, part, p)
         }
-        drawEmbossedWordmark(layout.wordmark, on: Self.shade(p.top, 0.95), size: 13)
 
-        // The lower half, its top corners rounded, standing slightly proud of the hinge.
-        let base = Self.roundedPath(layout.base, tl: 26, tr: 26, br: 0, bl: 0)
+        // The hinge: a rounded bar, split by two seams, the wordmark pressed into its middle.
+        let hinge = layout.hinge
+        let bar = UIBezierPath(roundedRect: hinge, cornerRadius: hinge.height / 2)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 5, color: UIColor.black.withAlphaComponent(0.45).cgColor)
-        p.bottom.setFill()
-        base.fill()
+        bar.addClip()
+        Self.linear(ctx, colors: [Self.shade(p.bottom, 0.62), Self.shade(p.top, 0.98), Self.shade(p.bottom, 0.8), Self.shade(p.bottom, 0.5)],
+                    from: CGPoint(x: 0, y: hinge.minY), to: CGPoint(x: 0, y: hinge.maxY))
+        for seam in layout.hingeSeams {
+            UIColor.black.withAlphaComponent(0.4).setFill()
+            UIRectFill(CGRect(x: seam - 0.75, y: hinge.minY, width: 1.5, height: hinge.height))
+            UIColor.white.withAlphaComponent(0.14).setFill()
+            UIRectFill(CGRect(x: seam + 0.75, y: hinge.minY, width: 1, height: hinge.height))
+        }
         ctx.restoreGState()
-        glossyPanel(ctx, base, layout.base, p)
+        drawEmbossedWordmark(layout.wordmark, on: Self.shade(p.top, 0.95), size: min(13, hinge.height * 0.5))
 
         // The screens' frames, the speakers and the lights.
         for frame in [layout.upperBezel, layout.lowerBezel] where !frame.isEmpty {
             darkGlass(ctx, UIBezierPath(roundedRect: frame, cornerRadius: 11), frame)
         }
         for grille in layout.speakers { drawGrille(grille, p) }
+        for mark in layout.speakerMarks {
+            UIColor.white.withAlphaComponent(p.light ? 0.6 : 0.14).setFill()
+            UIBezierPath(roundedRect: mark.offsetBy(dx: 0, dy: 0.8), cornerRadius: 1).fill()
+            Self.shade(p.bottom, 0.45).setFill()
+            UIBezierPath(roundedRect: mark, cornerRadius: 1).fill()
+        }
         drawPowerLights(compactRow: false)
     }
 
@@ -185,7 +194,7 @@ extension SkinView {
 
     /// A speaker grille: two columns of three holes, a small square mark below.
     private func drawGrille(_ rect: CGRect, _ p: DSPalette) {
-        let hole: CGFloat = 6
+        let hole = min(6, rect.width * 0.42)
         let dx = rect.width - hole, dy = (rect.height - hole) / 2
         for col in 0..<2 {
             for row in 0..<3 {
@@ -196,11 +205,6 @@ extension SkinView {
                 UIBezierPath(ovalIn: r).fill()
             }
         }
-        let mark = CGRect(x: rect.midX - 2.5, y: rect.maxY + 12, width: 5, height: 5)
-        UIColor.white.withAlphaComponent(p.light ? 0.6 : 0.14).setFill()
-        UIBezierPath(roundedRect: mark.offsetBy(dx: 0, dy: 0.8), cornerRadius: 1).fill()
-        Self.shade(p.bottom, 0.45).setFill()
-        UIBezierPath(roundedRect: mark, cornerRadius: 1).fill()
     }
 
     /// The green power light and a dim charge light, labelled, with a small cluster of
@@ -218,17 +222,18 @@ extension SkinView {
                      font: font, color: labelColor, align: .right, kern: 1)
             return
         }
-        let power = CGRect(x: row.midX - 74, y: row.midY - dot / 2, width: dot, height: dot)
+        // The power light at the row's left end, the charge light at its right, each named below.
+        let power = CGRect(x: row.minX - dot / 2, y: row.midY - dot / 2, width: dot, height: dot)
         drawLED(power)
-        drawText("POWER", in: CGRect(x: power.maxX + 5, y: row.minY, width: 40, height: row.height),
-                 font: font, color: labelColor, align: .left, kern: 1)
-        let charge = CGRect(x: row.midX + 22, y: row.midY - dot / 2, width: dot, height: dot)
+        drawText("POWER", in: CGRect(x: power.midX - 25, y: power.maxY + 3, width: 50, height: 9),
+                 font: font, color: labelColor, kern: 1)
+        let charge = CGRect(x: row.maxX - dot / 2, y: row.midY - dot / 2, width: dot, height: dot)
         UIColor.black.withAlphaComponent(0.5).setFill()
         UIBezierPath(ovalIn: charge.insetBy(dx: -1.2, dy: -1.2)).fill()
         UIColor(red: 0.55, green: 0.32, blue: 0.12, alpha: 1).setFill()
         UIBezierPath(ovalIn: charge).fill()
-        drawText("CHARGE", in: CGRect(x: charge.maxX + 5, y: row.minY, width: 44, height: row.height),
-                 font: font, color: labelColor, align: .left, kern: 1)
+        drawText("CHARGE", in: CGRect(x: charge.midX - 25, y: charge.maxY + 3, width: 50, height: 9),
+                 font: font, color: labelColor, kern: 1)
         // A little cluster of holes between them.
         let centre = CGPoint(x: row.midX, y: row.midY)
         for (dx, dy) in [(0.0, 0.0), (-4.0, -4.0), (4.0, -4.0), (-4.0, 4.0), (4.0, 4.0)] {
@@ -255,12 +260,17 @@ extension SkinView {
         drawGlossyShoulder(ctx, layout.l, "L")
         drawGlossyShoulder(ctx, layout.r, "R")
         drawGlossyDPad(ctx, layout.dpad)
+        if !layout.circlePad.isEmpty { drawCirclePad(ctx, layout.circlePad) }
         for (rect, letter, button) in [(layout.x, "X", GameButton.x), (layout.y, "Y", .y), (layout.a, "A", .a), (layout.b, "B", .b)] {
             drawGlossyKey(ctx, rect, letter: letter, color: style.keyColor(button))
         }
         drawRoundKey(ctx, layout.menu, label: "MENU", fill: style.pill, outline: nil, glyph: "≡")
         drawRoundKey(ctx, layout.select, label: "SELECT", fill: style.pill, outline: nil, glyph: nil)
         drawRoundKey(ctx, layout.start, label: "START", fill: style.pill, outline: nil, glyph: nil)
+        for label in layout.keyLabels {
+            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont.withSize(label.size),
+                     color: style.label, kern: SkinLayout.dsLabelKern)
+        }
     }
 
     private func drawGlossyShoulder(_ ctx: CGContext, _ rect: CGRect, _ label: String) {
@@ -396,6 +406,8 @@ extension SkinView {
         if let glyph {
             drawText(glyph, in: rect, size: rect.height * 0.5, color: ink, weight: .bold)
         }
+        // Named beside it where the layout says so, otherwise underneath.
+        guard layout.keyLabels.isEmpty else { return }
         let printed = outline ?? style.label
         drawText(label, in: CGRect(x: rect.midX - 40, y: rect.maxY + 2, width: 80, height: SkinLayout.dsKeyLabel - 2),
                  font: UIFont.systemFont(ofSize: 8.5, weight: .heavy), color: printed, kern: 1)
@@ -443,6 +455,7 @@ extension SkinView {
         drawTab(ctx, layout.l, "L", leftSide: true, p)
         drawTab(ctx, layout.r, "R", leftSide: false, p)
         drawChunkyDPad(ctx, layout.dpad, p)
+        drawChunkyCirclePad(ctx, layout.circlePad, p)
         for (rect, letter) in [(layout.x, "X"), (layout.y, "Y"), (layout.a, "A"), (layout.b, "B")] {
             drawChunkyKey(ctx, rect, letter: letter, p)
         }
@@ -451,7 +464,7 @@ extension SkinView {
         }
         let printed = SkinStyle.luma(p.bottom) > 0.74 ? Self.mix(p.bottom, p.outline, 0.7) : UIColor(white: 1, alpha: 0.92)
         for label in layout.keyLabels {
-            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont, color: printed, kern: SkinLayout.dsLabelKern)
+            drawText(label.text, in: label.frame, font: SkinLayout.dsLabelFont.withSize(label.size), color: printed, kern: SkinLayout.dsLabelKern)
         }
     }
 
@@ -501,6 +514,25 @@ extension SkinView {
         let cross = Self.crossPath(rect.insetBy(dx: 1.5, dy: 1.5), radius: 6)
         chunky(ctx, cross, rect, p, lineWidth: 3)
         drawTicks(rect, color: p.ink, shadow: p.outline.withAlphaComponent(0.45), width: 3)
+    }
+
+    /// The 3DS circle pad: a sunken ring in the shell and a round, slightly dished cap.
+    private func drawChunkyCirclePad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette) {
+        guard !rect.isEmpty else { return }
+        let well = UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+        ctx.saveGState()
+        well.addClip()
+        Self.linear(ctx, colors: [Self.mix(p.outline, p.bottom, 0.55), Self.mix(p.outline, p.bottom, 0.3)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
+        ctx.restoreGState()
+        well.lineWidth = 2
+        p.outline.setStroke()
+        well.stroke()
+        let cap = rect.insetBy(dx: rect.width * 0.16, dy: rect.height * 0.16)
+        chunky(ctx, UIBezierPath(ovalIn: cap), cap, p, lineWidth: 2.2)
+        let dish = cap.insetBy(dx: cap.width * 0.22, dy: cap.height * 0.22)
+        Self.shade(p.fill, 0.9).withAlphaComponent(0.7).setFill()
+        UIBezierPath(ovalIn: dish).fill()
     }
 
     private func drawChunkyKey(_ ctx: CGContext, _ rect: CGRect, letter: String, _ p: DSPalette) {
