@@ -44,12 +44,12 @@ final class DuoLidTests: XCTestCase {
     /// with the hinge across its top and both lights on the hinge.
     /// The closed case fills the cover screen, always sideways to the phone's hinge, its
     /// hinge bar along the screen edge by the phone's hinge, whichever way iOS has it turned.
-    func testClosedCaseFillsTheScreenWithItsHingeByThePhones() {
+    func testClosedCaseFillsTheScreenWithItsHingeAcrossFromTheCamera() {
         let cases: [(CGSize, UIEdgeInsets, ClosedLidLayout.Edge)] = [
-            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0), .top),
-            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84), .bottom),
-            (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), .right),
-            (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), .left),
+            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0), .bottom),
+            (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84), .top),
+            (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84), .left),
+            (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), .right),
         ]
         for (size, insets, edge) in cases {
             let l = ClosedLidLayout(size: size, insets: insets)

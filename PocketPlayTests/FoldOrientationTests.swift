@@ -31,24 +31,43 @@ final class FoldOrientationTests: XCTestCase {
         }
     }
 
-    /// The cover screen as iOS lays it out each way the shut phone can be held.
-    static let shutLandscapeHingeTop = (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0))
-    static let shutLandscapeHingeBottom = (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84))
-    static let shutUprightHingeRight = (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84))
-    static let shutUprightHingeLeft = (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0))
+    /// The cover screen as iOS lays it out each way the shut phone can be held. The camera
+    /// hole (reported as a side inset) is at the outer edge, across from the hinge.
+    static let shutLandscapeHingeTop = (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84))
+    static let shutLandscapeHingeBottom = (CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0))
+    static let shutUprightHingeRight = (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0))
+    static let shutUprightHingeLeft = (CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84))
 
-    /// The closed DS case puts its hinge on the side where the camera hole (and the phone's
-    /// hinge) really is, whichever way up the shut phone is held, so it is never upside down.
-    func testClosedCaseHingeFollowsTheRealHinge() {
+    /// The closed DS case puts its hinge bar (with the power and charge lights) on the edge
+    /// across from the camera hole, where the phone's hinge is, however the shut phone is held.
+    func testClosedCaseHingeIsAcrossFromTheCamera() {
         XCTAssertEqual(ClosedLidLayout.hingeEdge(size: Self.shutLandscapeHingeTop.0, insets: Self.shutLandscapeHingeTop.1), .top)
         XCTAssertEqual(ClosedLidLayout.hingeEdge(size: Self.shutLandscapeHingeBottom.0, insets: Self.shutLandscapeHingeBottom.1), .bottom)
         XCTAssertEqual(ClosedLidLayout.hingeEdge(size: Self.shutUprightHingeRight.0, insets: Self.shutUprightHingeRight.1), .right)
         XCTAssertEqual(ClosedLidLayout.hingeEdge(size: Self.shutUprightHingeLeft.0, insets: Self.shutUprightHingeLeft.1), .left)
-        // Folded from open upright: the shut phone sits landscape, hinge on top.
-        let (size, insets) = Self.shutLandscapeHingeTop
+        // Folded from open upright and held normally: camera at the top-left corner, so the
+        // hinge is along the bottom, with the lights on that bar.
+        let (size, insets) = Self.shutLandscapeHingeBottom
         let lid = ClosedLidLayout(size: size, insets: insets)
-        XCTAssertEqual(lid.edge, .top)
-        XCTAssertLessThan(lid.onScreen(lid.hinge, size: size).midY, size.height / 2, "hinge bar drawn along the top")
+        XCTAssertEqual(lid.edge, .bottom)
+        XCTAssertGreaterThan(lid.onScreen(lid.hinge, size: size).midY, size.height / 2, "hinge bar along the bottom")
+        XCTAssertGreaterThan(lid.onScreen(lid.powerLight, size: size).midY, size.height / 2, "lights on the hinge bar")
+        let camera = SkinLayout.coverCamera(size: size, insets: insets)!
+        XCTAssertLessThan(camera.midY, size.height / 2, "camera at the other edge")
+    }
+
+    /// Unfolding with the phone upright (or flat) holds the game upright, whatever the cover
+    /// screen was; unfolding while holding it sideways, or any other change, doesn't.
+    func testOpeningUprightHoldsUpright() {
+        for device: UIDeviceOrientation in [.portrait, .portraitUpsideDown, .faceUp, .faceDown, .unknown] {
+            XCTAssertTrue(FoldOrientation.holdsUpright(arriving: .open, from: .closed, device: device), "\(device.rawValue)")
+        }
+        for device: UIDeviceOrientation in [.landscapeLeft, .landscapeRight] {
+            XCTAssertFalse(FoldOrientation.holdsUpright(arriving: .open, from: .closed, device: device), "sideways on purpose")
+        }
+        XCTAssertFalse(FoldOrientation.holdsUpright(arriving: .closed, from: .open, device: .portrait), "shutting holds nothing")
+        XCTAssertFalse(FoldOrientation.holdsUpright(arriving: .open, from: .open, device: .portrait), "turning while open")
+        XCTAssertFalse(FoldOrientation.holdsUpright(arriving: .other, from: .other, device: .portrait), "regular iPhone")
     }
 
     /// Every console, every start (open upright or sideways), shut held each way, then

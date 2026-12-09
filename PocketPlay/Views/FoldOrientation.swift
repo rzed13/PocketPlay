@@ -10,8 +10,13 @@ import SwiftUI
 /// safe area), so each fold, unfold and turn gets the right layout. Only the closed DS case
 /// (`ClosedLidView`) is always sideways, and it turns its own drawing to the hinge side.
 ///
-/// The cover screen is upright with its camera hole in the top-right corner and the hinge
-/// down its right-hand edge (`ClosedLidLayout.hingeEdge` relies on this).
+/// The cover screen's camera hole is at its outer edge, across from the hinge
+/// (`ClosedLidLayout.hingeEdge` relies on this).
+///
+/// Opening the phone held upright: iOS can carry the cover screen's sideways orientation
+/// onto the inside screen without the accelerometer noticing a turn, so the game stayed
+/// sideways. On unfolding, if the phone itself is upright (or lying flat), the game is held
+/// to upright until the phone is actually turned sideways.
 @MainActor
 enum FoldOrientation {
     enum Posture: Equatable { case closed, open, other }
@@ -31,10 +36,99 @@ enum FoldOrientation {
     /// The orientations a game may take: whichever way the phone is held, on either screen.
     static func allowed(_ posture: Posture) -> UIInterfaceOrientationMask { .allButUpsideDown }
 
+    /// Just unfolded with the phone upright: held upright until it's turned sideways.
+    private(set) static var holdUpright = false
+    private static var lastPosture: Posture = .other
+    private static var observing = false
+
+    /// What to allow on arriving at `posture` with the phone physically `device`: upright only
+    /// when it was just opened and isn't being held sideways.
+    static func holdsUpright(arriving posture: Posture, from previous: Posture, device: UIDeviceOrientation) -> Bool {
+        posture == .open && previous == .closed && !device.isLandscape
+    }
+
     /// For the app delegate: what this window may turn to now.
     static func supported(for window: UIWindow?) -> UIInterfaceOrientationMask {
         guard let screen = window?.windowScene?.screen else { return .allButUpsideDown }
-        return allowed(posture(screen: screen.bounds.size))
+        return holdUpright ? .portrait : allowed(posture(screen: screen.bounds.size))
+    }
+
+    /// Called whenever the game's screen changes size (fold, unfold, turn).
+    static func screenChanged(_ size: CGSize, scene: UIWindowScene?) {
+        startObserving()
+        let now = posture(screen: size)
+        defer { lastPosture = now }
+        guard now != lastPosture else { return }
+        if holdsUpright(arriving: now, from: lastPosture, device: UIDevice.current.orientation) {
+            holdUpright = true
+            update(scene)
+        } else if holdUpright, now != .open {
+            holdUpright = false
+            update(scene)
+        }
+    }
+
+    private static func startObserving() {
+        guard !observing else { return }
+        observing = true
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                // Turned sideways on purpose: let go.
+                guard holdUpright, UIDevice.current.orientation.isLandscape else { return }
+                holdUpright = false
+                update(nil)
+            }
+        }
+    }
+
+    private static func update(_ scene: UIWindowScene?) {
+        let scenes = scene.map { [$0] } ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            for window in scene.windows { window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+            if holdUpright {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            }
+        }
+    }
+}
+
+/// Settings › About: tap the version seven times to show (or hide) a small panel over the
+/// game with what the app sees of the screen. Shown only on screen; nothing is logged or sent.
+enum FoldDiagnostics {
+    static let key = "debug.foldOverlay"
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+
+    @MainActor static func text(size: CGSize, insets: UIEdgeInsets, scene: UIWindowScene?) -> String {
+        func name(_ o: UIInterfaceOrientation) -> String {
+            switch o {
+            case .portrait: "portrait"
+            case .portraitUpsideDown: "upside down"
+            case .landscapeLeft: "landscape left"
+            case .landscapeRight: "landscape right"
+            default: "unknown"
+            }
+        }
+        func name(_ o: UIDeviceOrientation) -> String {
+            switch o {
+            case .portrait: "portrait"
+            case .portraitUpsideDown: "upside down"
+            case .landscapeLeft: "landscape left"
+            case .landscapeRight: "landscape right"
+            case .faceUp: "face up"
+            case .faceDown: "face down"
+            default: "unknown"
+            }
+        }
+        let posture = FoldOrientation.posture(screen: size)
+        var lines = [
+            "screen \(Int(size.width))×\(Int(size.height))  posture \(posture)",
+            "interface \(scene.map { name($0.effectiveGeometry.interfaceOrientation) } ?? "?")  device \(name(UIDevice.current.orientation))",
+            "insets t\(Int(insets.top)) l\(Int(insets.left)) b\(Int(insets.bottom)) r\(Int(insets.right))",
+            "hold upright \(FoldOrientation.holdUpright)",
+        ]
+        if posture == .closed { lines.append("case hinge \(ClosedLidLayout.hingeEdge(size: size, insets: insets))") }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -48,7 +142,10 @@ extension View {
 private struct FollowsFold: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .onAppear { FoldOrientation.gameShowing = true }
+            .onAppear {
+                FoldOrientation.gameShowing = true
+                UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            }
             .onDisappear { FoldOrientation.gameShowing = false }
     }
 }

@@ -53,6 +53,13 @@ struct GameInfoView: View {
                         Text("Default").tag(String?.none)
                         ForEach(SkinColor.allCases) { Text($0.title).tag(String?.some($0.rawValue)) }
                     }
+                    if !game.platform.hasTouchScreen {
+                        Picker("Stretch to Fill", selection: setting(\.stretch)) {
+                            Text("Default").tag(Bool?.none)
+                            Text("On").tag(Bool?.some(true))
+                            Text("Off").tag(Bool?.some(false))
+                        }
+                    }
                     Toggle("Own Volume", isOn: Binding(get: { settings.volume != nil },
                                                        set: { on in library.updateExtras(of: game) { $0.settings.volume = on ? 1 : nil } }))
                     if let volume = settings.volume {

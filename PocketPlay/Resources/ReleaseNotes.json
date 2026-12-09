@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.7.2",
+    "notes": [
+      "Duo: the closed DS case is turned so its hinge bar, with the power and charge lights, sits on the phone's hinge side.",
+      "Duo: opening the phone while holding it upright keeps the game upright. Turn the phone sideways and it follows.",
+      "Settings › Display › Stretch to Fill (off by default): in Full-Screen and controller mode the picture fills the whole screen, clear of the camera island. Each game can override it in Game Settings. It does not apply to skins.",
+      "Settings › Display › DS/3DS Screens: Stacked (default) or Side by Side for landscape Full-Screen. Side by Side puts the touch screen on the left and the top screen on the right, both larger. Buttons over the screens are see-through, and touches between them go to the game.",
+      "Screen details: in Settings › Credits, tap Version seven times to show a small panel during games with the screen size, orientation and fold state. Tap seven times again to hide it. Nothing is recorded or sent."
+    ]
+  },
+  {
     "version": "0.7.1",
     "notes": [
       "Duo: games follow how you hold the phone, open or closed. Upright stays upright and sideways stays sideways; folding no longer turns the game.",

@@ -58,13 +58,14 @@ struct DuoLid {
 struct ClosedLidLayout {
     enum Edge: Equatable { case top, bottom, left, right }
 
-    /// The cover screen edge by the phone's hinge. The cover screen is upright with its
-    /// camera hole top-right and the hinge down its right-hand edge (see `FoldOrientation`);
-    /// sideways, iOS reports the hole's side as an inset: on the left with the hinge on top,
-    /// on the right with it underneath.
+    /// The cover screen edge by the phone's hinge: the edge across from the camera hole.
+    /// On the real phone the cover camera sits at the outer edge, away from the hinge (as on
+    /// any flip phone), and iOS reports the hole's side as an inset. So with the inset on the
+    /// left the hinge is on the right; sideways, inset on the left means the hinge is at the
+    /// bottom. (0.6.2–0.7.1 assumed the hole was by the hinge, which drew the case upside down.)
     static func hingeEdge(size: CGSize, insets: UIEdgeInsets) -> Edge {
-        if size.height > size.width { return insets.left > insets.right ? .left : .right }
-        return insets.right > insets.left ? .bottom : .top
+        if size.height > size.width { return insets.left > insets.right ? .right : .left }
+        return insets.left > insets.right ? .bottom : .top
     }
 
     let edge: Edge

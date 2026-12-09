@@ -192,6 +192,8 @@ struct SkinLayout {
     var circlePad: CGRect = .zero
     /// Full-screen landscape: the game fills the display and see-through controls float over it.
     var overlay = false
+    /// Stretch to Fill: the picture fills `screen` whatever its shape.
+    var stretched = false
     /// Presses A and B together (full-screen landscape).
     var ab: CGRect = .zero
     var roundStartSelect = false
@@ -296,7 +298,8 @@ struct SkinLayout {
 
     init() {}
 
-    init(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, fullScreen: Bool = false) {
+    init(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, fullScreen: Bool = false,
+         stretch: Bool = false, dsScreens: DSScreensSetting = .stacked) {
         let aspect = DisplaySettings.aspect(for: platform)
         self.size = size
         hasShoulders = platform.hasShoulders
@@ -315,6 +318,11 @@ struct SkinLayout {
             let short = size.height, long = size.width
             if fullScreen {
                 layoutOverlay(size: size, insets: insets, aspect: aspect)
+                if hasTouchScreen && dsScreens == .sideBySide {
+                    placeScreensSideBySide(size: size, insets: insets, threeDS: platform == .n3ds)
+                } else if stretch && !hasTouchScreen {
+                    stretchToRoom(size: size, insets: insets)
+                }
             } else if short >= 440 && short < 560 && short / long > 0.6 {
                 // The folded foldable on its side: nearly square, so the screen
                 // goes on top and every control along the bottom.
@@ -1099,6 +1107,32 @@ struct SkinLayout {
         menu = Self.pill(center: CGPoint(x: w / 2 - 36, y: top + 12), width: 64, height: 24)
         home = Self.pill(center: CGPoint(x: w / 2 + 36, y: top + 12), width: 64, height: 24)
         blackBezel = true
+    }
+
+    /// Stretch to Fill: the picture takes the whole room clear of the island, whatever its shape.
+    mutating func stretchToRoom(size: CGSize, insets: UIEdgeInsets) {
+        screen = Self.gameRoom(size: size, insets: insets)
+        if !bezel.isEmpty { bezel = screen }
+        stretched = true
+    }
+
+    /// Full-Screen sideways, DS and 3DS: the two screens side by side, as large as fits, the
+    /// touch screen on the left (under the d-pad's edge) and the top screen on the right
+    /// (under A/B/X/Y), so the keys cover as little of the touch screen as they can. A touch
+    /// that starts on a key is that key; anywhere else on the touch screen goes to the game.
+    mutating func placeScreensSideBySide(size: CGSize, insets: UIEdgeInsets, threeDS: Bool) {
+        let room = Self.gameRoom(size: size, insets: insets)
+        let topAspect = Self.topScreenAspect(threeDS: threeDS), lowerAspect: CGFloat = 4.0 / 3.0
+        let gap = Self.controllerOnlyScreenGap
+        let s = min(room.height, (room.width - gap) / (topAspect + lowerAspect))
+        let width = s * (topAspect + lowerAspect) + gap
+        let x0 = size.width / 2 - width / 2, y0 = size.height / 2 - s / 2
+        lowerScreen = CGRect(x: x0, y: y0, width: s * lowerAspect, height: s)
+        upperScreen = CGRect(x: lowerScreen.maxX + gap, y: y0, width: s * topAspect, height: s)
+        upperBezel = upperScreen
+        lowerBezel = lowerScreen
+        screen = upperScreen.union(lowerScreen)
+        bezel = screen
     }
 
     /// The pad's A, B, X and Y as a diamond the d-pad's size, mirroring the d-pad
@@ -2490,6 +2524,25 @@ final class SkinView: UIView {
 /// Landscape as the whole display for the game, with see-through controls over it.
 enum FullScreenSetting {
     static let key = "fullScreenLandscape"
+}
+
+/// Settings › Display › "Stretch to Fill" (off unless chosen; a game may choose for itself):
+/// with no skin round it (Full-Screen sideways, or controller mode) the picture fills the room
+/// clear of the island instead of keeping its shape. Skins and touch screens are never stretched.
+enum StretchSetting {
+    static let key = "display.stretchToFill"
+    static func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
+}
+
+/// Settings › Display › "DS/3DS Screens" in Full-Screen sideways: stacked (as before) or side by side.
+enum DSScreensSetting: String, CaseIterable, Identifiable {
+    case stacked, sideBySide
+    static let key = "display.dsScreens"
+    var id: String { rawValue }
+    var title: String { self == .stacked ? "Stacked" : "Side by Side" }
+    static func current(_ defaults: UserDefaults = .standard) -> DSScreensSetting {
+        defaults.string(forKey: key).flatMap(DSScreensSetting.init(rawValue:)) ?? .stacked
+    }
 }
 
 enum HapticsSetting {
