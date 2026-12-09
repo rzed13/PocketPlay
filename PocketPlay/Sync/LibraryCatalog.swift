@@ -25,8 +25,8 @@ final class OpenGames {
 ///
 /// "<Game>" is the name the battery save already has (the game file's name),
 /// so it's the same on every device. On the iPhone nothing moves: battery
-/// saves stay in Files › PocketPlay › Saves, and states stay in the app's
-/// private storage, where the resume point is slot 0.
+/// saves stay in Files › PocketPlay › Saves, and states in Files › PocketPlay
+/// › States › <Game>, where the resume point is slot 0.
 struct LibraryCatalog: SyncCatalog {
     /// Battery saves folder (flat, as the Files app shows it).
     let savesFolder: URL
@@ -46,7 +46,7 @@ struct LibraryCatalog: SyncCatalog {
         var folders: [String: URL] = [:], checksums: [String: String] = [:]
         for game in library.games {
             let folder = Self.gameFolder(forSave: library.saveURL(for: game))
-            folders[folder] = library.statesFolder(for: game)
+            folders[folder] = library.statesFolderURL(for: game)
             checksums[folder] = game.romChecksum
         }
         self.init(savesFolder: library.savesFolder, stateFolders: folders, checksums: checksums)

@@ -41,7 +41,7 @@ The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
 | --- | --- |
 | `EmuCore/` | C API over the cores (load a game, run a frame, video, audio, save states) and our own audio resampler |
 | `PocketPlay/Library/` | Imported games (in the Files app's PocketPlay folder), their states and box art |
-| `PocketPlay/Sync/` | Save sync through iCloud Drive or Google Drive |
+| `PocketPlay/Sync/` | Save and game sync through iCloud Drive or Google Drive |
 | `PocketPlay/Emulation/` | Frame loop thread, audio output, save-state slots |
 | `PocketPlay/Input/` | Pressed-button state, game controllers and keyboards |
 | `PocketPlay/Views/` | Library, game screen, touch controls, save states, acknowledgements |
@@ -63,12 +63,13 @@ The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
 - DS through melonDS's interpreter, with its free BIOS replacement and generated firmware (no system files needed). Both screens show stacked, and the lower one takes touches
 - 3DS through Azahar's FastInterp interpreter and its Vulkan renderer (on Metal through MoltenVK), with a circle pad on the touch controls. No console keys or system files are included, so only games that aren't encrypted open; this core is demanding, and many games run below full speed on today's iPhones
 - Battery saves, written by the core next to each game
-- 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background
+- 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background. States are in the Files app under PocketPlay › States › <game> (slot-0 is the resume point), next to the battery saves in PocketPlay › Saves
 - Touch controls laid out for portrait and landscape, with haptics; L/R for GBA, SNES, DS and 3DS games
 - MFi, Xbox and PlayStation controllers and hardware keyboards (touch controls hide when a controller is connected)
 - Fast forward (3x), mute, restart
 - Box art found from each game's checksum, header or title
 - Save sync through iCloud Drive or Google Drive: each game's battery save, resume point and save states travel together, and a game changed on two devices waits for you to choose
+- Game sync (off until turned on in Settings › Save Sync): the player's own game files are copied between their own devices through the same iCloud Drive or Google Drive account, matched by checksum, on Wi-Fi unless mobile data is allowed. A game deleted on one device stays on the others and in the cloud, and isn't downloaded there again unless asked for. There's no catalog of games and nothing is shared between people
 - DS online play through community-run servers (Wiimmfi, WiiLink WFC, AltWFC or an address you enter)
 - Acknowledgements screen with the mGBA credit, MPL 2.0 text and a link to the exact source version
 

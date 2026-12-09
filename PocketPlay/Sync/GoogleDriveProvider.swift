@@ -17,6 +17,8 @@ enum GoogleDriveConfig {
     /// Access only to files this app creates (its "PocketPlay Saves" folder).
     static let scope = "https://www.googleapis.com/auth/drive.file"
     static let folderName = "PocketPlay Saves"
+    /// Game files (game sync), beside the saves folder.
+    static let gamesFolderName = "PocketPlay Games"
 
     static var isConfigured: Bool { !clientID.isEmpty }
     /// Google's iOS clients use the reversed client ID as the redirect scheme.
@@ -34,12 +36,21 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
     private static let keychainService = "PocketPlay.GoogleDrive"
     private static let emailKey = "googleDriveEmail"
 
+    /// The Drive folder this provider works in: saves, or game files.
+    let rootName: String
+
+    init(rootName: String = GoogleDriveConfig.folderName) {
+        self.rootName = rootName
+        super.init()
+    }
+
     // The access token and any refresh under way, under `tokenLock`: several
-    // sync requests can ask for a token at once.
-    private let tokenLock = NSLock()
-    private var accessToken: String?
-    private var accessTokenExpiry = Date.distantPast
-    private var refreshing: Task<String, Error>?
+    // sync requests can ask for a token at once. Shared by the saves and games
+    // providers, which use the same sign-in.
+    private static let tokenLock = NSLock()
+    private static var accessToken: String?
+    private static var accessTokenExpiry = Date.distantPast
+    private static var refreshing: Task<String, Error>?
     private var folderID: String?
     /// Subfolders of "PocketPlay Saves" by path, e.g. "Pokemon Yellow/States".
     private var folderIDs: [String: String] = [:]
@@ -105,13 +116,18 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
             URLSession.shared.dataTask(with: request).resume()
         }
         Self.refreshToken = nil
-        tokenLock.withLock {
-            accessToken = nil
-            refreshing = nil
+        Self.tokenLock.withLock {
+            Self.accessToken = nil
+            Self.refreshing = nil
         }
+        forgetFolders()
+        UserDefaults.standard.removeObject(forKey: Self.emailKey)
+    }
+
+    /// Forgets folder IDs, which belong to the account signed in.
+    func forgetFolders() {
         folderID = nil
         folderIDs = [:]
-        UserDefaults.standard.removeObject(forKey: Self.emailKey)
     }
 
     // MARK: SaveSyncProvider
@@ -247,14 +263,14 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
 
     private func folderIdentifier() async throws -> String {
         if let folderID { return folderID }
-        let query = "name='\(GoogleDriveConfig.folderName)' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+        let query = "name='\(Self.quoted(rootName))' and mimeType='application/vnd.google-apps.folder' and trashed=false"
         let found = try await json(request(path: "drive/v3/files?fields=files(id)&q=" + Self.escape(query)))
         if let id = (found["files"] as? [[String: Any]])?.first?["id"] as? String {
             folderID = id
             return id
         }
         let body = try JSONSerialization.data(withJSONObject: [
-            "name": GoogleDriveConfig.folderName,
+            "name": rootName,
             "mimeType": "application/vnd.google-apps.folder",
         ])
         let created = try await json(request(path: "drive/v3/files?fields=id", method: "POST", body: body,
@@ -277,7 +293,7 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            if status == 401 { tokenLock.withLock { accessToken = nil } }
+            if status == 401 { Self.tokenLock.withLock { Self.accessToken = nil } }
             throw SyncError.server("Google Drive error \(status).")
         }
         return data
@@ -304,12 +320,12 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
 
     /// A current access token. Requests that need one at the same time share a single refresh.
     private func validAccessToken() async throws -> String {
-        let task: Task<String, Error> = try tokenLock.withLock {
-            if let accessToken, accessTokenExpiry > Date().addingTimeInterval(60) {
+        let task: Task<String, Error> = try Self.tokenLock.withLock {
+            if let accessToken = Self.accessToken, Self.accessTokenExpiry > Date().addingTimeInterval(60) {
                 let token = accessToken
                 return Task { token }
             }
-            if let refreshing { return refreshing }
+            if let refreshing = Self.refreshing { return refreshing }
             guard let refresh = Self.refreshToken else { throw SyncError.notSignedIn }
             let task = Task { () throws -> String in
                 let tokens = try await self.tokenRequest(["grant_type": "refresh_token", "refresh_token": refresh])
@@ -318,10 +334,10 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
                 }
                 return token
             }
-            refreshing = task
+            Self.refreshing = task
             return task
         }
-        defer { tokenLock.withLock { if refreshing == task { refreshing = nil } } }
+        defer { Self.tokenLock.withLock { if Self.refreshing == task { Self.refreshing = nil } } }
         return try await task.value
     }
 
@@ -329,9 +345,9 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
     private func store(_ tokens: [String: Any]) -> String? {
         let token = tokens["access_token"] as? String
         let seconds = (tokens["expires_in"] as? Double) ?? Double(tokens["expires_in"] as? Int ?? 3600)
-        tokenLock.withLock {
-            accessToken = token
-            accessTokenExpiry = Date().addingTimeInterval(seconds)
+        Self.tokenLock.withLock {
+            Self.accessToken = token
+            Self.accessTokenExpiry = Date().addingTimeInterval(seconds)
         }
         return token
     }
@@ -373,6 +389,166 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         }
     }
 
+    // MARK: Game files
+
+    /// Uploads at least this big go in parts (Drive's resumable upload), read from disk part by part.
+    static let resumableThreshold: Int64 = 5 << 20
+    /// Each part; a multiple of 256 KB, as Drive requires.
+    private static let partSize = 16 << 20
+    private static let sessionsKey = "googleDrive.uploadSessions"
+
+    private func send(_ request: URLRequest, upload: Data?) async throws -> (Data, HTTPURLResponse) {
+        let (data, response): (Data, URLResponse)
+        if let upload {
+            (data, response) = try await URLSession.shared.upload(for: request, from: upload)
+        } else {
+            (data, response) = try await URLSession.shared.data(for: request)
+        }
+        guard let http = response as? HTTPURLResponse else { throw SyncError.server("Google Drive didn't answer.") }
+        if http.statusCode == 401 { Self.tokenLock.withLock { Self.accessToken = nil } }
+        return (data, http)
+    }
+
+    /// The game files: everything directly in the folder.
+    func listFiles() async throws -> [RemoteSave] {
+        let root = try await folderIdentifier()
+        return try await children(of: root).compactMap { file in
+            guard file["mimeType"] as? String != Self.folderType, let name = file["name"] as? String else { return nil }
+            return Self.remoteSave(from: file, path: name)
+        }
+    }
+
+    func uploadFile(_ local: URL, as path: String, replacing existing: RemoteSave?,
+                    progress: @escaping (Int64) -> Void) async throws -> RemoteSave {
+        let values = try local.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let size = Int64(values.fileSize ?? 0)
+        guard size >= Self.resumableThreshold else {
+            let stored = try await upload(local, as: path, modified: Date(), replacing: existing)
+            progress(size)
+            return stored
+        }
+        // A session from an earlier, interrupted sync for this same file carries on where it stopped.
+        let key = "\(rootName)/\(path)|\(size)|\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        var sessions = UserDefaults.standard.dictionary(forKey: Self.sessionsKey) as? [String: String] ?? [:]
+        var offset: Int64 = 0
+        var session: URL?
+        if let saved = sessions[key].flatMap(URL.init(string:)), let sent = try await uploadedBytes(of: saved, size: size) {
+            session = saved
+            offset = sent
+        }
+        if session == nil {
+            session = try await startUpload(of: path, size: size, replacing: existing)
+            sessions[key] = session!.absoluteString
+            UserDefaults.standard.set(sessions, forKey: Self.sessionsKey)
+        }
+        defer {
+            var all = UserDefaults.standard.dictionary(forKey: Self.sessionsKey) as? [String: String] ?? [:]
+            all[key] = nil
+            UserDefaults.standard.set(all, forKey: Self.sessionsKey)
+        }
+        let handle = try FileHandle(forReadingFrom: local)
+        defer { try? handle.close() }
+        var failures = 0
+        while true {
+            progress(offset)
+            let length = Int(min(Int64(Self.partSize), size - offset))
+            try handle.seek(toOffset: UInt64(offset))
+            let part = try autoreleasepool { try handle.read(upToCount: length) } ?? Data()
+            var request = URLRequest(url: session!)
+            request.httpMethod = "PUT"
+            request.setValue("Bearer \(try await validAccessToken())", forHTTPHeaderField: "Authorization")
+            request.setValue("bytes \(offset)-\(offset + Int64(part.count) - 1)/\(size)", forHTTPHeaderField: "Content-Range")
+            do {
+                let (data, response) = try await send(request, upload: part)
+                switch response.statusCode {
+                case 200, 201:
+                    progress(size)
+                    let stored = (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+                    guard let save = Self.remoteSave(from: stored, path: path) else {
+                        throw SyncError.server("Google Drive didn't confirm the upload of \(path).")
+                    }
+                    return save
+                case 308:
+                    offset = Self.endOfRange(response) ?? (offset + Int64(part.count))
+                    failures = 0
+                    continue
+                case 404, 410:
+                    throw SyncError.server("Google Drive ended the upload of \(path). Sync again to start over.")
+                default:
+                    throw SyncError.server("Google Drive error \(response.statusCode).")
+                }
+            } catch let error as URLError {
+                // A dropped connection: ask how much arrived and carry on, a few times.
+                failures += 1
+                guard failures <= 3, let sent = try await uploadedBytes(of: session!, size: size) else { throw error }
+                offset = sent
+            }
+        }
+    }
+
+    /// Starts a resumable upload and returns its session address.
+    private func startUpload(of path: String, size: Int64, replacing existing: RemoteSave?) async throws -> URL {
+        var metadata: [String: Any] = ["modifiedTime": Self.formatDate(Date())]
+        var request: URLRequest
+        if let existing {
+            request = try await self.request(path: "upload/drive/v3/files/\(existing.id)?uploadType=resumable&fields=\(Self.fileFields)",
+                                             method: "PATCH", body: nil, contentType: "application/json; charset=UTF-8")
+        } else {
+            metadata["name"] = (path as NSString).lastPathComponent
+            metadata["parents"] = [try await folder(at: (path as NSString).deletingLastPathComponent)]
+            request = try await self.request(path: "upload/drive/v3/files?uploadType=resumable&fields=\(Self.fileFields)",
+                                             method: "POST", body: nil, contentType: "application/json; charset=UTF-8")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: metadata)
+        request.setValue("application/octet-stream", forHTTPHeaderField: "X-Upload-Content-Type")
+        request.setValue("\(size)", forHTTPHeaderField: "X-Upload-Content-Length")
+        let (_, response) = try await send(request, upload: nil)
+        guard (200..<300).contains(response.statusCode),
+              let location = response.value(forHTTPHeaderField: "Location"), let url = URL(string: location) else {
+            throw SyncError.server("Google Drive error \(response.statusCode).")
+        }
+        return url
+    }
+
+    /// How much of a resumable upload Drive has, or nil if the session is gone (or already complete).
+    private func uploadedBytes(of session: URL, size: Int64) async throws -> Int64? {
+        var request = URLRequest(url: session)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer \(try await validAccessToken())", forHTTPHeaderField: "Authorization")
+        request.setValue("bytes */\(size)", forHTTPHeaderField: "Content-Range")
+        guard let (_, response) = try? await send(request, upload: Data()), response.statusCode == 308 else { return nil }
+        return Self.endOfRange(response) ?? 0
+    }
+
+    /// The byte after the last one Drive has, from its "Range: bytes=0-N" answer.
+    private static func endOfRange(_ response: HTTPURLResponse) -> Int64? {
+        guard let range = response.value(forHTTPHeaderField: "Range"),
+              let last = range.split(separator: "-").last.flatMap({ Int64($0) }) else { return nil }
+        return last + 1
+    }
+
+    func downloadFile(_ remote: RemoteSave, to local: URL, progress: @escaping (Int64) -> Void) async throws {
+        let request = try await request(path: "drive/v3/files/\(remote.id)?alt=media")
+        let watcher = DownloadProgress(progress)
+        let (temp, response) = try await URLSession.shared.download(for: request, delegate: watcher)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            if status == 401 { Self.tokenLock.withLock { Self.accessToken = nil } }
+            throw SyncError.server("Google Drive error \(status).")
+        }
+        try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: local)
+        try FileManager.default.moveItem(at: temp, to: local)
+    }
+
+    /// Moves the file to the Drive bin, where it can be got back for 30 days.
+    func deleteFile(_ remote: RemoteSave) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["trashed": true])
+        _ = try await json(request(path: "drive/v3/files/\(remote.id)?fields=id", method: "PATCH", body: body,
+                                   contentType: "application/json"))
+    }
+
     // MARK: Formatting
 
     private static func escape(_ value: String) -> String {
@@ -402,6 +578,20 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
+    }
+}
+
+extension GoogleDriveProvider: GameFileProvider {}
+
+/// Passes a download's progress on as it arrives.
+private final class DownloadProgress: NSObject, URLSessionTaskDelegate {
+    private let report: (Int64) -> Void
+    private var observation: NSKeyValueObservation?
+
+    init(_ report: @escaping (Int64) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.observe(\.countOfBytesReceived) { [report] task, _ in report(task.countOfBytesReceived) }
     }
 }
 
