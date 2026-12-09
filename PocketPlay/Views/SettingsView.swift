@@ -127,7 +127,7 @@ struct AudioSettingsView: View {
 
 struct DisplaySettingsView: View {
     @AppStorage(ScreenFilter.key) private var filter = ScreenFilter.none.rawValue
-    @AppStorage(DisplaySettings.snesScanlines) private var snesScanlines = false
+    @AppStorage(DisplaySettings.gbScaling) private var gbScaling = DisplayScaling.sharp.rawValue
     @AppStorage(DisplaySettings.snesScaling) private var snesScaling = DisplayScaling.sharp.rawValue
     @AppStorage(DisplaySettings.snesAspect) private var snesAspect = SNESAspect.pixelPerfect.rawValue
     @AppStorage(DisplaySettings.ndsScaling) private var ndsScaling = DisplayScaling.sharp.rawValue
@@ -137,12 +137,16 @@ struct DisplaySettingsView: View {
 
     var body: some View {
         Form {
+            ScreenFitSettingsSection()
+
             Section {
                 Picker("Screen Effect", selection: $filter) {
                     ForEach(ScreenFilter.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                TVEffectPicker(.gb)
+                scalingPicker($gbScaling)
             } header: {
                 Text("Game Boy, Game Boy Color & GBA")
             } footer: {
@@ -150,7 +154,7 @@ struct DisplaySettingsView: View {
             }
 
             Section {
-                Toggle("Scanlines", isOn: $snesScanlines)
+                TVEffectPicker(.snes)
                 scalingPicker($snesScaling)
                 Picker("Aspect Ratio", selection: $snesAspect) {
                     ForEach(SNESAspect.allCases) { Text($0.title).tag($0.rawValue) }
@@ -158,12 +162,13 @@ struct DisplaySettingsView: View {
             } header: {
                 Text("SNES")
             } footer: {
-                Text("Scanlines darken the gaps between rows, as a CRT TV did. 4:3 stretches the picture to the shape TVs showed it; 8:7 keeps every pixel square.")
+                Text("4:3 stretches the picture to the shape TVs showed it; 8:7 keeps every pixel square.")
             }
 
             Section {
                 scalingPicker($ndsScaling)
                 Toggle("LCD Grid", isOn: $ndsGrid)
+                TVEffectPicker(.nds)
             } header: {
                 Text("DS")
             }
@@ -175,6 +180,7 @@ struct DisplaySettingsView: View {
                     }
                 }
                 scalingPicker($n3dsScaling)
+                TVEffectPicker(.n3ds)
             } header: {
                 Text("3DS")
             } footer: {
@@ -183,7 +189,7 @@ struct DisplaySettingsView: View {
 
             Section {
             } footer: {
-                Text("Sharp keeps game pixels square; Smooth blends them. Each console's settings apply to that console only. Screenshots and save-state pictures always use the plain image.")
+                Text("Scanlines darken the gaps between rows, as an old TV did; CRT adds the curved glass and the red, green and blue glow of its phosphors. Sharp keeps game pixels square; Smooth blends them. Each console's settings apply to that console only. Screenshots and save-state pictures always use the plain image.")
             }
         }
         .navigationTitle("Display")

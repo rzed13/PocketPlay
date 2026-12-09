@@ -106,6 +106,17 @@ extension GameLibrary {
     }
 
     /// Takes a patch off a game. Its own save, if it had one, goes to Sync Backups.
+    /// Puts the patches in a new order; they're applied (and synced) in that order.
+    func movePatches(of game: Game, from offsets: IndexSet, to destination: Int) {
+        updateExtras(of: game) { extras in
+            let moving = offsets.sorted().map { extras.patches[$0] }
+            var rest = extras.patches.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
+            let before = offsets.filter { $0 < destination }.count
+            rest.insert(contentsOf: moving, at: min(destination - before, rest.count))
+            extras.patches = rest
+        }
+    }
+
     func removePatch(_ patch: GamePatch, from game: Game) {
         let fm = FileManager.default
         let folder = GameExtras.patchesURL(in: extrasFolder(for: game))

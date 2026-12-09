@@ -6,7 +6,7 @@ import Foundation
 
 /// A screen effect chosen for one game, in place of Settings › Display.
 enum GameScreenEffect: String, Codable, CaseIterable, Identifiable {
-    case plain, smooth, lcdGrid, scanlines, colorCorrection
+    case plain, smooth, lcdGrid, scanlines, colorCorrection, crt
 
     var id: String { rawValue }
 
@@ -17,15 +17,16 @@ enum GameScreenEffect: String, Codable, CaseIterable, Identifiable {
         case .lcdGrid: return "LCD Grid"
         case .scanlines: return "Scanlines"
         case .colorCorrection: return "Color Correction"
+        case .crt: return "CRT"
         }
     }
 
     static func choices(for platform: GamePlatform) -> [GameScreenEffect] {
         switch platform {
-        case .gb, .gbc, .gba: return [.plain, .lcdGrid, .colorCorrection, .smooth]
-        case .snes: return [.plain, .scanlines, .smooth]
-        case .nds: return [.plain, .lcdGrid, .smooth]
-        case .n3ds: return [.plain, .smooth]
+        case .gb, .gbc, .gba: return [.plain, .lcdGrid, .colorCorrection, .smooth, .scanlines, .crt]
+        case .snes: return [.plain, .scanlines, .crt, .smooth]
+        case .nds: return [.plain, .lcdGrid, .smooth, .scanlines, .crt]
+        case .n3ds: return [.plain, .smooth, .scanlines, .crt]
         }
     }
 
@@ -36,6 +37,7 @@ enum GameScreenEffect: String, Codable, CaseIterable, Identifiable {
         case .lcdGrid: return DisplayOptions(lcdGrid: true, ghosting: true)
         case .scanlines: return DisplayOptions(scanlines: true)
         case .colorCorrection: return DisplayOptions(colorCorrection: true)
+        case .crt: return DisplayOptions(crt: true)
         }
     }
 }

@@ -81,11 +81,20 @@ struct GameInfoView: View {
                     .onDelete { offsets in
                         for patch in offsets.map({ extras.patches[$0] }) { library.removePatch(patch, from: game) }
                     }
+                    .onMove { from, to in
+                        library.movePatches(of: game, from: from, to: to)
+                    }
                     Button { addingPatch = true } label: { Label("Add Patch…", systemImage: "plus") }
                 } header: {
-                    Text("Patches")
+                    HStack {
+                        Text("Patches")
+                        Spacer()
+                        if extras.patches.count > 1 {
+                            EditButton().font(.subheadline).textCase(nil)
+                        }
+                    }
                 } footer: {
-                    Text("IPS, BPS or UPS patches, such as translations and fixes. They're applied when the game starts; the game file itself isn't changed. Patches are applied in this order.")
+                    Text("IPS, BPS or UPS patches, such as translations and fixes. They're applied when the game starts; the game file itself isn't changed. Patches are applied in this order: tap Edit and drag to change it.")
                 }
             }
             .navigationTitle(game.title)

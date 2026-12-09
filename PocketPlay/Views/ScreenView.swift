@@ -141,7 +141,7 @@ final class ScreenUIView: UIView {
                 self.options = now
                 self.pipe.set(options: now, platform: self.platform)
             }
-            if self.displayAspect != self.lastAspect { self.setNeedsLayout() }
+            if self.displayAspect != self.lastAspect || ScreenFit.current() != self.lastFit { self.setNeedsLayout() }
         }
         tvObserver = NotificationCenter.default.addObserver(
             forName: .tvOutputChanged, object: nil, queue: .main) { [weak self] _ in
@@ -163,6 +163,7 @@ final class ScreenUIView: UIView {
         platform == .snes && DisplaySettings.snesAspect() == .tv ? SNESAspect.tv.ratio : nil
     }
     private var lastAspect: CGFloat?
+    private var lastFit: ScreenFit?
 
     func show(_ frame: VideoFrame) {
         lastFrame = frame
@@ -206,15 +207,13 @@ final class ScreenUIView: UIView {
         lastAspect = displayAspect
         // A stretched picture's width follows its height; its pixels aren't square, so it isn't snapped.
         let shown = lastAspect.map { CGSize(width: imageSize.height * $0, height: imageSize.height) } ?? imageSize
-        let fitScale = min(bounds.width / shown.width, bounds.height / shown.height)
-        let devicePixels = fitScale * displayScale
-        let integerScale = floor(devicePixels) / displayScale
-        let snap = lastAspect == nil && !platform.hasTouchScreen && devicePixels < 4 && integerScale >= 1
-            && integerScale / fitScale > 0.85
-        let scale = snap ? integerScale : fitScale
-        let size = CGSize(width: shown.width * scale, height: shown.height * scale)
-        let rect = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
-                          width: size.width, height: size.height)
+        // Settings › Display › Screen sizes and places it; a touch screen keeps filling its window.
+        let fit = platform.hasTouchScreen ? ScreenFit() : ScreenFit.current()
+        lastFit = fit
+        var used = fit
+        if lastAspect != nil { used.integer = false }   // a stretched picture has no whole multiple
+        let rect = used.frame(for: shown, in: bounds, displayScale: displayScale,
+                              snapSmall: lastAspect == nil && !platform.hasTouchScreen)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         metalLayer.frame = rect
@@ -391,7 +390,7 @@ final class ScreenRenderer {
         var ghosting: Float
         var smooth: Int32 = 0
         var scanlines: Int32 = 0
-        var pad0: Float = 0
+        var crt: Float = 0
         var pad1 = SIMD2<Float>(0, 0)
         var uvRect = SIMD4<Float>(0, 0, 1, 1)
     }
@@ -487,7 +486,8 @@ final class ScreenRenderer {
             correction: options.colorCorrection ? correction : 0,
             ghosting: options.ghosting ? 0.25 : 0,
             smooth: options.smooth ? 1 : 0,
-            scanlines: options.scanlines ? 1 : 0)
+            scanlines: options.scanlines ? 1 : 0,
+            crt: options.crt ? 1 : 0)
         // Marked busy until this draw finishes, so `upload` leaves them alone.
         let used = [current, previous ?? current].map(ObjectIdentifier.init)
         busyLock.lock()

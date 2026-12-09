@@ -22,7 +22,7 @@ struct ScreenParams {
     float ghosting;      // share of the previous frame mixed in (LCD response)
     int smooth;          // 1 = blend between game pixels instead of keeping them square
     int scanlines;       // 1 = dark lines between the picture's rows, as on a CRT
-    float pad0;
+    float crt;           // 1 = the CRT look: curved glass, phosphor mask, scanlines
     float2 pad1;
     float4 uvRect;       // the part of the frame drawn: origin, size (0...1)
 };
@@ -62,7 +62,19 @@ fragment float4 screen_fragment(ScreenVertexOut in [[stage_in]],
                                 constant ScreenParams &p [[buffer(0)]]) {
     constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
-    float2 uv = p.uvRect.xy + in.uv * p.uvRect.zw;
+    float2 local = in.uv;
+    float edge = 1.0;
+    if (p.crt > 0) {
+        // Curved glass: points pushed outward the further they are from the middle.
+        float2 d = local * 2.0 - 1.0;
+        d *= 1.0 + 0.045 * dot(d, d);
+        local = d * 0.5 + 0.5;
+        if (any(local < 0.0) || any(local > 1.0)) return float4(0, 0, 0, 1);
+        // Darker towards the rounded corners.
+        float2 v = local * (1.0 - local);
+        edge = saturate(pow(v.x * v.y * 18.0, 0.22));
+    }
+    float2 uv = p.uvRect.xy + local * p.uvRect.zw;
     float3 c;
     if (p.smooth != 0) {
         // Blended, but never with the other piece of the frame (the DS's other screen).
@@ -98,6 +110,19 @@ fragment float4 screen_fragment(ScreenVertexOut in [[stage_in]],
             c *= mask * 1.06;
         }
         c *= grid;
+    }
+    if (p.crt > 0) {
+        float rows = p.outputSize.y / p.sourceSize.y;
+        float fy = fract(uv.y * p.sourceSize.y);
+        // Bright in the middle of each row, dark between rows; brighter colours bloom wider.
+        float luma = dot(c, float3(0.3, 0.59, 0.11));
+        float width = mix(0.28, 0.45, luma);
+        float beam = exp(-pow((fy - 0.5) / width, 2.0) * 2.0);
+        c *= mix(1.0, mix(0.35, 1.0, beam), saturate((rows - 1.5) / 1.5));
+        // A red/green/blue phosphor stripe for each column of screen pixels.
+        uint column = uint(in.position.x) % 3;
+        float3 mask = column == 0 ? float3(1.0, 0.75, 0.75) : column == 1 ? float3(0.75, 1.0, 0.75) : float3(0.75, 0.75, 1.0);
+        c *= mask * 1.45 * edge;
     }
     if (p.scanlines != 0) {
         float rows = p.outputSize.y / p.sourceSize.y;   // screen pixels per game row
