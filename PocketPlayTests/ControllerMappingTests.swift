@@ -172,7 +172,10 @@ final class ControllerOnlyLayoutTests: XCTestCase {
 
     func testGameFillsTheSafeAreaAtItsShape() {
         for (name, size, insets) in shapes {
-            let safe = CGRect(x: insets.left, y: insets.top, width: size.width - insets.left - insets.right,
+            // The folded foldable's camera side doesn't count: the game may run under the camera.
+            let camera = SkinLayout.coverCamera(size: size, insets: insets) != nil
+            let side = camera ? 0 : max(insets.left, insets.right)
+            let safe = CGRect(x: side, y: insets.top, width: size.width - 2 * side,
                               height: size.height - insets.top - insets.bottom)
             for platform in [GamePlatform.gb, .gba, .snes] {
                 let l = SkinLayout.controllerOnly(size: size, insets: insets, platform: platform)
@@ -181,10 +184,12 @@ final class ControllerOnlyLayoutTests: XCTestCase {
                 XCTAssertEqual(l.screen.width / l.screen.height, DisplaySettings.aspect(for: platform), accuracy: 0.01)
                 // As large as fits: it touches the safe area's sides or its top and bottom.
                 XCTAssertTrue(abs(l.screen.width - safe.width) < 1 || abs(l.screen.height - safe.height) < 1, "\(name) \(platform): fills")
-                XCTAssertEqual(l.screen.midX, safe.midX, accuracy: 0.5); XCTAssertEqual(l.screen.midY, safe.midY, accuracy: 0.5)
+                // Centred on the display (the folded foldable's camera may sit over the game).
+                XCTAssertEqual(l.screen.midX, size.width / 2, accuracy: 1, "\(name) \(platform): centred across")
+                XCTAssertEqual(l.screen.midY, size.height / 2, accuracy: max(1, abs(insets.top - insets.bottom) / 2 + 1), "\(name) \(platform): centred down")
                 XCTAssertTrue([l.dpad, l.a, l.b, l.l, l.r, l.start, l.select, l.home].allSatisfy(\.isEmpty), "\(name): no touch controls")
                 XCTAssertFalse(l.menu.isEmpty, "\(name): a Menu key")
-                XCTAssertTrue(safe.contains(l.menu), "\(name): Menu key in the safe area")
+                XCTAssertTrue(l.bounds.contains(l.menu), "\(name): Menu key on the display")
             }
             for platform in [GamePlatform.nds, .n3ds] {
                 let l = SkinLayout.controllerOnly(size: size, insets: insets, platform: platform)
@@ -204,6 +209,7 @@ final class ControllerOnlyLayoutTests: XCTestCase {
                 XCTAssertNotNil(l.touchScreenPixel(at: CGPoint(x: l.lowerScreen.midX, y: l.lowerScreen.midY)))
                 XCTAssertEqual(l.screenParts.count, 2)
                 XCTAssertFalse(l.menu.intersects(l.lowerScreen), "\(name) \(platform): Menu key off the touch screen")
+                XCTAssertEqual(l.screen.midX, size.width / 2, accuracy: 1, "\(name) \(platform): screens centred across")
             }
         }
     }

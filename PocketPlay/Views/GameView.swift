@@ -21,7 +21,7 @@ struct GameView: View {
     @AppStorage(FullScreenSetting.key) private var fullScreenLandscape = false
     @AppStorage(HideTouchControlsSetting.key) private var hideTouchControls = true
     /// With a controller in use, the small Menu key shows for a few seconds after a touch.
-    @State private var menuKeyShown = true
+    @State private var menuKeyShown = false
     @State private var menuKeyTouches = 0
     @AppStorage(SkinColor.storageKey) private var skinColor = SkinColor.classic.rawValue
     /// A slot waiting for the "made with another core version" confirmation.
@@ -153,7 +153,7 @@ struct GameView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .animation(.easeInOut(duration: 0.35), value: skinHidden)
-            .onChange(of: skinHidden) { hidden in if hidden { showMenuKey() } }
+            .onChange(of: skinHidden) { _ in menuKeyShown = false }
             .onChange(of: defaultLayout.layoutID) { _ in
                 // Turned the phone or opened the fold mid-edit: that's a different layout.
                 if editingLayoutID != nil { endEditing(save: false, platform: platform, layoutID: "") }

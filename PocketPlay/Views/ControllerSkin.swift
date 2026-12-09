@@ -328,7 +328,10 @@ struct SkinLayout {
             }
         }
         if platform.hasCirclePad { placeCirclePad() }
-        if hasFaceDiamond && !fullScreen && !phonePortrait { sizePadLobes() }
+        if hasFaceDiamond && !fullScreen && !phonePortrait {
+            centreShouldersOverLobes()
+            sizePadLobes()
+        }
     }
 
     /// The pad's moulded lobes, one round the d-pad and one round the keys, both the same
@@ -351,17 +354,73 @@ struct SkinLayout {
         [l, r, menu, menuLabel, home, homeLabel, bezel.isEmpty ? screen : bezel, wordmark].filter { !$0.isEmpty }
     }
 
+    /// The rim left round the d-pad and keys inside their lobes, as a share of the lobe's diameter.
+    static let padLobeMargin: CGFloat = 0.09
+    /// How far the cross reaches from its centre (its arms' outer corners), per unit of its side.
+    static let crossReach: CGFloat = (0.25 + 1.0 / 36).squareRoot()
+
     private mutating func sizePadLobes() {
         guard !dpad.isEmpty else { return }
-        let keys = [a, b, x, y].reduce(CGRect.null) { $0.union($1) }
-        let side = max(dpad.width, keys.width)
+        var keys = [a, b, x, y].reduce(CGRect.null) { $0.union($1) }
         let (left, right) = padLobeCentres
+        let side = max(dpad.width, keys.width)
         var radius = min(side * 0.72, left.x - 4, size.width - right.x - 4, size.height - max(left.y, right.y) - 4)
         for obstacle in padLobeObstacles {
             radius = min(radius, Self.distance(from: left, to: obstacle) - 4, Self.distance(from: right, to: obstacle) - 4)
         }
-        // Never so small it leaves no rim round the d-pad and keys.
-        padLobeRadius = max(radius, side * 0.54)
+        radius = max(radius, side * 0.45)
+        // The cross and the keys sit wholly inside, an even rim round them: where the lobe
+        // can't grow, they get a little smaller, each about its own centre.
+        let inner = radius * (1 - 2 * Self.padLobeMargin)
+        let dpadReach = dpad.width * Self.crossReach, keysReach = keys.width / 2
+        let scale = min(1, inner / max(dpadReach, keysReach))
+        if scale < 1 {
+            dpad = Self.square(center: left, side: (dpad.width * scale).rounded(.down))
+            for key in [\SkinLayout.a, \.b, \.x, \.y] {
+                let k = self[keyPath: key]
+                let c = CGPoint(x: right.x + (k.midX - right.x) * scale, y: right.y + (k.midY - right.y) * scale)
+                self[keyPath: key] = Self.square(center: c, side: (k.width * scale).rounded(.down))
+            }
+            keys = [a, b, x, y].reduce(CGRect.null) { $0.union($1) }
+        }
+        padLobeRadius = radius
+    }
+
+    /// The pad: L centred over the d-pad and R over the keys (where their lobes go), the same
+    /// size and height, mirrored about the middle. They narrow if they must, to stay on the
+    /// display and clear of everything else; Menu and Home follow R where they sat under it.
+    private mutating func centreShouldersOverLobes() {
+        guard hasShoulders, !l.isEmpty, !r.isEmpty, !dpad.isEmpty else { return }
+        let keys = [a, b, x, y].reduce(CGRect.null) { $0.union($1) }
+        let leftX = dpad.midX, rightX = keys.midX
+        let oldR = r
+        let top = min(l.minY, r.minY), height = min(l.height, r.height)
+        var width = max(l.width, r.width)
+        let corner = displayCorner
+        let others = ([dpad, a, b, x, y, select, start, wordmark, bezel.isEmpty ? screen : bezel, circlePad]
+                      + (abs(menu.midX - oldR.midX) < 1 ? [] : [menu, menuLabel, home, homeLabel]))
+            .filter { !$0.isEmpty }.map { $0.insetBy(dx: -4, dy: -4) }
+        func place(_ w: CGFloat) -> (CGRect, CGRect) {
+            (CGRect(x: leftX - w / 2, y: top, width: w, height: height), CGRect(x: rightX - w / 2, y: top, width: w, height: height))
+        }
+        func fits(_ pair: (CGRect, CGRect)) -> Bool {
+            [pair.0, pair.1].allSatisfy { rect in
+                rect.minX >= 2 && rect.maxX <= size.width - 2
+                    && (corner == 0 || Self.insideCorners(rect, size: size, radius: corner, margin: 2) == rect)
+                    && !others.contains { $0.intersects(rect) }
+            }
+        }
+        while !fits(place(width)), width > 56 { width -= 1 }
+        guard fits(place(width)) else { return }
+        (l, r) = place(width)
+        // Menu and Home sat under R: they move with it.
+        if abs(menu.midX - oldR.midX) < 1 {
+            let dx = r.midX - oldR.midX
+            menu = menu.offsetBy(dx: dx, dy: 0)
+            menuLabel = menuLabel.isEmpty ? menuLabel : menuLabel.offsetBy(dx: dx, dy: 0)
+            home = home.isEmpty ? home : home.offsetBy(dx: dx, dy: 0)
+            homeLabel = homeLabel.isEmpty ? homeLabel : homeLabel.offsetBy(dx: dx, dy: 0)
+        }
     }
 
     /// How much smaller the controls are on the open foldable on its side.

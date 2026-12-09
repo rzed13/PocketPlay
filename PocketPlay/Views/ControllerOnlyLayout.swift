@@ -29,29 +29,50 @@ extension SkinLayout {
         layout.touchPixels = platform.touchScreenSize
         layout.hasShoulders = platform.hasShoulders
         layout.hasFaceDiamond = platform.hasFourFaceButtons
+        // The folded foldable's camera is a small hole iOS reports as a whole side: the game
+        // may run under it. Elsewhere side insets match, so the game stays centred.
+        var insets = insets
+        if coverCamera(size: size, insets: insets) != nil {
+            insets.left = 0
+            insets.right = 0
+        } else {
+            let side = max(insets.left, insets.right)
+            insets.left = side
+            insets.right = side
+        }
         let safe = CGRect(x: insets.left, y: insets.top, width: size.width - insets.left - insets.right,
                           height: size.height - insets.top - insets.bottom)
+        /// Centred on the display, moved only as far as needed to stay in the safe area.
+        func centre(_ rect: CGRect) -> CGRect {
+            var r = rect
+            r.origin.x = size.width / 2 - r.width / 2
+            r.origin.y = size.height / 2 - r.height / 2
+            r.origin.x = min(max(r.minX, safe.minX), safe.maxX - r.width)
+            r.origin.y = min(max(r.minY, safe.minY), safe.maxY - r.height)
+            return r
+        }
         if platform.hasTouchScreen {
             let topAspect = topScreenAspect(threeDS: platform == .n3ds), lowerAspect: CGFloat = 4.0 / 3.0
             let gap = controllerOnlyScreenGap
             if layout.mode == .landscape {
                 let s = min(safe.height, (safe.width - gap) / (topAspect + lowerAspect))
-                let total = s * (topAspect + lowerAspect) + gap
-                let x0 = safe.midX - total / 2, y0 = safe.midY - s / 2
+                let block = centre(CGRect(x: 0, y: 0, width: s * (topAspect + lowerAspect) + gap, height: s))
+                let x0 = block.minX, y0 = block.minY
                 layout.upperScreen = CGRect(x: x0, y: y0, width: s * topAspect, height: s)
                 layout.lowerScreen = CGRect(x: layout.upperScreen.maxX + gap, y: y0, width: s * lowerAspect, height: s)
             } else {
                 let s = min((safe.height - gap) / 2, safe.width / topAspect)
-                let y0 = safe.midY - (2 * s + gap) / 2
-                layout.upperScreen = CGRect(x: safe.midX - s * topAspect / 2, y: y0, width: s * topAspect, height: s)
-                layout.lowerScreen = CGRect(x: safe.midX - s * lowerAspect / 2, y: layout.upperScreen.maxY + gap,
+                let block = centre(CGRect(x: 0, y: 0, width: s * topAspect, height: 2 * s + gap))
+                let y0 = block.minY, midX = block.midX
+                layout.upperScreen = CGRect(x: midX - s * topAspect / 2, y: y0, width: s * topAspect, height: s)
+                layout.lowerScreen = CGRect(x: midX - s * lowerAspect / 2, y: layout.upperScreen.maxY + gap,
                                             width: s * lowerAspect, height: s)
             }
             layout.upperBezel = layout.upperScreen
             layout.lowerBezel = layout.lowerScreen
             layout.screen = layout.upperScreen.union(layout.lowerScreen)
         } else {
-            layout.screen = fit(DisplaySettings.aspect(for: platform), in: safe)
+            layout.screen = centre(fit(DisplaySettings.aspect(for: platform), in: safe))
         }
         layout.bezel = layout.screen
         layout.blackBezel = true

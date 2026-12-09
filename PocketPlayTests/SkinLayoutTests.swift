@@ -76,7 +76,9 @@ final class SkinLayoutTests: XCTestCase {
         for platform in GamePlatform.allCases where platform != .nds && platform != .n3ds {
             let l = SkinLayout(size: openLandscapeSize, insets: openLandscapeInsets, platform: platform)
             let rightGap = openLandscapeSize.width - faceKeys(l).maxX
-            XCTAssertLessThanOrEqual(leftGroup(l).minX, 30, "\(platform) d-pad near the left edge")
+            // The pad's d-pad sits inside its lobe, so it's the lobe that reaches the edge.
+            let leftEdge = l.hasFaceDiamond ? l.dpad.midX - l.padLobeRadius : leftGroup(l).minX
+            XCTAssertLessThanOrEqual(leftEdge, 30, "\(platform) d-pad near the left edge")
             XCTAssertEqual(leftGroup(l).minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
         }
     }
@@ -85,7 +87,8 @@ final class SkinLayoutTests: XCTestCase {
     /// plain landscape rule gives, so the game gets the room; still mirrored edge to edge.
     func testOpenLandscapeControlsAreTrimmedForABiggerGame() {
         let h = openLandscapeSize.height
-        for platform in GamePlatform.allCases where platform != .nds && platform != .n3ds {
+        // (The pad's d-pad and keys may be smaller still, to sit inside their lobes: PadLayoutTests.)
+        for platform in GamePlatform.allCases where platform != .nds && platform != .n3ds && !platform.hasFourFaceButtons {
             let l = SkinLayout(size: openLandscapeSize, insets: openLandscapeInsets, platform: platform)
             XCTAssertEqual(l.dpad.width, (min(h * 0.36, 180) * SkinLayout.openLandscapeTrim).rounded(), accuracy: 1, "\(platform) d-pad")
             XCTAssertLessThanOrEqual(l.dpad.width, min(h * 0.36, 180) * 0.9, "\(platform) d-pad at least 10% smaller")
@@ -121,7 +124,8 @@ final class SkinLayoutTests: XCTestCase {
                 let abBottom = closedSize.height - max(l.a.maxY, l.b.maxY)
                 XCTAssertEqual(leftGroup(l).minX, rightGap, accuracy: 0.5, "\(platform) A/B as far in as the d-pad")
                 _ = abBottom
-                XCTAssertLessThanOrEqual(leftGroup(l).minX, 20, "\(platform) d-pad near its edge")
+                let leftEdge = l.hasFaceDiamond ? l.dpad.midX - l.padLobeRadius : leftGroup(l).minX
+                XCTAssertLessThanOrEqual(leftEdge, 20, "\(platform) d-pad near its edge")
                 if platform == .gba { XCTAssertEqual(l.l.minY, l.r.minY, "L and R level") }
             }
         }
@@ -227,6 +231,26 @@ final class PadLayoutTests: XCTestCase {
         ("phone landscape", CGSize(width: 852, height: 393), UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59), false),
         ("phone full screen", CGSize(width: 852, height: 393), UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59), true),
     ]
+
+    /// L centred over the d-pad's lobe and R over the keys', the same size and height; the
+    /// d-pad and the keys wholly inside their lobes with an even rim.
+    func testShouldersCentredAndControlsInsideTheirLobes() {
+        for (name, size, insets, full) in shapes where !full {
+            let l = SkinLayout(size: size, insets: insets, platform: .snes)
+            if l.phonePortrait { continue }
+            let (left, right) = l.padLobeCentres
+            XCTAssertEqual(l.l.midX, left.x, accuracy: 1, "\(name): L over the d-pad")
+            XCTAssertEqual(l.r.midX, right.x, accuracy: 1, "\(name): R over the keys")
+            XCTAssertEqual(l.l.width, l.r.width, accuracy: 0.5, "\(name): L and R the same size")
+            XCTAssertEqual(l.l.minY, l.r.minY, accuracy: 0.5, "\(name): L and R level")
+            XCTAssertEqual(left.y, right.y, accuracy: 1, "\(name): the lobes level, so L and R as far from them")
+            let inner = l.padLobeRadius * (1 - 2 * SkinLayout.padLobeMargin) + 0.5
+            XCTAssertLessThanOrEqual(l.dpad.width * SkinLayout.crossReach, inner, "\(name): d-pad inside its lobe")
+            for k in [l.a, l.b, l.x, l.y] {
+                XCTAssertLessThanOrEqual(hypot(k.midX - right.x, k.midY - right.y) + k.width / 2, inner, "\(name): key inside its lobe")
+            }
+        }
+    }
 
     func testDiamondMirrorsTheDpad() {
         for (name, size, insets, full) in shapes {
