@@ -18,7 +18,7 @@ extension SkinLayout {
 
     /// A game controller is connected: no skin, the game as large as fits in the safe area at
     /// its own shape (the DS and 3DS screens stacked upright, side by side on its side, the
-    /// touch screen still taking touches), and a small Menu key in the top-left corner.
+    /// touch screen still taking touches), and small Menu and Home keys in a corner.
     static func controllerOnly(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform) -> SkinLayout {
         var layout = SkinLayout()
         layout.size = size
@@ -85,6 +85,13 @@ extension SkinLayout {
             .map { CGRect(origin: $0, size: CGSize(width: side, height: side)) }
         let game = layout.lowerScreen.isEmpty ? [layout.screen] : [layout.upperScreen, layout.lowerScreen]
         layout.menu = corners.first { c in !game.contains { $0.insetBy(dx: -4, dy: -4).intersects(c) } } ?? corners[0]
+        // Home beside it, towards the middle of the display, where there's room off the game.
+        let towardsMiddle: CGFloat = layout.menu.midX < size.width / 2 ? 1 : -1
+        let besideAcross = layout.menu.offsetBy(dx: towardsMiddle * (side + 10), dy: 0)
+        let besideDown = layout.menu.offsetBy(dx: 0, dy: (layout.menu.midY < size.height / 2 ? 1 : -1) * (side + 10))
+        let clear = { (c: CGRect) in !game.contains { $0.insetBy(dx: -4, dy: -4).intersects(c) } }
+        layout.home = [besideAcross, besideDown].first(where: clear)
+            ?? (layout.lowerScreen.intersects(besideAcross) ? besideDown : besideAcross)
         return layout
     }
 }

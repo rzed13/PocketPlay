@@ -187,9 +187,10 @@ final class ControllerOnlyLayoutTests: XCTestCase {
                 // Centred on the display (the folded foldable's camera may sit over the game).
                 XCTAssertEqual(l.screen.midX, size.width / 2, accuracy: 1, "\(name) \(platform): centred across")
                 XCTAssertEqual(l.screen.midY, size.height / 2, accuracy: max(1, abs(insets.top - insets.bottom) / 2 + 1), "\(name) \(platform): centred down")
-                XCTAssertTrue([l.dpad, l.a, l.b, l.l, l.r, l.start, l.select, l.home].allSatisfy(\.isEmpty), "\(name): no touch controls")
-                XCTAssertFalse(l.menu.isEmpty, "\(name): a Menu key")
-                XCTAssertTrue(l.bounds.contains(l.menu), "\(name): Menu key on the display")
+                XCTAssertTrue([l.dpad, l.a, l.b, l.l, l.r, l.start, l.select].allSatisfy(\.isEmpty), "\(name): no touch controls")
+                XCTAssertFalse(l.menu.isEmpty || l.home.isEmpty, "\(name): Menu and Home keys")
+                XCTAssertTrue(l.bounds.contains(l.menu) && l.bounds.contains(l.home), "\(name): Menu and Home on the display")
+                XCTAssertFalse(l.menu.intersects(l.home), "\(name): Menu and Home apart")
             }
             for platform in [GamePlatform.nds, .n3ds] {
                 let l = SkinLayout.controllerOnly(size: size, insets: insets, platform: platform)
@@ -209,6 +210,7 @@ final class ControllerOnlyLayoutTests: XCTestCase {
                 XCTAssertNotNil(l.touchScreenPixel(at: CGPoint(x: l.lowerScreen.midX, y: l.lowerScreen.midY)))
                 XCTAssertEqual(l.screenParts.count, 2)
                 XCTAssertFalse(l.menu.intersects(l.lowerScreen), "\(name) \(platform): Menu key off the touch screen")
+                XCTAssertFalse(l.home.isEmpty || l.home.intersects(l.lowerScreen), "\(name) \(platform): Home key, off the touch screen")
                 XCTAssertEqual(l.screen.midX, size.width / 2, accuracy: 1, "\(name) \(platform): screens centred across")
             }
         }

@@ -497,7 +497,11 @@ final class PhoneLayoutTests: XCTestCase {
                 near(k.midY, 0.9275 * H, "bottom row", platform)
                 near(k.width, 0.06 * W, "small key", platform)
             }
-            XCTAssertTrue(l.home.isEmpty, "Home stays in the pause menu")
+            // Home on the skin too, beside Menu, in the same row and style.
+            XCTAssertFalse(l.home.isEmpty, "\(platform): a Home key")
+            near(l.home.midY, l.menu.midY, "Home in the row", platform)
+            near(l.home.width, l.menu.width, "Home like Menu", platform)
+            XCTAssertTrue(l.menu.maxX < l.home.minX && l.home.maxX < l.select.minX, "\(platform): Menu, Home, Select")
         }
     }
 
@@ -511,7 +515,8 @@ final class PhoneLayoutTests: XCTestCase {
                 XCTAssertTrue(l.phonePortrait, name)
                 XCTAssertGreaterThanOrEqual(l.screen.minY, phone.portrait.top, "\(name): screen below the cut-out")
                 XCTAssertLessThanOrEqual(l.screen.maxY, l.wordmark.minY, "\(name): screen above the wordmark")
-                let keys = [l.dpad, l.a, l.b, l.x, l.y, l.l, l.r, l.menu, l.select, l.start].filter { !$0.isEmpty }
+                let keys = [l.dpad, l.a, l.b, l.x, l.y, l.l, l.r, l.menu, l.home, l.select, l.start].filter { !$0.isEmpty }
+                XCTAssertFalse(l.home.isEmpty, "\(name): a Home key")
                 let round = [l.a, l.b, l.x, l.y].filter { !$0.isEmpty }
                 for (i, k) in round.enumerated() {
                     for other in round[(i + 1)...] {
@@ -535,5 +540,37 @@ final class PhoneLayoutTests: XCTestCase {
         // The folded foldable upright keeps its own layout.
         XCTAssertFalse(SkinLayout(size: CGSize(width: 466, height: 678), insets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
                                   platform: .gba).phonePortrait)
+    }
+
+    /// Every skin, on every console, display shape and orientation (full screen too), has its
+    /// own Menu key and its own Home key: both on the display, apart from each other and
+    /// from every other control.
+    func testEverySkinHasMenuAndHome() {
+        var shapes: [(String, CGSize, UIEdgeInsets)] = []
+        for phone in Self.phones {
+            shapes.append(("\(phone.name) portrait", phone.size, phone.portrait))
+            shapes.append(("\(phone.name) landscape", CGSize(width: phone.size.height, height: phone.size.width), phone.landscape))
+        }
+        shapes += [("closed portrait", CGSize(width: 466, height: 678), UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)),
+                   ("closed landscape", CGSize(width: 678, height: 466), UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)),
+                   ("open portrait", CGSize(width: 669, height: 951), UIEdgeInsets(top: 20, left: 0, bottom: 16, right: 0)),
+                   ("open landscape", CGSize(width: 951, height: 669), UIEdgeInsets(top: 0, left: 20, bottom: 16, right: 20))]
+        for (name, size, insets) in shapes {
+            for platform in GamePlatform.allCases {
+                for full in [false, true] {
+                    let l = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: full)
+                    let what = "\(name) \(platform)\(full ? " full screen" : "")"
+                    XCTAssertFalse(l.menu.isEmpty, "\(what): no Menu key")
+                    XCTAssertFalse(l.home.isEmpty, "\(what): no Home key")
+                    XCTAssertTrue(l.bounds.contains(l.menu) && l.bounds.contains(l.home), "\(what): Menu or Home off the display")
+                    XCTAssertFalse(l.menu.intersects(l.home), "\(what): Menu and Home overlap")
+                    for other in [l.dpad, l.a, l.b, l.x, l.y, l.l, l.r, l.select, l.start, l.ab, l.circlePad] where !other.isEmpty {
+                        XCTAssertFalse(other.intersects(l.menu) || other.intersects(l.home), "\(what): Menu or Home over a control")
+                    }
+                }
+            }
+            let bare = SkinLayout.controllerOnly(size: size, insets: insets, platform: .gba)
+            XCTAssertFalse(bare.menu.isEmpty || bare.home.isEmpty || bare.menu.intersects(bare.home), "\(name) controller: Menu and Home")
+        }
     }
 }

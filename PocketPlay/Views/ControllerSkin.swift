@@ -455,7 +455,9 @@ struct SkinLayout {
         static let smallKey: CGFloat = 0.06          // W
         static let rowY: CGFloat = 0.9275            // H, key centres
         static let labelY: CGFloat = 0.956           // H, label centres
-        static let menuX: CGFloat = 0.078, selectX: CGFloat = 0.416, startX: CGFloat = 0.590   // W
+        // Menu · Home · Select · Start, evenly apart (Menu and Start where the reference has them).
+        static let menuX: CGFloat = 0.078, startX: CGFloat = 0.590   // W
+        static let homeX: CGFloat = menuX + (startX - menuX) / 3, selectX: CGFloat = menuX + 2 * (startX - menuX) / 3
     }
 
     private mutating func layoutPhonePortrait(size: CGSize, insets: UIEdgeInsets, aspect: CGFloat, platform: GamePlatform) {
@@ -518,8 +520,8 @@ struct SkinLayout {
             b = Self.square(center: at(P.bCentre.x, P.bCentre.y), side: key)
         }
 
-        // Menu, Select and Start: small round keys along the bottom, named underneath,
-        // above the home indicator. Home stays in the pause menu.
+        // Menu, Home, Select and Start: small round keys along the bottom, named underneath,
+        // above the home indicator.
         let small = max((P.smallKey * w).rounded(), 22)
         let labelHeight: CGFloat = 14
         var rowY = P.rowY * h
@@ -530,8 +532,8 @@ struct SkinLayout {
         select = Self.square(center: CGPoint(x: P.selectX * w, y: rowY), side: small)
         start = Self.square(center: CGPoint(x: P.startX * w, y: rowY), side: small)
         menuLabel = CGRect(x: menu.midX - 30, y: labelY - labelHeight / 2, width: 60, height: labelHeight)
-        home = .zero
-        homeLabel = .zero
+        home = Self.square(center: CGPoint(x: P.homeX * w, y: rowY), side: small)
+        homeLabel = CGRect(x: home.midX - 30, y: labelY - labelHeight / 2, width: 60, height: labelHeight)
         speaker = .zero
         led = .zero
     }
@@ -1228,7 +1230,7 @@ final class SkinView: UIView {
                 continue
             }
             if hitRect(layout.home, slack: 6).contains(point) {
-                onHome?()
+                if !(layout.controllerOnly && layout.controlOpacity < 0.05) { onHome?() }
                 continue
             }
             if circleTouch == nil, hitRect(layout.circlePad, slack: 14).contains(point) {
@@ -1452,7 +1454,24 @@ final class SkinView: UIView {
             UIColor.white.withAlphaComponent(0.35).setStroke()
             ring.stroke()
             drawText("≡", in: layout.menu, size: 18, color: UIColor.white.withAlphaComponent(0.85), weight: .bold)
+            if !layout.home.isEmpty {
+                UIColor(white: 0.15, alpha: 0.6).setFill()
+                UIBezierPath(ovalIn: layout.home).fill()
+                let ring = UIBezierPath(ovalIn: layout.home.insetBy(dx: 0.75, dy: 0.75))
+                ring.lineWidth = 1.5
+                UIColor.white.withAlphaComponent(0.35).setStroke()
+                ring.stroke()
+                drawHouse(in: layout.home, color: UIColor.white.withAlphaComponent(0.85))
+            }
         }
+    }
+
+    /// The house symbol, centred in a key.
+    private func drawHouse(in rect: CGRect, color: UIColor) {
+        let config = UIImage.SymbolConfiguration(pointSize: max(rect.width * 0.36, 9), weight: .bold)
+        guard let symbol = UIImage(systemName: "house.fill", withConfiguration: config)?
+            .withTintColor(color, renderingMode: .alwaysOriginal) else { return }
+        symbol.draw(at: CGPoint(x: rect.midX - symbol.size.width / 2, y: rect.midY - symbol.size.height / 2))
     }
 
     // MARK: Phone portrait
@@ -1513,7 +1532,7 @@ final class SkinView: UIView {
         for key in [layout.a, layout.b, layout.x, layout.y] where !key.isEmpty {
             overScreen(ctx, key) { drawWell(ctx, UIBezierPath(ovalIn: key.insetBy(dx: -4, dy: -4))) }
         }
-        for key in [layout.menu, layout.select, layout.start] where !key.isEmpty {
+        for key in [layout.menu, layout.home, layout.select, layout.start] where !key.isEmpty {
             overScreen(ctx, key) { drawWell(ctx, UIBezierPath(ovalIn: key.insetBy(dx: -3, dy: -3))) }
         }
 
@@ -1534,6 +1553,12 @@ final class SkinView: UIView {
             UIColor(red: 0.30, green: 0.78, blue: 0.42, alpha: 1).setStroke()
             ring.stroke()
             drawText("MENU", in: CGRect(x: layout.menu.midX - 40, y: layout.menu.maxY + 3, width: 80, height: 14),
+                     size: 10, color: style.label, weight: .bold, kern: 1)
+        }
+        overScreen(ctx, layout.home) {
+            drawRaised(ctx, UIBezierPath(ovalIn: layout.home), bounds: layout.home, color: style.pill, isPressed: false)
+            drawHouse(in: layout.home, color: UIColor.white.withAlphaComponent(0.85))
+            drawText("HOME", in: CGRect(x: layout.home.midX - 40, y: layout.home.maxY + 3, width: 80, height: 14),
                      size: 10, color: style.label, weight: .bold, kern: 1)
         }
         if layout.hasShoulders {
