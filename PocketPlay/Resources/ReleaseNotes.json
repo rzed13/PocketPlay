@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.7.1",
+    "notes": [
+      "Duo: games follow how you hold the phone, open or closed. Upright stays upright and sideways stays sideways; folding no longer turns the game.",
+      "Duo: the closed DS case is drawn the right way up, with its hinge along the phone's hinge, whichever way you hold it.",
+      "Duo: opening the phone no longer flashes the game sideways before it turns upright.",
+      "Screen Size and Integer Scaling are gone. The picture is always as large as its shape fits; Screen Position is still there.",
+      "Full-Screen and controller mode on iPhones: every console uses the display's full height, centred and clear of the camera island."
+    ]
+  },
+  {
     "version": "0.7.0",
     "notes": [
       "Settings › Display: Screen Size, Screen Position, Integer Scaling, and a TV Effect (None, Scanlines or CRT) for every console; Sharp or Smooth for GB, GBC and GBA.",
