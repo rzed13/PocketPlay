@@ -59,7 +59,7 @@ final class SaveSyncManager: ObservableObject {
     let googleGames = GoogleDriveProvider(rootName: GoogleDriveConfig.gamesFolderName)
     let iCloudGames = ICloudDriveProvider(subfolder: "Games")
 
-    /// Games are copied between this person's devices along with their saves.
+    /// Games are copied between this person's devices along with their saves. Off until turned on.
     @Published var syncGames: Bool {
         didSet { UserDefaults.standard.set(syncGames, forKey: Self.syncGamesKey) }
     }
@@ -84,7 +84,7 @@ final class SaveSyncManager: ObservableObject {
         }
         service = chosen
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? UIDevice.current.name
-        syncGames = defaults.object(forKey: Self.syncGamesKey) as? Bool ?? true
+        syncGames = defaults.bool(forKey: Self.syncGamesKey)
         useMobileDataForGames = defaults.bool(forKey: Self.mobileDataKey)
         googleSignedIn = google.isSignedIn
         adoptOldStateFiles()

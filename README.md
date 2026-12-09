@@ -69,7 +69,7 @@ The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
 - Fast forward (3x), mute, restart
 - Box art found from each game's checksum, header or title
 - Save sync through iCloud Drive or Google Drive: each game's battery save, resume point and save states travel together, and a game changed on two devices waits for you to choose
-- Game sync (on by default with save sync): the player's own game files are copied between their own devices through the same iCloud Drive or Google Drive account, matched by checksum, on Wi-Fi unless mobile data is allowed. A game deleted on one device stays on the others and in the cloud, and isn't downloaded there again unless asked for. There's no catalog of games and nothing is shared between people
+- Game sync (off until turned on in Settings › Save Sync): the player's own game files are copied between their own devices through the same iCloud Drive or Google Drive account, matched by checksum, on Wi-Fi unless mobile data is allowed. A game deleted on one device stays on the others and in the cloud, and isn't downloaded there again unless asked for. There's no catalog of games and nothing is shared between people
 - DS online play through community-run servers (Wiimmfi, WiiLink WFC, AltWFC or an address you enter)
 - Acknowledgements screen with the mGBA credit, MPL 2.0 text and a link to the exact source version
 
