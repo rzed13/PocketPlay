@@ -395,3 +395,70 @@ final class DeleteSaveTests: XCTestCase {
         XCTAssertEqual(tablet.library.stateSlots(theirs), [1, 4])
     }
 }
+
+/// Sync handles saves and states of games on this device only; ROMs come down
+/// only when downloaded.
+@MainActor
+final class ROMsOnlyWhenDownloadedTests: XCTestCase {
+    private var folder: URL!
+    private var cloud: FolderCloud!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("ROMs-\(UUID().uuidString)")
+        cloud = try FolderCloud(folder: folder.appendingPathComponent("Cloud"))
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    private func engine(_ device: TestDevice, upload: Bool, download: Bool = false) -> SyncEngine {
+        var engine = device.engine(cloud)
+        engine.uploadROMs = upload
+        engine.downloadROMs = download
+        return engine
+    }
+
+    func testSyncNeverDownloadsROMsOrTheirSaves() async throws {
+        let phone = TestDevice("Phone", in: folder), tablet = TestDevice("Tablet", in: folder)
+        let quest = try phone.addGame("Quest.gb", title: "QUEST")
+        try phone.writeSave([1, 2], for: quest)
+        _ = try await engine(phone, upload: true).run()
+        XCTAssertNotNil(cloud.record(.game(quest.sha1!)))
+
+        // A plain sync on the tablet: nothing comes, the save stays in the cloud.
+        _ = try await engine(tablet, upload: true).run()
+        XCTAssertTrue(tablet.library.games.isEmpty)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: tablet.library.savesFolder.path)
+            .filter { $0.hasSuffix(".sav") }.isEmpty)
+        let setUp = await engine(tablet, upload: true).isSetUp()
+        XCTAssertTrue(setUp, "set up with no games here")
+
+        // Downloaded (ROMs › Download): the game and its save come together.
+        _ = try await engine(tablet, upload: false, download: true).run(only: [quest.sha1!])
+        let theirs = try XCTUnwrap(tablet.library.games.first)
+        XCTAssertEqual(tablet.save(of: theirs), [1, 2])
+    }
+
+    func testRenameSyncsWithoutUploadingROMs() async throws {
+        let phone = TestDevice("Phone", in: folder), tablet = TestDevice("Tablet", in: folder)
+        let mine = try phone.addGame("Quest.gb", title: "QUEST")
+        let theirs = try tablet.addGame("Quest.gb", title: "QUEST")
+        _ = try await engine(phone, upload: true).run()
+        _ = try await engine(tablet, upload: false).run()
+
+        tablet.library.rename(theirs, to: "Quest Tablet")
+        _ = try await engine(tablet, upload: false).run()
+        _ = try await engine(phone, upload: true).run()
+        XCTAssertEqual(phone.library.games.first { $0.id == mine.id }?.title, "Quest Tablet")
+        XCTAssertTrue(cloud.blobs.contains { $0.hasPrefix("Saves/Quest Tablet (") || $0.hasPrefix("ROMs/Quest Tablet (") })
+    }
+
+    func testNoROMUploadWhenOff() async throws {
+        let tablet = TestDevice("Tablet", in: folder)
+        let game = try tablet.addGame("Quest.gb", title: "QUEST")
+        try tablet.writeSave([3], for: game)
+        _ = try await engine(tablet, upload: false).run()
+        XCTAssertNil(cloud.record(.game(game.sha1!)))
+        XCTAssertFalse(cloud.blobs.contains { $0.hasPrefix("ROMs/") })
+        XCTAssertNotNil(cloud.record(.save(game.sha1!)), "its save syncs all the same")
+    }
+}

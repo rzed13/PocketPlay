@@ -103,7 +103,12 @@ struct SyncEngine {
     /// Told how far a sync has got: records done and records to look at.
     var recordProgress: (_ done: Int, _ total: Int) -> Void = { _, _ in }
     /// Whether games themselves sync (Settings › Save Sync › Sync Games).
-    var includeGames = false
+    /// Sends this device's game files (ROMs) to the cloud. Game records (a game's
+    /// title, its deletion) sync either way, for games on this device.
+    var uploadROMs = false
+    /// Brings games that aren't here down from the cloud (Download All, Download).
+    /// Otherwise a sync handles only the games on this device.
+    var downloadROMs = false
     /// False on mobile data unless the player allows it: game files then wait for Wi-Fi.
     var gameTransfersAllowed = true
     var freeSpace: () -> Int64? = SyncEngine.deviceFreeSpace
@@ -303,15 +308,16 @@ private final class Run {
         // The cloud is as this device last saw it. Anything new here?
         if !engine.deletions.all.isEmpty { return true }
         await loadGames()
-        let kinds: [RecordKind] = engine.includeGames ? [.game, .save, .state] : [.save, .state]
-        for kind in kinds {
+        for kind in [RecordKind.game, .save, .state] {
             let locals = try localRecords(of: kind)
             for (key, local) in locals {
+                // A game never sent, on a device that doesn't upload ROMs, has nothing to send.
+                if kind == .game, store.agreed[key] == nil, !engine.uploadROMs { continue }
                 guard let agreed = store.agreed[key], try digest(of: local, key: key) == agreed.digest else { return true }
             }
             // Agreed but gone here: to be fetched again.
             for key in store.agreed.keys where key.kind == kind && locals[key] == nil {
-                guard games[key.gameID] != nil || kind == .game,
+                guard games[key.gameID] != nil, kind != .game,
                       store.records[key]?.record.deletedAt == nil else { continue }
                 return true
             }
@@ -421,7 +427,7 @@ private final class Run {
     func syncAll(only: Set<String>?, full: Bool) async throws {
         engine.deletions.prune(now: now)
         let pending = engine.deletions.all
-        let kinds: [RecordKind] = engine.includeGames ? [.game, .save, .state] : [.save, .state]
+        let kinds: [RecordKind] = [.game, .save, .state]
         await loadGames()
         // Renamed here since the last sync: its cloud folders take the new name.
         for game in games.values.sorted(by: { $0.sha1 < $1.sha1 }) where only?.contains(game.sha1) ?? true {
@@ -433,7 +439,10 @@ private final class Run {
                 store.titles[game.sha1] = game.title
             }
         }
-        let total = remoteKeys(of: nil).filter { kinds.contains($0.kind) && (only?.contains($0.gameID) ?? true) }.count
+        // Only games here count (and those being downloaded).
+        let total = remoteKeys(of: nil).filter {
+            (only?.contains($0.gameID) ?? true) && (games[$0.gameID] != nil || engine.downloadROMs)
+        }.count
         var done = 0
         engine.recordProgress(0, total)
         for kind in kinds {
@@ -449,9 +458,9 @@ private final class Run {
                     done += 1
                     engine.recordProgress(min(done, total), total)
                 }
-                // Saves and states belong to a game: they sync only where the game is
-                // (or where it was just deleted, to delete them everywhere).
-                if kind != .game && games[key.gameID] == nil && pending[key] == nil { continue }
+                // Everything syncs only where its game is (or where it was just deleted,
+                // to delete it everywhere). A game not here comes only when downloaded.
+                if games[key.gameID] == nil && pending[key] == nil && !(kind == .game && engine.downloadROMs) { continue }
                 do {
                     try await sync(key, local: locals[key], deletedAt: pending[key])
                 } catch SyncError.notYetHere {
@@ -472,8 +481,7 @@ private final class Run {
             store.seenMarker = marker?.id
         }
         // Set up once everything listed was dealt with: nothing failed, waited or was refused.
-        if only == nil, report.failed.isEmpty, report.waitingForClose.isEmpty, report.noSpace.isEmpty, report.arriving.isEmpty,
-           report.waitingForWiFi.isEmpty || !engine.includeGames {
+        if only == nil, report.failed.isEmpty, report.waitingForClose.isEmpty, report.noSpace.isEmpty, report.arriving.isEmpty {
             store.setUp = true
         }
         try saveStore()
@@ -545,7 +553,7 @@ private final class Run {
                 // Changed on another device after this one last saw it: that copy
                 // is kept, and comes back here if the game is still here.
                 engine.deletions.remove([key])
-                if games[key.gameID] != nil || key.kind == .game { try await fetch(remote, over: local) }
+                if games[key.gameID] != nil || (key.kind == .game && engine.downloadROMs) { try await fetch(remote, over: local) }
             }
             return
         }
@@ -818,6 +826,8 @@ private final class Run {
             let blob = key.blobPath(file: file, hash: hash, folder: folderName(for: key.gameID, title: local.game.title))
             files[file] = RecordFile(hash: hash, size: size, blob: blob)
             guard try await lookUp(blob) == nil else { continue }
+            // Not in the cloud, and this device doesn't upload ROMs: not sent.
+            if isGame && !engine.uploadROMs { return false }
             if isGame && !engine.gameTransfersAllowed {
                 report.waitingForWiFi.insert(local.game.title)
                 return false

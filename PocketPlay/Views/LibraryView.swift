@@ -489,7 +489,7 @@ private struct SaveDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) { view.deletingSaves = nil }
             } message: {
-                Text("The game starts from the beginning next time. A copy is kept in Saves > Sync Backups. With sync on, it's deleted on your other devices too, and Games in the Cloud › Recently Deleted can bring it back for 30 days.")
+                Text("The game starts from the beginning next time. A copy is kept in Saves > Sync Backups. With sync on, it's deleted on your other devices too, and Save Sync › ROMs › Recently Deleted can bring it back for 30 days.")
             }
             .sheet(isPresented: Binding(get: { view.nextUnmatched != nil && view.playing == nil && view.nextImport == nil },
                                         set: { if !$0, let url = view.nextUnmatched { view.postponedUnmatched.insert(url) } })) {

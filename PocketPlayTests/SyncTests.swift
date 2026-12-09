@@ -157,7 +157,9 @@ final class TestDevice {
         var engine = SyncEngine(cloud: cloud, library: LibrarySyncAdapter(library: library),
                                 storeURL: folder.appendingPathComponent("store.json"),
                                 backupsFolder: library.backupsFolder, deletions: deletions, deviceName: name)
-        engine.includeGames = games
+        // games: uploads this device's ROMs and downloads the cloud's (as Download All does).
+        engine.uploadROMs = games
+        engine.downloadROMs = games
         engine.deviceID = name
         engine.freeSpace = { 100 << 30 }
         return engine
@@ -635,7 +637,8 @@ final class SyncTests: XCTestCase {
                                     backupsFolder: library.folder.appendingPathComponent("Backups"),
                                     deletions: PendingDeletions(url: library.folder.appendingPathComponent("d.json")),
                                     deviceName: name)
-            engine.includeGames = true
+            engine.uploadROMs = true
+            engine.downloadROMs = true
             engine.freeSpace = { 100 << 30 }
             _ = try await engine.run()
         }

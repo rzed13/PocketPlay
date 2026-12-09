@@ -4,21 +4,22 @@
 
 import SwiftUI
 
-/// Settings › Save Sync: copying the games themselves between this person's devices.
+/// Settings › Save Sync: the game files (ROMs) themselves. Sync only ever handles
+/// saves and states of games on this device; ROMs come down from the ROMs screen.
 struct GameSyncSection: View {
     @EnvironmentObject private var sync: SaveSyncManager
 
     var body: some View {
         Section {
-            Toggle("Sync Games", isOn: $sync.syncGames)
+            Toggle("Upload ROMs to Cloud", isOn: $sync.syncGames)
             if sync.syncGames {
-                Toggle("Use Mobile Data for Games", isOn: $sync.useMobileDataForGames)
+                Toggle("Use Mobile Data for ROMs", isOn: $sync.useMobileDataForGames)
             }
-            NavigationLink("Games in the Cloud") { CloudGamesView() }
+            NavigationLink("ROMs") { CloudGamesView() }
         } header: {
-            Text("Games")
+            Text("ROMs")
         } footer: {
-            Text("Copies your game files to \(sync.service.title) and onto your other devices, so a game added on one appears on all of them with its saves. A game is the same game everywhere whatever its file is called. Deleting a game deletes it on all your devices; the cloud keeps it for 30 days in Games in the Cloud › Recently Deleted. Game files can be large, so they wait for Wi-Fi unless Use Mobile Data is on.")
+            Text("Sync handles saves and states only, for the games on this device, so nothing else takes up space here. Upload ROMs to Cloud copies this device's games to \(sync.service.title); get them on another device from ROMs, one at a time or with Download All, and their saves come with them. Deleting a game deletes it on all your devices; ROMs › Recently Deleted keeps it for 30 days.")
         }
     }
 }
@@ -94,8 +95,7 @@ struct CloudGamesView: View {
                 Section {
                     ForEach(available, id: \.key) { row($0) }
                 } footer: {
-                    Text(sync.syncGames ? "New games come to this device on their own, on Wi-Fi unless mobile data is allowed."
-                         : "Sync Games is off: tap Download for a game you want here.")
+                    Text("Only the games you download come to this device, with their saves and states.")
                 }
             }
             if !deleted.isEmpty {
@@ -140,7 +140,7 @@ struct CloudGamesView: View {
             }
             GameTransferStatus()
         }
-        .navigationTitle("Games in the Cloud")
+        .navigationTitle("ROMs")
         .confirmationDialog("Download \(missing.count) game\(missing.count == 1 ? "" : "s"), \(GameTransferStatus.bytes(missingSize))?",
                             isPresented: $confirmingDownloadAll, titleVisibility: .visible) {
             if sync.onMobileData && !sync.useMobileDataForGames {
@@ -185,6 +185,7 @@ struct CloudGamesView: View {
             } else {
                 Button("Download") { Task { await sync.download(record, library: library) } }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Download \(record.metadata["title"] ?? "game")")
                     .disabled(sync.isChangingCloudGames || sync.isSyncing)
             }
         }

@@ -33,7 +33,12 @@ final class SyncE2E: XCTestCase {
     }
 
     private func tap(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 10) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), what)
+        if !element.waitForExistence(timeout: timeout) {
+            // What was on screen instead, for the script's log.
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: (env["E2E_CLOUD"] ?? "/tmp") + "/../ui-failure.png"))
+            print("E2E-SCREEN " + XCUIApplication().debugDescription.replacingOccurrences(of: "\n", with: " | "))
+        }
+        XCTAssertTrue(element.exists, what)
         element.tap()
     }
 
@@ -86,9 +91,7 @@ final class SyncE2E: XCTestCase {
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
-        field.press(forDuration: 1.0)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
-        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
         field.typeText(env["E2E_NEW_TITLE"] ?? "Renamed")
         app.alerts.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts[env["E2E_NEW_TITLE"] ?? "Renamed"].waitForExistence(timeout: 5))
@@ -116,9 +119,9 @@ final class SyncE2E: XCTestCase {
         XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         tap(row, "Save Sync")
-        let link = app.buttons["Games in the Cloud"].firstMatch
+        let link = app.buttons["ROMs"].firstMatch
         for _ in 0..<6 where !link.isHittable { app.swipeUp() }
-        tap(link, "Games in the Cloud")
+        tap(link, "ROMs")
         settle(4)
     }
 
@@ -127,7 +130,7 @@ final class SyncE2E: XCTestCase {
         let app = launch()
         settle()
         openCloudGames(app)
-        let restore = app.buttons["Restore"].firstMatch
+        let restore = app.buttons.matching(NSPredicate(format: "label == 'Restore' OR label ENDSWITH ', Restore'")).firstMatch
         for _ in 0..<6 where !restore.isHittable { app.swipeUp() }
         tap(restore, "Restore")
         settle(10)

@@ -161,7 +161,7 @@ final class SaveSyncManager: ObservableObject {
         var engine = SyncEngine(cloud: cloud, library: LibrarySyncAdapter(library: library), storeURL: store,
                                 backupsFolder: library.backupsFolder, deletions: library.deletions,
                                 deviceName: effectiveDeviceName)
-        engine.includeGames = syncGames
+        engine.uploadROMs = syncGames
         engine.deviceID = deviceID
         engine.gameTransfersAllowed = allowGameTransfers ?? gameTransfersAllowed
         engine.progress = { [weak self] progress in
@@ -383,11 +383,12 @@ final class SaveSyncManager: ObservableObject {
     /// Sync Games is on. On mobile data only if the player said so.
     func downloadAll(_ records: [RemoteRecord], useMobileData: Bool, library: GameLibrary) async {
         let allowed = useMobileData || gameTransfersAllowed
+        await waitForSync()
         guard var engine = engine(library: library, allowGameTransfers: allowed), !isChangingCloudGames, !isSyncing,
               !records.isEmpty else { return }
         isChangingCloudGames = true
         defer { isChangingCloudGames = false; gameTransfer = nil; setupProgress = nil }
-        engine.includeGames = true
+        engine.downloadROMs = true
         engine.recordProgress = { [weak self] done, total in
             DispatchQueue.main.async { self?.setupProgress = (done, total) }
         }
@@ -400,15 +401,24 @@ final class SaveSyncManager: ObservableObject {
         library.refreshFilesFolder()
     }
 
+    /// A sync already running (the one started on opening the app, say) finishes
+    /// first, so a download the player asked for isn't dropped.
+    private func waitForSync() async {
+        for _ in 0..<600 where isSyncing || isChangingCloudGames {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
     /// Whether game files would go over mobile data now.
     var onMobileData: Bool { network.isExpensiveOrConstrained }
 
     /// Fetches one game now, on mobile data too (the player asked).
     func download(_ record: RemoteRecord, library: GameLibrary) async {
+        await waitForSync()
         guard var engine = engine(library: library, allowGameTransfers: true), !isChangingCloudGames, !isSyncing else { return }
         isChangingCloudGames = true
         defer { isChangingCloudGames = false; gameTransfer = nil }
-        engine.includeGames = true
+        engine.downloadROMs = true
         do {
             let report = try await engine.run(only: [record.key.identifier])
             lastMessage = report.summary
