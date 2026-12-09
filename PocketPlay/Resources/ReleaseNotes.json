@@ -3,7 +3,6 @@
     "version": "0.8.0",
     "notes": [
       "GBA link cable on one device: touch and hold a GBA game › Link Cable… and choose player 2's game. The game you're playing fills the screen; the other shows small in the corner, and tapping it switches players.",
-      "Continue Playing widget for the Home Screen: the last game you played (and, in the medium size, the three before it). Tap a game to jump straight back in.",
       "Soundtrack player: Library › ♫ plays Game Boy (.gbs) and GBA (.gsf/.minigsf) soundtrack rips, with track names, lengths and fades, and keeps playing with the phone locked, with controls on the lock screen. Game sound still stops when you leave the app.",
       "Duo: opening the phone gives back the way up the open screen had before you closed it. Open it upright, close it, keep holding it sideways and open it again: the game is still upright. After that it follows the phone as you turn it. The 0.7.3 self-turning is gone.",
       "Settings › Credits: tapping Version seven times now reliably turns the screen details panel on or off, with a tap you can feel and a note under Version while it's on."

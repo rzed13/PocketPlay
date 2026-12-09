@@ -49,8 +49,10 @@ targets:
                    "Bcj2.c", "Ppmd7.c", "Ppmd7Dec.c", "7zFile.c", "7zStream.c"]
         compilerFlags: ["-D_7ZIP_PPMD_SUPPPORT", "-w"]
     dependencies:
-      # The Continue Playing home-screen widget.
-      - target: PocketPlayWidget
+      # The Continue Playing home-screen widget is off until its app ID and the App Group
+      # are registered (Xcode signed in to the team's Apple ID). To turn it back on: restore
+      # this dependency and the App Group entitlement in PocketPlay/Resources/PocketPlay.entitlements.
+      # - target: PocketPlayWidget
       - framework: Vendor/mGBA.xcframework
         embed: false
       - framework: Vendor/SameBoy.xcframework
