@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.9.0",
+    "notes": [
+      "Wireless link cable: two nearby phones running PocketPlay can link GBA, Game Boy and Game Boy Color games to trade and battle. The first time, iOS asks to let PocketPlay find devices on your local network; say yes on both phones.",
+      "Game Boy and Game Boy Color games can now use the link cable on one phone too, like GBA: touch and hold a game › Link Cable… and pick player 2's game.",
+      "Linked Game Boy and Game Boy Color games always run on mGBA, whatever core is chosen in Settings › Cores."
+    ]
+  },
+  {
     "version": "0.8.1",
     "notes": [
       "Soundtrack player now plays SNES music (.spc files), with track names and lengths from the files.",
