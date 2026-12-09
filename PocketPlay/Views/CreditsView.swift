@@ -33,17 +33,32 @@ struct CreditsView: View {
         URL(string: "https://github.com/melonDS-emu/melonDS/tree/\(EmulationCore.melonDS.version)")!
     }
 
+    @AppStorage(FoldDiagnostics.key) private var screenDetails = false
+    @State private var versionTaps = 0
+
     var body: some View {
         ScrollViewReader { proxy in
         List {
             Section("PocketPlay") {
                 LabeledContent("Developer", value: Self.copyrightHolder)
-                LabeledContent("Version", value: Self.appVersion)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 7) {
-                        UserDefaults.standard.set(!FoldDiagnostics.isOn, forKey: FoldDiagnostics.key)
-                    }
-                    .accessibilityHint("Tap seven times to show screen details over games")
+                // Seven taps on this screen turn Screen Details on or off.
+                Button {
+                    versionTaps += 1
+                    guard versionTaps >= 7 else { return }
+                    versionTaps = 0
+                    screenDetails.toggle()
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                } label: {
+                    LabeledContent("Version", value: Self.appVersion)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Tap seven times to show screen details over games")
+                if screenDetails {
+                    Text("Screen details on: a small panel shows over games. Tap Version seven times to turn it off.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Text("Copyright © \(Self.copyrightYear) \(Self.copyrightHolder). PocketPlay is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -152,6 +167,7 @@ struct CreditsView: View {
             }
         }
         .onAppear {
+            versionTaps = 0
             if let focus { proxy.scrollTo(focus, anchor: .top) }
         }
         }

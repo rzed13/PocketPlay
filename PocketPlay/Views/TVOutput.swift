@@ -149,11 +149,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         return configuration
     }
-
-    /// On the foldable a game's way up follows the fold (see `FoldOrientation`).
-    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        MainActor.assumeIsolated { FoldOrientation.supported(for: window) }
-    }
 }
 
 @MainActor
