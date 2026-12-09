@@ -48,6 +48,10 @@ targets:
                    "CpuArch.c", "Delta.c", "LzmaDec.c", "Lzma2Dec.c", "Bra.c", "Bra86.c", "BraIA64.c",
                    "Bcj2.c", "Ppmd7.c", "Ppmd7Dec.c", "7zFile.c", "7zStream.c"]
         compilerFlags: ["-D_7ZIP_PPMD_SUPPPORT", "-w"]
+      # snes_spc (LGPL-2.1-or-later), fetched unmodified by scripts/setup.sh, for .spc music.
+      - path: Vendor/snes_spc
+        includes: ["Snes_Spc.cpp", "Spc_Cpu.cpp", "Spc_Dsp.cpp", "Spc_Filter.cpp"]
+        compilerFlags: ["-w", "-DBLARGG_LITTLE_ENDIAN=1"]
     dependencies:
       # The Continue Playing home-screen widget.
       - target: PocketPlayWidget
@@ -77,7 +81,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketplayw5k99ft74j.app
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/EmuCore/include
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/EmuCore/include", "$(SRCROOT)/Vendor/mgba/src/third-party/lzma"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/EmuCore/include", "$(SRCROOT)/Vendor/mgba/src/third-party/lzma", "$(SRCROOT)/Vendor/snes_spc"]
         GCC_C_LANGUAGE_STANDARD: gnu11
         # Silence mGBA header warnings in our wrapper only.
         WARNING_CFLAGS: "-Wno-documentation"
@@ -143,6 +147,9 @@ targets:
         buildPhase: resources
       # The soundtrack player's test files (made by Fixtures/music/make-music.py).
       - path: "PocketPlayTests/Fixtures/music/Test Tones.gbs"
+        buildPhase: resources
+      - path: "PocketPlayTests/Fixtures/music/Test Tones SNES"
+        type: folder
         buildPhase: resources
       - path: "PocketPlayTests/Fixtures/music/Test Tones"
         type: folder

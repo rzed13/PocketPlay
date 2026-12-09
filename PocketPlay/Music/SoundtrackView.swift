@@ -24,9 +24,9 @@ struct SoundtrackListView: View {
             List {
                 if soundtracks.isEmpty {
                     Section {
-                        Text("No soundtracks yet. Tap + to add .gbs (Game Boy) or .gsf/.minigsf (Game Boy Advance) "
-                             + "files, or put them in Files › PocketPlay › Music. Keep a GSF rip's tracks "
-                             + "and its .gsflib together in one folder.")
+                        Text("No soundtracks yet. Tap + to add .gbs (Game Boy), .gsf/.minigsf (Game Boy Advance) "
+                             + "or .spc (SNES) files, or put them in Files › PocketPlay › Music. Keep each game's "
+                             + "tracks (and a GSF rip's .gsflib) together in one folder.")
                             .foregroundColor(.secondary)
                     }
                 }

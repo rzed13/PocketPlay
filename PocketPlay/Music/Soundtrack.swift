@@ -12,6 +12,8 @@ struct SoundtrackTrack: Identifiable, Hashable {
         case gbs(URL, Int)
         /// A .gsf or .minigsf file.
         case gsf(URL)
+        /// A .spc file.
+        case spc(URL)
     }
 
     var id: String
@@ -23,19 +25,20 @@ struct SoundtrackTrack: Identifiable, Hashable {
     var source: Source
 }
 
-/// A game's soundtrack: a .gbs file, or a folder of .minigsf files and their .gsflib.
+/// A game's soundtrack: a .gbs file, a folder of .minigsf files and their
+/// .gsflib, or a folder of .spc files.
 struct Soundtrack: Identifiable, Hashable {
     var id: String
     var title: String
     var artist: String?
-    /// "GB" or "GBA".
+    /// "GB", "GBA" or "SNES".
     var console: String
     var tracks: [SoundtrackTrack]
 }
 
 /// Files › PocketPlay › Music: the soundtrack files the player imports or drops in there.
 enum SoundtrackCatalogue {
-    static let extensions: Set<String> = ["gbs", "gsf", "minigsf"]
+    static let extensions: Set<String> = ["gbs", "gsf", "minigsf", "spc"]
 
     static func folder(in documents: URL) -> URL {
         documents.appendingPathComponent("Music", isDirectory: true)
@@ -47,15 +50,20 @@ enum SoundtrackCatalogue {
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return [] }
         var soundtracks: [Soundtrack] = []
         var gsfByFolder: [URL: [URL]] = [:]
+        var spcByFolder: [URL: [URL]] = [:]
         for case let url as URL in walker {
             switch url.pathExtension.lowercased() {
             case "gbs": if let soundtrack = gbs(url) { soundtracks.append(soundtrack) }
             case "gsf", "minigsf": gsfByFolder[url.deletingLastPathComponent().standardizedFileURL, default: []].append(url)
+            case "spc": spcByFolder[url.deletingLastPathComponent().standardizedFileURL, default: []].append(url)
             default: break
             }
         }
         for (dir, files) in gsfByFolder {
             soundtracks.append(gsf(folder: dir, files: files))
+        }
+        for (dir, files) in spcByFolder {
+            soundtracks.append(spc(folder: dir, files: files))
         }
         return soundtracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
@@ -92,6 +100,20 @@ enum SoundtrackCatalogue {
         return Soundtrack(id: folder.path, title: game ?? folder.lastPathComponent, artist: artist, console: "GBA", tracks: tracks)
     }
 
+    static func spc(folder: URL, files: [URL]) -> Soundtrack {
+        let sorted = files.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        var game: String?, artist: String?
+        let tracks = sorted.enumerated().map { index, url -> SoundtrackTrack in
+            let tags = (try? Data(contentsOf: url)).flatMap(SPCTags.init)
+            game = game ?? tags?.game
+            artist = artist ?? tags?.artist
+            return SoundtrackTrack(id: url.path, number: index + 1,
+                                   title: tags?.title ?? url.deletingPathExtension().lastPathComponent,
+                                   length: tags?.length, fade: tags?.fade, source: .spc(url))
+        }
+        return Soundtrack(id: folder.path, title: game ?? folder.lastPathComponent, artist: artist, console: "SNES", tracks: tracks)
+    }
+
     private static func string<T>(_ tuple: inout T) -> String? {
         let text = withUnsafeBytes(of: &tuple) { raw in
             String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
@@ -111,6 +133,7 @@ enum TrackSources {
         switch track.source {
         case .gbs(let url, let index): return try GBSSource(url: url, track: index)
         case .gsf(let url): return try GSFSource(url: url)
+        case .spc(let url): return try SPCSource(url: url)
         }
     }
 }
@@ -170,5 +193,52 @@ final class GSFSource: TrackSource {
         pending.withUnsafeBufferPointer { out.update(from: $0.baseAddress!, count: n) }
         if n < frames * 2 { (out + n).update(repeating: 0, count: frames * 2 - n) }
         pending.removeFirst(n)
+    }
+}
+
+final class SPCSource: TrackSource {
+    private let player: OpaquePointer
+
+    init(url: URL) throws {
+        let data = try Data(contentsOf: url)
+        guard let player = data.withUnsafeBytes({ spc_open($0.bindMemory(to: UInt8.self).baseAddress, data.count, 48000) })
+        else { throw SPCTags.SPCError.notSPC }
+        self.player = player
+    }
+
+    deinit { spc_close(player) }
+
+    func render(_ out: UnsafeMutablePointer<Int16>, frames: Int) { spc_render(player, out, frames) }
+}
+
+/// An .spc file's ID666 tags (the text form, which nearly every rip uses).
+struct SPCTags {
+    enum SPCError: LocalizedError {
+        case notSPC
+        var errorDescription: String? { "This isn't an SPC sound file." }
+    }
+
+    var title: String?
+    var game: String?
+    var artist: String?
+    /// Seconds before the fade, and the fade's own length.
+    var length: Double?
+    var fade: Double?
+
+    init?(data: Data) {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 0x100, String(decoding: bytes[0..<27], as: UTF8.self) == "SNES-SPC700 Sound File Data",
+              bytes[0x23] == 26 else { return nil }
+        func text(_ at: Int, _ length: Int) -> String? {
+            let field = bytes[at..<(at + length)].prefix { $0 != 0 }
+            let value = String(decoding: field, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+        title = text(0x2E, 32)
+        game = text(0x4E, 32)
+        artist = text(0xB1, 32)
+        // Text tags write the length as up to 3 digits of seconds and the fade as up to 5 of milliseconds.
+        if let seconds = text(0xA9, 3).flatMap(Double.init), seconds > 0 { length = seconds }
+        if let ms = text(0xAC, 5).flatMap(Double.init) { fade = ms / 1000 }
     }
 }

@@ -7,7 +7,8 @@ import XCTest
 
 /// The soundtrack player, with test files of our own (Fixtures/music/make-music.py):
 /// "Test Tones.gbs" (Game Boy: 128 Hz, then 256 Hz) and the "Test Tones" GSF rip
-/// (GBA: a .gsflib and two .minigsf tracks at 256 Hz and 512 Hz, five seconds each).
+/// (GBA: a .gsflib and two .minigsf tracks at 256 Hz and 512 Hz, five seconds each),
+/// and "Test Tones SNES" (two .spc files, 500 Hz and 1000 Hz).
 @MainActor
 final class SoundtrackTests: XCTestCase {
     private var music: URL!
@@ -20,6 +21,8 @@ final class SoundtrackTests: XCTestCase {
                                          to: music.appendingPathComponent("Test Tones.gbs"))
         try FileManager.default.copyItem(at: try XCTUnwrap(bundle.url(forResource: "Test Tones", withExtension: nil)),
                                          to: music.appendingPathComponent("Test Tones"))
+        try FileManager.default.copyItem(at: try XCTUnwrap(bundle.url(forResource: "Test Tones SNES", withExtension: nil)),
+                                         to: music.appendingPathComponent("Test Tones SNES"))
     }
 
     override func tearDownWithError() throws {
@@ -44,9 +47,9 @@ final class SoundtrackTests: XCTestCase {
         XCTAssertTrue(AudioOutput.isSilenced)
     }
 
-    func testCatalogueFindsBothSoundtracks() throws {
+    func testCatalogueFindsEverySoundtrack() throws {
         let all = SoundtrackCatalogue.scan(music)
-        XCTAssertEqual(all.count, 2)
+        XCTAssertEqual(all.count, 3)
         let gb = try XCTUnwrap(all.first { $0.console == "GB" })
         XCTAssertEqual(gb.title, "Test Tones")
         XCTAssertEqual(gb.artist, "PocketPlay")
@@ -68,6 +71,25 @@ final class SoundtrackTests: XCTestCase {
         let gba = try XCTUnwrap(SoundtrackCatalogue.scan(music).first { $0.console == "GBA" })
         XCTAssertEqual(pitch(try TrackSources.make(gba.tracks[0])), 256, accuracy: 4)
         XCTAssertEqual(pitch(try TrackSources.make(gba.tracks[1])), 512, accuracy: 6)
+    }
+
+    func testSNESTracksPlayFromTheirSPCFiles() throws {
+        let snes = try XCTUnwrap(SoundtrackCatalogue.scan(music).first { $0.console == "SNES" })
+        XCTAssertEqual(snes.title, "Test Tones SNES", "the game's name from the ID666 tags")
+        XCTAssertEqual(snes.artist, "PocketPlay")
+        XCTAssertEqual(snes.tracks.map(\.title), ["Low", "High"])
+        XCTAssertEqual(snes.tracks.first?.length, 5)
+        XCTAssertEqual(snes.tracks.first?.fade, 1)
+        XCTAssertEqual(pitch(try TrackSources.make(snes.tracks[0])), 500, accuracy: 8)
+        XCTAssertEqual(pitch(try TrackSources.make(snes.tracks[1])), 1000, accuracy: 15)
+    }
+
+    func testNotAnSPCFileIsRefused() throws {
+        let bad = music.appendingPathComponent("Test Tones SNES/03 Broken.spc")
+        try Data(repeating: 0, count: 100).write(to: bad)
+        let snes = try XCTUnwrap(SoundtrackCatalogue.scan(music).first { $0.console == "SNES" })
+        let broken = try XCTUnwrap(snes.tracks.first { $0.title == "03 Broken" })
+        XCTAssertThrowsError(try TrackSources.make(broken))
     }
 
     func testMissingLibraryIsExplained() throws {

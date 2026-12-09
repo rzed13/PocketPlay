@@ -32,6 +32,16 @@ void gbs_start_track(GBSPlayer *player, unsigned track);
 void gbs_render(GBSPlayer *player, int16_t *out, size_t frames);
 void gbs_close(GBSPlayer *player);
 
+/// A SNES sound file (.spc) played on snes_spc: the sound chip's memory and
+/// registers as the game left them, run on from there.
+typedef struct SPCPlayer SPCPlayer;
+
+SPCPlayer *spc_open(const uint8_t *data, size_t size, unsigned sample_rate);
+/// Back to the file's starting point.
+void spc_restart(SPCPlayer *player);
+void spc_render(SPCPlayer *player, int16_t *out, size_t frames);
+void spc_close(SPCPlayer *player);
+
 #ifdef __cplusplus
 }
 #endif

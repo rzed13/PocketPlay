@@ -73,6 +73,19 @@ terms. Every licence below is compatible with GPL-3.0-or-later.
   **tiny-AES-c**, The Unlicense;
   **blip_buf**, © 2003-2009 Shay Green, LGPL 2.1 or later.
 
+### snes_spc, from Game_Music_Emu 0.6.6 (SNES music in the soundtrack player)
+- Copyright © 2004-2007 Shay Green
+- Licence: GNU Lesser General Public License v2.1 or later, full text in
+  `PocketPlay/Resources/snes_spc-LICENSE.txt` and in the app under
+  Settings > Credits
+- Source: https://github.com/libgme/game-music-emu/tree/0.6.6
+- Only the SPC-700 and S-DSP emulator files (`Snes_Spc`, `Spc_Cpu`, `Spc_Dsp`,
+  `Spc_Filter` and the `blargg_*` headers) are used, fetched by
+  `scripts/setup.sh` into `Vendor/snes_spc` and compiled unmodified into the
+  app. PocketPlay's own code that drives it is `EmuCore/SPCPlayer.cpp`.
+  Because PocketPlay's complete source is published under GPL-3.0-or-later,
+  you can rebuild the app with a changed copy of snes_spc.
+
 ### Azahar 2127.1 (3DS core)
 - Copyright © 2014-2026 the Citra Emulator Project and the Azahar Emulator Project
 - Licence: GNU General Public License v3 or later (some files GPL v2 or later),
