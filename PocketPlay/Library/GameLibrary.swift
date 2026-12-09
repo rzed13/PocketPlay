@@ -57,6 +57,7 @@ final class GameLibrary: ObservableObject {
         }
     }
 
+    private var widgetRefresh: DispatchWorkItem?
     let root: URL       // private app data
     let documents: URL  // shown in the Files app
     // The Files app's folders.
@@ -701,5 +702,17 @@ final class GameLibrary: ObservableObject {
     func save() {
         guard let data = try? JSONEncoder().encode(games) else { return }
         try? data.write(to: indexURL, options: .atomic)
+        refreshWidget()
+    }
+
+    /// Brings the home-screen widget up to date, a moment after the last change.
+    func refreshWidget() {
+        widgetRefresh?.cancel()
+        let games = self.games, folder = artworkFolder
+        let work = DispatchWorkItem {
+            WidgetShelf.update(games: games) { folder.appendingPathComponent("\($0.id.uuidString).png") }
+        }
+        widgetRefresh = work
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1, execute: work)
     }
 }

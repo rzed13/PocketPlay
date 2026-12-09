@@ -44,11 +44,17 @@ struct ScreenView: UIViewRepresentable {
     var platform: GamePlatform
     /// The DS skins show the two screens apart; empty shows the picture whole.
     var parts: [ScreenPart] = []
+    /// False for the link cable's two screens: they stay on the device.
+    var usesTV = true
 
     func makeUIView(context: Context) -> ScreenUIView {
         let view = ScreenUIView()
         view.platform = platform
         view.parts = parts
+        guard usesTV else {
+            session.onFrame = { [weak view] frame in view?.show(frame) }
+            return view
+        }
         view.followsTV = true
         // Each frame is drawn once: on the TV while one shows the game, otherwise here.
         session.onFrame = { [weak view] frame in
@@ -61,11 +67,11 @@ struct ScreenView: UIViewRepresentable {
     func updateUIView(_ uiView: ScreenUIView, context: Context) {
         uiView.platform = platform
         uiView.parts = parts
-        TVOutput.shared.beginGame(platform: platform)
+        if usesTV { TVOutput.shared.beginGame(platform: platform) }
     }
 
     static func dismantleUIView(_ uiView: ScreenUIView, coordinator: ()) {
-        TVOutput.shared.endGame()
+        if uiView.followsTV { TVOutput.shared.endGame() }
     }
 }
 

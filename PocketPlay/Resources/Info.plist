@@ -32,12 +32,24 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
+			<string>com.pocketplayw5k99ft74j.app.play</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pocketplay</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
 			<string>GoogleSignIn</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>com.googleusercontent.apps.1086529071460-g4kiktsstbghdht6flkcs7hpqmab9dua</string>
 			</array>
 		</dict>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

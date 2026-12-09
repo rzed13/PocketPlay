@@ -5,5 +5,7 @@
 module EmuCore {
     header "EmuCore.h"
     header "Archive7z.h"
+    header "EmuLink.h"
+    header "MusicPlayer.h"
     export *
 }
