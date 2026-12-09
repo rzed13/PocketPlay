@@ -100,13 +100,14 @@ struct Game: Identifiable, Codable, Hashable {
     let id: UUID
     var title: String
     var platform: GamePlatform
-    /// File name inside the library's ROM folder.
+    /// The game file's name as the player knows it (shown in the Files app). Unique in the library.
     var romFileName: String
     var dateAdded: Date
     var lastPlayed: Date?
-    /// CRC-32 of the game file, 8 lowercase hex digits: tells save sync which
-    /// game a cloud record was made with. Worked out after import; nil until then.
-    var romChecksum: String? = nil
+    /// SHA-1 of the game file: what the game is known by, on this device and
+    /// in sync. Its files are stored under it. Nil only for a game from an
+    /// earlier build that hasn't moved to the new storage yet.
+    var sha1: String? = nil
 }
 
 extension UTType {

@@ -18,7 +18,7 @@ struct GameSyncSection: View {
         } header: {
             Text("Games")
         } footer: {
-            Text("Copies your game files to \(sync.service.title) and onto your other devices, so a game added on one appears on all of them with its saves. A game you delete here stays in the cloud and on your other devices, and isn't downloaded here again unless you ask for it in Games in the Cloud. Game files can be large, so they wait for Wi-Fi unless Use Mobile Data is on.")
+            Text("Copies your game files to \(sync.service.title) and onto your other devices, so a game added on one appears on all of them with its saves. A game is the same game everywhere whatever its file is called. Deleting a game deletes it on all your devices; the cloud keeps it for 30 days in Games in the Cloud › Recently Deleted. Game files can be large, so they wait for Wi-Fi unless Use Mobile Data is on.")
         }
     }
 }
@@ -30,7 +30,7 @@ struct GameTransferStatus: View {
     var body: some View {
         if let transfer = sync.gameTransfer {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(transfer.direction == .sending ? "Sending" : "Receiving") game \(transfer.index) of \(transfer.count): \(transfer.title)")
+                Text("\(transfer.direction == .sending ? "Sending" : "Receiving") \(transfer.title)")
                     .font(.footnote)
                 ProgressView(value: Double(transfer.bytes), total: Double(max(transfer.total, 1)))
                 Text("\(Self.bytes(transfer.bytes)) of \(Self.bytes(transfer.total))")
@@ -49,41 +49,44 @@ struct GameTransferStatus: View {
 struct CloudGamesView: View {
     @EnvironmentObject private var sync: SaveSyncManager
     @EnvironmentObject private var library: GameLibrary
-    @State private var removing: CloudGame?
+    @EnvironmentObject private var running: RunningGame
     @State private var loading = true
 
-    private var available: [CloudGame] { sync.cloudGames?.available ?? [] }
-    private var removed: [CloudGame] {
-        let here = Set(library.games.compactMap(\.romChecksum))
-        return (sync.cloudGames?.games ?? []).filter { $0.removedAt != nil && here.contains($0.romChecksum) }
+    private var available: [RemoteRecord] { (sync.cloudGames ?? []).filter { $0.deletedAt == nil } }
+    private var deleted: [RemoteRecord] {
+        (sync.cloudGames ?? []).filter {
+            guard let when = $0.deletedAt else { return false }
+            return Date().timeIntervalSince(when) < PendingDeletions.lifetime && !$0.files.isEmpty
+        }
     }
 
     var body: some View {
         List {
             if loading && sync.cloudGames == nil {
                 HStack { ProgressView(); Text("Reading the list…").foregroundStyle(.secondary) }
-            } else if available.isEmpty {
+            } else if available.isEmpty && deleted.isEmpty {
                 Text("No games in the cloud yet.").foregroundStyle(.secondary)
             }
             if !available.isEmpty {
                 Section {
-                    ForEach(available) { game in row(game) }
+                    ForEach(available, id: \.key) { row($0) }
                 } footer: {
-                    Text("Games you deleted on this device aren't downloaded again unless you tap Download. Removing a game from the cloud leaves it on every device that has it.")
+                    Text(sync.syncGames ? "New games come to this device on their own, on Wi-Fi unless mobile data is allowed."
+                         : "Sync Games is off: tap Download for a game you want here.")
                 }
             }
-            if !removed.isEmpty {
+            if !deleted.isEmpty {
                 Section {
-                    ForEach(removed) { game in
-                        LabeledContent(game.title) {
-                            Button("Send Again") { Task { await sync.sendAgain(game, library: library) } }
+                    ForEach(deleted, id: \.key) { record in
+                        LabeledContent(record.metadata["title"] ?? "Game") {
+                            Button("Restore") { Task { await sync.restore(record, library: library, running: running) } }
                                 .disabled(sync.isChangingCloudGames)
                         }
                     }
                 } header: {
-                    Text("Removed from the Cloud")
+                    Text("Recently Deleted")
                 } footer: {
-                    Text("On this device but taken out of the cloud, so they aren't sent.")
+                    Text("Deleted on one of your devices. Restoring brings the game back on all of them, with its save and states. Kept for 30 days.")
                 }
             }
             if let message = sync.lastMessage, !loading {
@@ -97,45 +100,26 @@ struct CloudGamesView: View {
             loading = false
         }
         .refreshable { await sync.refreshCloudGames(library: library) }
-        .confirmationDialog(removing.map { "Remove \($0.title) from the cloud?" } ?? "",
-                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible, presenting: removing) { game in
-            Button("Remove from Cloud", role: .destructive) {
-                Task { await sync.removeFromCloud(game, library: library) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Devices that already have it keep it, with its saves. It goes to \(sync.service.title)'s Recently Deleted or bin.")
-        }
-    }
-
-    private func isHere(_ game: CloudGame) -> Bool {
-        library.games.contains { $0.romChecksum == game.romChecksum }
     }
 
     @ViewBuilder
-    private func row(_ game: CloudGame) -> some View {
+    private func row(_ record: RemoteRecord) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(game.title)
-                Text("\(game.platform.displayName) · \(GameTransferStatus.bytes(game.size)) · from \(game.uploadedBy)")
+                Text(record.metadata["title"] ?? "Game")
+                let platform = record.metadata["platform"].flatMap(GamePlatform.init(rawValue:))?.displayName ?? ""
+                Text("\(platform) · \(GameTransferStatus.bytes(record.files["rom"]?.size ?? 0)) · from \(record.device)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if isHere(game) {
+            if library.game(sha1: record.key.identifier) != nil {
                 Text("On This Device").font(.caption).foregroundStyle(.secondary)
             } else {
-                Button("Download") { Task { await sync.download(game, library: library) } }
+                Button("Download") { Task { await sync.download(record, library: library) } }
                     .buttonStyle(.borderless)
                     .disabled(sync.isChangingCloudGames || sync.isSyncing)
             }
-        }
-        .swipeActions {
-            Button("Remove", role: .destructive) { removing = game }
-        }
-        .contextMenu {
-            Button("Remove from Cloud", role: .destructive) { removing = game }
         }
     }
 }

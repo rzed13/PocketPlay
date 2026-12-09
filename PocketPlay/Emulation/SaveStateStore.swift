@@ -83,10 +83,14 @@ final class SaveStateStore {
         FileManager.default.fileExists(atPath: stateURL(slot).path)
     }
 
+    /// Told when the player deletes a state, so sync deletes it on other devices too.
+    static var didDelete: ((_ folder: URL, _ slot: Int) -> Void)?
+
     func delete(_ slot: Int) {
         try? FileManager.default.removeItem(at: stateURL(slot))
         try? FileManager.default.removeItem(at: thumbnailURL(slot))
         try? FileManager.default.removeItem(at: infoURL(slot))
+        Self.didDelete?(folder, slot)
     }
 
     // MARK: Quick save
@@ -120,7 +124,6 @@ final class SaveStateStore {
         guard !session.isClosed else { return DispatchQueue.main.async { completion(false) } }
         let stateURL = self.stateURL(slot), thumbURL = self.thumbnailURL(slot), infoURL = self.infoURL(slot)
         let sidecar = session.emulationCore.stamp.sidecar
-        // The folder is in the Files app, where it may have been deleted.
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         session.perform { [weak session] core in
             let ok = emu_save_state(core, stateURL.path)

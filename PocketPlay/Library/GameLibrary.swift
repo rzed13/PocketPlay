@@ -8,19 +8,23 @@ import UIKit
 
 /// Owns the imported games.
 ///
-/// Visible in the Files app under On My iPhone > PocketPlay, so games can be
-/// added and saves copied out to other devices or emulators:
-///   Documents/ROMs/<Title>.<ext>   the game files
-///   Documents/Saves/<Title>.sav    battery saves, same name as the game
-///   Documents/States/<Title>/      save states: slot-N.ss with slot-N.png thumbnails
-///                                  and slot-N.json notes; slot-0 is the resume point
+/// Games, saves and states are kept privately, named by the game's SHA-1, the
+/// way Delta keeps them, so a name never decides which game a file belongs to.
+/// The app shows each game's title (renamable); the Files app shows its file name.
+///
 /// Private, in Application Support/Library:
-///   library.json                   the game list
-///   Artwork/<uuid>.png             box art
-///   Removed/<file name>/           box art of a game whose file was deleted in
-///                                  the Files app, kept 30 days in case it comes back
-/// Earlier builds kept states privately in Application Support/Library/States/<uuid>/;
-/// they're moved on launch.
+///   library.json                    the game list
+///   Store/Games/<sha1>.<ext>        game files
+///   Store/Saves/<sha1>.sav          battery saves
+///   Store/States/<sha1>/slot-N.ss   save states (+ .png thumbnail, .json note); slot 0 is the resume point
+///   Artwork/<uuid>.png              box art
+///
+/// In the Files app (On My iPhone › PocketPlay), the same files under readable
+/// names, as hard links (no extra space):
+///   ROMs/<name>.<ext>   Saves/<name>.sav   States/<name>/slot-N.ss
+/// Deleting there deletes nothing: the files come back. Games dropped into
+/// ROMs/ and saves dropped anywhere in Saves/ are imported; a save is never
+/// put over an existing one without asking. See FilesFolder.swift.
 @MainActor
 final class GameLibrary: ObservableObject {
     @Published private(set) var games: [Game] = []
@@ -29,6 +33,9 @@ final class GameLibrary: ObservableObject {
         // Art changed on disk: drop decoded copies so they're read again.
         didSet { artworkCache.removeAll() }
     }
+    /// Saves dropped into the Files app for games that already have a different
+    /// save: waiting for the player to pick one.
+    @Published var pendingSaveImports: [SaveImport] = []
     /// Decoded covers kept in memory, so the library never blinks while
     /// images are re-read from disk when it redraws.
     private var artworkCache: [UUID: UIImage] = [:]
@@ -48,53 +55,80 @@ final class GameLibrary: ObservableObject {
 
     let root: URL       // private app data
     let documents: URL  // shown in the Files app
+    // The Files app's folders.
     var romsFolder: URL { documents.appendingPathComponent("ROMs", isDirectory: true) }
     var savesFolder: URL { documents.appendingPathComponent("Saves", isDirectory: true) }
     var statesFolder: URL { documents.appendingPathComponent("States", isDirectory: true) }
+    /// Copies kept before sync, an import or a delete replaced or removed anything.
+    var backupsFolder: URL { savesFolder.appendingPathComponent("Sync Backups", isDirectory: true) }
+    // Private storage.
+    var storeFolder: URL { root.appendingPathComponent("Store", isDirectory: true) }
+    var storeGames: URL { storeFolder.appendingPathComponent("Games", isDirectory: true) }
+    var storeSaves: URL { storeFolder.appendingPathComponent("Saves", isDirectory: true) }
+    var storeStates: URL { storeFolder.appendingPathComponent("States", isDirectory: true) }
+    /// Dropped saves waiting for the player's choice.
+    var importsFolder: URL { storeFolder.appendingPathComponent("Imports", isDirectory: true) }
+    var incomingFolder: URL { storeFolder.appendingPathComponent("Incoming", isDirectory: true) }
     /// Where earlier builds kept states, by game ID.
     var legacyStatesFolder: URL { root.appendingPathComponent("States", isDirectory: true) }
     var artworkFolder: URL { root.appendingPathComponent("Artwork", isDirectory: true) }
     var removedFolder: URL { root.appendingPathComponent("Removed", isDirectory: true) }
     private var indexURL: URL { root.appendingPathComponent("library.json") }
-    /// Where save sync keeps what it agreed with each service, so a game that
-    /// leaves the library is forgotten there too.
-    let syncStateFolder: URL
+    var filesStateURL: URL { storeFolder.appendingPathComponent("files-folder.json") }
     /// False in tests: no box art lookups online.
     private let looksUpArtwork: Bool
-    /// Games deleted here, which game sync doesn't fetch again.
-    let skipList: GameSkipList
+    /// Records deleted here, for sync to delete everywhere.
+    let deletions: PendingDeletions
+    /// The Files app links last made, by path in Documents.
+    var filesState = FilesFolderState()
 
-    init(root: URL? = nil, documents: URL? = nil, syncStateFolder: URL? = nil, looksUpArtwork: Bool = true,
-         skipList: GameSkipList = .standard) {
+    init(root: URL? = nil, documents: URL? = nil, deletions: PendingDeletions = .shared,
+         looksUpArtwork: Bool = true, migrateNow: Bool = false) {
         let fm = FileManager.default
         self.root = root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Library", isDirectory: true)
         self.documents = documents ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        self.syncStateFolder = syncStateFolder ?? SyncStateFiles.defaultFolder
+        self.deletions = deletions
         self.looksUpArtwork = looksUpArtwork
-        self.skipList = skipList
-        for folder in [self.root, romsFolder, savesFolder, statesFolder, artworkFolder] {
+        for folder in [self.root, romsFolder, savesFolder, statesFolder, artworkFolder,
+                       storeGames, storeSaves, storeStates] {
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         load()
+        filesState = FilesFolderState.load(from: filesStateURL)
+        pendingSaveImports = SaveImport.load(from: importsFolder)
         migrateFromPrivateStorage()
-        migrateStates()
+        migrateLegacyStates()
         pruneRemoved()
-        scanForNewGames()
+        watchStateDeletes()
+        if migrateNow {
+            migrateToStore(hashes: Self.hashLegacyGames(games.filter { $0.sha1 == nil }.map { ($0.id, romsFolder.appendingPathComponent($0.romFileName)) }))
+            refreshFilesFolder()
+        } else {
+            refreshFilesFolder()
+            migrateInBackground()
+        }
         fetchMissingArtwork()
-        computeMissingChecksums()
     }
 
     // MARK: Paths
 
-    func romURL(for game: Game) -> URL { romsFolder.appendingPathComponent(game.romFileName) }
-    /// Battery save named after the game file, which is what most emulators expect.
-    func saveURL(for game: Game) -> URL {
-        let base = (game.romFileName as NSString).deletingPathExtension
-        return savesFolder.appendingPathComponent(base + ".sav")
+    private func ext(_ game: Game) -> String { (game.romFileName as NSString).pathExtension.lowercased() }
+    /// The game file's name without its extension: its name in Saves/ and States/ in the Files app.
+    func baseName(_ game: Game) -> String { (game.romFileName as NSString).deletingPathExtension }
+
+    func romURL(for game: Game) -> URL {
+        guard let sha1 = game.sha1 else { return romsFolder.appendingPathComponent(game.romFileName) }
+        return storeGames.appendingPathComponent("\(sha1).\(ext(game))")
     }
-    /// The game's states, named like its battery save. Created when asked for, so
-    /// one deleted in the Files app just means no states.
+
+    /// The battery save the emulator reads and writes.
+    func saveURL(for game: Game) -> URL {
+        guard let sha1 = game.sha1 else { return savesFolder.appendingPathComponent(baseName(game) + ".sav") }
+        return storeSaves.appendingPathComponent(sha1 + ".sav")
+    }
+
+    /// The game's states. Created when asked for.
     func statesFolder(for game: Game) -> URL {
         let url = statesFolderURL(for: game)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -103,8 +137,21 @@ final class GameLibrary: ObservableObject {
 
     /// The same folder, without creating it.
     func statesFolderURL(for game: Game) -> URL {
-        let base = (game.romFileName as NSString).deletingPathExtension
-        return statesFolder.appendingPathComponent(base, isDirectory: true)
+        guard let sha1 = game.sha1 else { return statesFolder.appendingPathComponent(baseName(game), isDirectory: true) }
+        return storeStates.appendingPathComponent(sha1, isDirectory: true)
+    }
+
+    func game(sha1: String) -> Game? { games.first { $0.sha1 == sha1 } }
+
+    /// The records a game has in sync, as they're on this device now.
+    func recordKeys(for game: Game) -> [RecordKey] {
+        guard let sha1 = game.sha1 else { return [] }
+        var keys: [RecordKey] = [.game(sha1), .save(sha1)]
+        let folder = statesFolderURL(for: game)
+        for slot in 0...8 where FileManager.default.fileExists(atPath: folder.appendingPathComponent("slot-\(slot).ss").path) {
+            keys.append(.state(sha1, slot: slot))
+        }
+        return keys
     }
 
     // MARK: Import
@@ -115,49 +162,59 @@ final class GameLibrary: ObservableObject {
     func importFiles(_ urls: [URL]) -> [String] {
         var problems: [String] = []
         for url in urls {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            if url.deletingLastPathComponent().standardizedFileURL.path == romsFolder.standardizedFileURL.path {
+                // Tapped inside our own ROMs folder: the Files folder is looked at anyway.
+                continue
+            }
             do {
-                try importFile(url)
+                if url.pathExtension.lowercased() == "sav" {
+                    try importSave(url, move: false)
+                } else {
+                    try importGame(url, move: false)
+                }
             } catch {
                 problems.append(error.localizedDescription)
             }
         }
         save()
+        refreshFilesFolder()
         fetchMissingArtwork()
-        computeMissingChecksums()
         return problems
     }
 
-    private func importFile(_ url: URL) throws {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-
+    /// Adds a game file to the library under its SHA-1. One already in the
+    /// library (under any name) isn't added twice. Returns the game.
+    @discardableResult
+    func importGame(_ url: URL, move: Bool, title: String? = nil) throws -> Game {
         let name = url.lastPathComponent
-        // A game tapped inside our own ROMs folder in the Files app is already
-        // in the library; just make sure the list knows about it.
-        if url.deletingLastPathComponent().standardizedFileURL.path == romsFolder.standardizedFileURL.path {
-            scanForNewGames()
-            return
-        }
         guard let extensionPlatform = GamePlatform(fileExtension: url.pathExtension) else {
             throw ImportError.unsupportedFile(name)
         }
-
-        let id = UUID()
-        let title = url.deletingPathExtension().lastPathComponent
-        let fileName = uniqueFileName(base: title, ext: url.pathExtension.lowercased())
-        let destination = romsFolder.appendingPathComponent(fileName)
-        try FileManager.default.copyItem(at: url, to: destination)
-
+        let fm = FileManager.default
+        try fm.createDirectory(at: incomingFolder, withIntermediateDirectories: true)
+        let incoming = incomingFolder.appendingPathComponent(UUID().uuidString + "." + url.pathExtension.lowercased())
+        if move { try fm.moveItem(at: url, to: incoming) } else { try fm.copyItem(at: url, to: incoming) }
+        defer { try? fm.removeItem(at: incoming) }
         // Ask the core whether it can actually run this file.
-        guard emu_detect_platform(destination.path) != EmuPlatformUnknown else {
-            try? FileManager.default.removeItem(at: destination)
+        guard emu_detect_platform(incoming.path) != EmuPlatformUnknown else {
+            if move { try? fm.moveItem(at: incoming, to: url) }
             throw ImportError.notAGame(name)
         }
-        let platform = GamePlatform.detect(romURL: destination) ?? extensionPlatform
-
-        var game = Game(id: id, title: title, platform: platform, romFileName: fileName, dateAdded: Date(), lastPlayed: nil)
-        reattachRemoved(to: &game)
+        let sha1 = try FileHash.sha1(of: incoming)
+        if let existing = game(sha1: sha1) { return existing }
+        let platform = GamePlatform.detect(romURL: incoming) ?? extensionPlatform
+        let base = url.deletingPathExtension().lastPathComponent
+        let fileName = uniqueFileName(base: base, ext: url.pathExtension.lowercased())
+        let game = Game(id: UUID(), title: title ?? base, platform: platform, romFileName: fileName,
+                        dateAdded: Date(), lastPlayed: nil, sha1: sha1)
+        try fm.moveItem(at: incoming, to: romURL(for: game))
         games.append(game)
+        // Added again after being deleted: its delete no longer applies.
+        deletions.remove([.game(sha1), .save(sha1)] + (0...8).map { .state(sha1, slot: $0) })
+        save()
+        return game
     }
 
     // MARK: Editing
@@ -174,41 +231,91 @@ final class GameLibrary: ObservableObject {
         save()
     }
 
+    /// Deletes a game, its save and its states. Copies of the save and states
+    /// go to Saves › Sync Backups first. With sync, it's deleted on every device.
     func delete(_ game: Game) {
-        let fm = FileManager.default
-        try? fm.removeItem(at: romURL(for: game))
-        // The battery save stays in Saves/ so progress isn't lost by accident.
-        try? fm.removeItem(at: statesFolderURL(for: game))
-        try? fm.removeItem(at: artworkURL(for: game))
-        games.removeAll { $0.id == game.id }
-        save()
-        forgetInSync([game])
-        skipList.add(checksum: game.romChecksum, fileName: game.romFileName)
+        if DeletePolicy.deletesEverywhere { deletions.add(recordKeys(for: game)) }
+        remove(game)
     }
 
-    /// Adds a game file fetched by game sync: it's moved into ROMs/ (under
-    /// another name if that one's taken) with the title it has on the device that sent it.
-    func addDownloadedGame(from file: URL, as entry: CloudGame) throws {
-        let ext = (entry.romFileName as NSString).pathExtension
-        let name = uniqueFileName(base: (entry.romFileName as NSString).deletingPathExtension, ext: ext)
-        let destination = romsFolder.appendingPathComponent(name)
-        try FileManager.default.moveItem(at: file, to: destination)
-        let platform = GamePlatform.detect(romURL: destination) ?? entry.platform
-        var game = Game(id: UUID(), title: entry.title, platform: platform, romFileName: name,
-                        dateAdded: Date(), lastPlayed: nil, romChecksum: entry.romChecksum)
-        reattachRemoved(to: &game)
-        game.title = entry.title
+    /// Takes a game off this device: save and states to Sync Backups, then its files.
+    func remove(_ game: Game) {
+        let fm = FileManager.default
+        let backup = backupsFolder
+            .appendingPathComponent(SyncEngine.stampFormatter.string(from: Date()) + " Deleted", isDirectory: true)
+            .appendingPathComponent(Self.safeName(game.title), isDirectory: true)
+        let saveFile = saveURL(for: game)
+        if fm.fileExists(atPath: saveFile.path) {
+            try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
+            try? fm.copyItem(at: saveFile, to: backup.appendingPathComponent(baseName(game) + ".sav"))
+        }
+        let states = statesFolderURL(for: game)
+        if let names = try? fm.contentsOfDirectory(atPath: states.path), !names.isEmpty {
+            try? fm.createDirectory(at: backup.appendingPathComponent("States"), withIntermediateDirectories: true)
+            for name in names { try? fm.copyItem(at: states.appendingPathComponent(name), to: backup.appendingPathComponent("States/\(name)")) }
+        }
+        if game.sha1 != nil {
+            try? fm.removeItem(at: romURL(for: game))
+            try? fm.removeItem(at: saveFile)
+            try? fm.removeItem(at: states)
+        }
+        try? fm.removeItem(at: artworkURL(for: game))
+        games.removeAll { $0.id == game.id }
+        pendingSaveImports.removeAll { $0.gameID == game.sha1 }
+        save()
+        refreshFilesFolder()
+    }
+
+    /// A deleted save state is deleted on every device too.
+    private func watchStateDeletes() {
+        let store = storeStates.standardizedFileURL.path
+        let deletions = self.deletions
+        SaveStateStore.didDelete = { folder, slot in
+            guard DeletePolicy.deletesEverywhere,
+                  folder.deletingLastPathComponent().standardizedFileURL.path == store else { return }
+            deletions.add([.state(folder.lastPathComponent, slot: slot)])
+        }
+    }
+
+    // MARK: Sync
+
+    /// The library as sync sees it.
+    func syncGames() -> [SyncGame] {
+        games.compactMap { game in
+            guard let sha1 = game.sha1 else { return nil }
+            return SyncGame(sha1: sha1, title: game.title, platform: game.platform, fileName: game.romFileName,
+                            romURL: romURL(for: game), saveURL: saveURL(for: game), statesFolder: statesFolderURL(for: game))
+        }
+    }
+
+    /// Adds a game fetched by sync, named as on the device that sent it. Its
+    /// save and states are keyed by its SHA-1, so they line up whatever its name.
+    func addSyncedGame(sha1: String, from file: URL, metadata: [String: String]) throws {
+        guard game(sha1: sha1) == nil else { return }
+        let fileName = metadata["fileName"] ?? "\(sha1).\(file.pathExtension)"
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        let platform = metadata["platform"].flatMap(GamePlatform.init(rawValue:))
+            ?? GamePlatform(fileExtension: ext) ?? .gba
+        let game = Game(id: UUID(), title: metadata["title"] ?? (fileName as NSString).deletingPathExtension,
+                        platform: platform,
+                        romFileName: uniqueFileName(base: (fileName as NSString).deletingPathExtension, ext: ext),
+                        dateAdded: Date(), lastPlayed: nil, sha1: sha1)
+        try FileManager.default.moveItem(at: file, to: romURL(for: game))
         games.append(game)
         save()
+        refreshFilesFolder()
         fetchMissingArtwork()
     }
 
-    /// Save sync forgets what it agreed about games that left the library, so
-    /// one added back starts afresh instead of looking changed (which would
-    /// send a record without its states and delete them on other devices).
-    private func forgetInSync(_ removed: [Game]) {
-        SyncState.forget(games: removed.map { LibraryCatalog.gameFolder(forSave: saveURL(for: $0)) },
-                         inStateFilesIn: syncStateFolder)
+    func updateSyncedGame(sha1: String, metadata: [String: String]) {
+        guard let index = games.firstIndex(where: { $0.sha1 == sha1 }), let title = metadata["title"],
+              games[index].title != title else { return }
+        games[index].title = title
+        save()
+    }
+
+    static func safeName(_ name: String) -> String {
+        name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
     }
 
     // MARK: Box art
@@ -288,243 +395,168 @@ final class GameLibrary: ObservableObject {
         artworkRevision += 1
     }
 
-    // MARK: Files app folders
+    // MARK: Names
 
-    /// A file name in ROMs/ that doesn't clash with an existing game.
-    private func uniqueFileName(base: String, ext: String) -> String {
-        let fm = FileManager.default
-        let cleaned = base.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    /// A file name for the Files app that no other game in the library has.
+    func uniqueFileName(base: String, ext: String) -> String {
+        let cleaned = Self.safeName(base)
+        let taken = Set(games.map { $0.romFileName.lowercased() })
         var candidate = "\(cleaned).\(ext)"
         var n = 2
-        while fm.fileExists(atPath: romsFolder.appendingPathComponent(candidate).path) {
+        while taken.contains(candidate.lowercased()) {
             candidate = "\(cleaned) (\(n)).\(ext)"
             n += 1
         }
         return candidate
     }
 
-    /// Syncs the list with ROMs/: adds games dropped in through the Files app
-    /// and drops entries whose file was deleted there. A dropped game's states
-    /// and box art go to Removed/ and come back if its file does.
-    func scanForNewGames() {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(atPath: romsFolder.path) else { return }
-        let present = Set(files)
-        let dropped = games.filter { !present.contains($0.romFileName) }
-        for game in dropped { moveToRemoved(game) }
-        games.removeAll { !present.contains($0.romFileName) }
-        var changed = !dropped.isEmpty
-        let known = Set(games.map(\.romFileName))
-        for name in files.sorted() where !known.contains(name) {
-            let url = romsFolder.appendingPathComponent(name)
-            guard GamePlatform(fileExtension: url.pathExtension) != nil,
-                  let platform = GamePlatform.detect(romURL: url) else { continue }
-            var game = Game(id: UUID(), title: url.deletingPathExtension().lastPathComponent,
-                            platform: platform, romFileName: name, dateAdded: Date(), lastPlayed: nil)
-            reattachRemoved(to: &game)
-            games.append(game)
-            changed = true
+    // MARK: Moving to the new storage
+
+    /// SHA-1 of each game file, worked out off the main thread (game files can be large).
+    nonisolated static func hashLegacyGames(_ games: [(UUID, URL)]) -> [UUID: String] {
+        var hashes: [UUID: String] = [:]
+        for (id, url) in games {
+            if let sha1 = try? FileHash.sha1(of: url) { hashes[id] = sha1 }
         }
-        for game in dropped { skipList.add(checksum: game.romChecksum, fileName: game.romFileName) }
-        if changed {
-            save()
-            forgetInSync(dropped)
-            fetchMissingArtwork()
-            computeMissingChecksums()
+        return hashes
+    }
+
+    private var migrating = false
+
+    private func migrateInBackground() {
+        let pending = games.filter { $0.sha1 == nil }.map { ($0.id, romsFolder.appendingPathComponent($0.romFileName)) }
+        guard !pending.isEmpty, !migrating else { return }
+        migrating = true
+        Task.detached(priority: .userInitiated) {
+            let hashes = Self.hashLegacyGames(pending)
+            await MainActor.run {
+                self.migrateToStore(hashes: hashes)
+                self.migrating = false
+                self.refreshFilesFolder()
+            }
         }
     }
 
-    // MARK: Games deleted in the Files app
-
-    /// What's kept of a removed game besides its states folder and art.
-    private struct RemovedInfo: Codable {
-        var removed: Date
-        var title: String
+    /// Moves games from earlier builds (files named after the game, in the Files
+    /// app folders) into the store, keyed by SHA-1. Nothing is copied: the store
+    /// gets a hard link to the same file, and the Files app keeps showing it.
+    /// Two entries for the same game file become one: the one with the newest
+    /// save stays, and the other's save and states go to Sync Backups. A game
+    /// that can't be moved stays as it was (playable) and is tried again next launch.
+    func migrateToStore(hashes: [UUID: String]) {
+        let fm = FileManager.default
+        let pending = games.filter { $0.sha1 == nil }
+        guard !pending.isEmpty else { return }
+        var removedIDs = Set<UUID>()
+        // A game whose file is gone can't be identified: it leaves the list; its save and states stay where they are.
+        for game in pending where !fm.fileExists(atPath: romsFolder.appendingPathComponent(game.romFileName).path) {
+            removedIDs.insert(game.id)
+        }
+        let groups = Dictionary(grouping: pending.filter { hashes[$0.id] != nil && !removedIDs.contains($0.id) },
+                                by: { hashes[$0.id]! })
+        let stamp = SyncEngine.stampFormatter.string(from: Date())
+        for (sha1, group) in groups {
+            let existing = game(sha1: sha1)
+            // The one to keep: a game already moved, else the one with the newest save.
+            let ordered = group.sorted { (newestSave(of: $0) ?? .distantPast) > (newestSave(of: $1) ?? .distantPast) }
+            let keeper = existing == nil ? ordered.first : nil
+            if let keeper {
+                guard migrate(keeper, sha1: sha1) else { continue }
+            }
+            for duplicate in group where duplicate.id != keeper?.id {
+                setAside(duplicate, in: backupsFolder.appendingPathComponent("\(stamp) Duplicates", isDirectory: true))
+                removedIDs.insert(duplicate.id)
+            }
+        }
+        games.removeAll { removedIDs.contains($0.id) }
+        save()
     }
 
-    private static let removedStates = "States", removedArt = "artwork.png", removedInfo = "removed.json"
-    /// How long a removed game's art and title are kept.
-    static let removedLifetime: TimeInterval = 30 * 24 * 3600
+    private func newestSave(of game: Game) -> Date? {
+        let save = savesFolder.appendingPathComponent(baseName(game) + ".sav")
+        let states = statesFolder.appendingPathComponent(baseName(game), isDirectory: true)
+        let dates = [modificationDate(of: save)] + ((try? FileManager.default.contentsOfDirectory(at: states, includingPropertiesForKeys: nil)) ?? []).map(modificationDate)
+        return dates.compactMap { $0 }.max()
+    }
 
-    /// Keeps a game's box art and title in Removed/<file name>/ when its file is
-    /// deleted outside the app. Its states stay in Documents/States/, like its
-    /// battery save, where the player can see them and they're found again by name.
-    private func moveToRemoved(_ game: Game, now: Date = Date()) {
+    /// Links one game's file, save and states into the store.
+    private func migrate(_ game: Game, sha1: String) -> Bool {
         let fm = FileManager.default
-        let art = artworkURL(for: game)
-        let hasArt = fm.fileExists(atPath: art.path)
-        let renamed = game.title != (game.romFileName as NSString).deletingPathExtension
-        guard hasArt || renamed else { return }
-        let folder = removedFolder.appendingPathComponent(game.romFileName, isDirectory: true)
-        try? fm.removeItem(at: folder)
+        var moved = game
+        moved.sha1 = sha1
+        var made: [URL] = []
+        func link(_ from: URL, _ to: URL) throws {
+            try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: to.path) { try fm.removeItem(at: to) }
+            do {
+                try fm.linkItem(at: from, to: to)
+            } catch {
+                try fm.copyItem(at: from, to: to)
+                guard try FileHash.sha256(of: to) == FileHash.sha256(of: from) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+            made.append(to)
+        }
         do {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            if hasArt { try fm.moveItem(at: art, to: folder.appendingPathComponent(Self.removedArt)) }
-            try JSONEncoder().encode(RemovedInfo(removed: now, title: game.title))
-                .write(to: folder.appendingPathComponent(Self.removedInfo), options: .atomic)
+            let rom = romsFolder.appendingPathComponent(game.romFileName)
+            try link(rom, romURL(for: moved))
+            let save = savesFolder.appendingPathComponent(baseName(game) + ".sav")
+            if fm.fileExists(atPath: save.path) { try link(save, saveURL(for: moved)) }
+            let states = statesFolder.appendingPathComponent(baseName(game), isDirectory: true)
+            for name in (try? fm.contentsOfDirectory(atPath: states.path)) ?? [] where name.hasPrefix("slot-") {
+                try link(states.appendingPathComponent(name), statesFolderURL(for: moved).appendingPathComponent(name))
+            }
+            let quick = states.appendingPathComponent("quick-save.txt")
+            if fm.fileExists(atPath: quick.path) {
+                try link(quick, statesFolderURL(for: moved).appendingPathComponent("quick-save.txt"))
+            }
         } catch {
-            // Nothing better to do: what moved stays in Removed/ until pruned.
-        }
-    }
-
-    /// A game file that comes back under the same name gets its art and title back
-    /// (and states kept here by the build before states moved to the Files app).
-    private func reattachRemoved(to game: inout Game) {
-        let fm = FileManager.default
-        let folder = removedFolder.appendingPathComponent(game.romFileName, isDirectory: true)
-        guard fm.fileExists(atPath: folder.path) else { return }
-        let states = folder.appendingPathComponent(Self.removedStates, isDirectory: true)
-        var keep = false
-        if fm.fileExists(atPath: states.path) {
-            keep = !Self.mergeFolder(states, into: statesFolderURL(for: game))
-        }
-        defer { if !keep { try? fm.removeItem(at: folder) } }
-        let art = folder.appendingPathComponent(Self.removedArt)
-        if fm.fileExists(atPath: art.path) {
-            try? fm.moveItem(at: art, to: artworkURL(for: game))
-            artworkRevision += 1
-        }
-        if let data = try? Data(contentsOf: folder.appendingPathComponent(Self.removedInfo)),
-           let info = try? JSONDecoder().decode(RemovedInfo.self, from: data) {
-            game.title = info.title
-        }
-    }
-
-    /// Forgets removed games after 30 days.
-    func pruneRemoved(now: Date = Date()) {
-        let fm = FileManager.default
-        guard let folders = try? fm.contentsOfDirectory(at: removedFolder, includingPropertiesForKeys: [.contentModificationDateKey])
-        else { return }
-        for folder in folders {
-            let info = (try? Data(contentsOf: folder.appendingPathComponent(Self.removedInfo)))
-                .flatMap { try? JSONDecoder().decode(RemovedInfo.self, from: $0) }
-            let removed = info?.removed
-                ?? (try? folder.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                ?? .distantPast
-            if now.timeIntervalSince(removed) > Self.removedLifetime { try? fm.removeItem(at: folder) }
-        }
-    }
-
-    // MARK: States from earlier builds
-
-    /// Moves each game's states from private storage (by game ID) to
-    /// Documents/States/<Title>/. Files that can't be moved safely stay where
-    /// they were and are tried again next launch.
-    func migrateStates() {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: legacyStatesFolder.path) else { return }
-        for game in games {
-            let old = legacyStatesFolder.appendingPathComponent(game.id.uuidString, isDirectory: true)
-            guard fm.fileExists(atPath: old.path) else { continue }
-            _ = Self.mergeFolder(old, into: statesFolderURL(for: game))
-        }
-        // Folders of games no longer in the library are left alone, as is the folder while anything is in it.
-        if (try? fm.contentsOfDirectory(atPath: legacyStatesFolder.path))?.isEmpty == true {
-            try? fm.removeItem(at: legacyStatesFolder)
-        }
-    }
-
-    /// Moves the files in `source` into `destination`, creating it. Each file is
-    /// copied, the copy checked against the original, and only then is the
-    /// original removed. Where `destination` already has a file of that name, the
-    /// newer of the two is kept; an original that's older and different stays in
-    /// `source`. Returns true if everything moved (then `source` is removed).
-    @discardableResult
-    nonisolated static func mergeFolder(_ source: URL, into destination: URL) -> Bool {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: source.path) else { return false }
-        do {
-            try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-        } catch {
+            for url in made { try? fm.removeItem(at: url) }
             return false
         }
-        var allMoved = true
-        for name in names {
-            let from = source.appendingPathComponent(name), to = destination.appendingPathComponent(name)
-            var isFolder: ObjCBool = false
-            guard fm.fileExists(atPath: from.path, isDirectory: &isFolder), !isFolder.boolValue else {
-                allMoved = false
-                continue
-            }
-            do {
-                let sourceHash = try SaveSyncEngine.sha256(of: from)
-                if fm.fileExists(atPath: to.path) {
-                    if try SaveSyncEngine.sha256(of: to) != sourceHash {
-                        let fromDate = SaveSyncEngine.modified(from) ?? .distantPast
-                        let toDate = SaveSyncEngine.modified(to) ?? .distantPast
-                        guard fromDate > toDate else {
-                            allMoved = false
-                            continue
-                        }
-                        try replaceFile(at: to, with: from)
-                    }
-                } else {
-                    try fm.copyItem(at: from, to: to)
-                }
-                guard try SaveSyncEngine.sha256(of: to) == sourceHash else {
-                    allMoved = false
-                    continue
-                }
-                if let date = SaveSyncEngine.modified(from) {
-                    try? fm.setAttributes([.modificationDate: date], ofItemAtPath: to.path)
-                }
-                try fm.removeItem(at: from)
-            } catch {
-                allMoved = false
-            }
+        if let index = games.firstIndex(where: { $0.id == game.id }) { games[index].sha1 = sha1 }
+        // The Files app names are the links just made from: record them as ours.
+        recordLegacyLinks(for: moved)
+        return true
+    }
+
+    /// A second entry for a game already in the library: its save and states are
+    /// moved to Sync Backups; its game file, the same bytes as the one kept, is removed.
+    private func setAside(_ game: Game, in folder: URL) {
+        let fm = FileManager.default
+        let target = folder.appendingPathComponent(Self.safeName(game.romFileName), isDirectory: true)
+        let save = savesFolder.appendingPathComponent(baseName(game) + ".sav")
+        let states = statesFolder.appendingPathComponent(baseName(game), isDirectory: true)
+        if fm.fileExists(atPath: save.path) || fm.fileExists(atPath: states.path) {
+            try? fm.createDirectory(at: target, withIntermediateDirectories: true)
         }
-        if allMoved { try? fm.removeItem(at: source) }
-        return allMoved
+        if fm.fileExists(atPath: save.path) { try? fm.moveItem(at: save, to: target.appendingPathComponent(save.lastPathComponent)) }
+        if fm.fileExists(atPath: states.path) { try? fm.moveItem(at: states, to: target.appendingPathComponent("States")) }
+        try? fm.removeItem(at: romsFolder.appendingPathComponent(game.romFileName))
+        try? fm.removeItem(at: artworkURL(for: game))
     }
 
-    // MARK: Checksums
-
-    /// Works out the CRC-32 of games that don't have one yet, off the main thread.
-    func computeMissingChecksums() {
-        let pending = games.filter { $0.romChecksum == nil }.map { ($0.id, romURL(for: $0), $0.platform) }
-        guard !pending.isEmpty else { return }
-        Task.detached(priority: .utility) {
-            var found: [UUID: String] = [:]
-            for (id, url, platform) in pending {
-                if let checksum = Self.romChecksum(of: url, platform: platform) { found[id] = checksum }
-            }
-            let checksums = found
-            await MainActor.run { self.setChecksums(checksums) }
-        }
-    }
-
-    func setChecksums(_ found: [UUID: String]) {
-        var changed = false
-        for index in games.indices where games[index].romChecksum == nil {
-            if let checksum = found[games[index].id] {
-                games[index].romChecksum = checksum
-                changed = true
-            }
-        }
-        if changed { save() }
-    }
-
-    /// The same CRC-32 the box art lookup uses (without a SNES copier header), or
-    /// of the whole file where that has none (3DS).
-    nonisolated static func romChecksum(of url: URL, platform: GamePlatform) -> String? {
-        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
-        let crc = ArtworkService.checksum(data, platform: platform) ?? CRC32.checksum(data)
-        return String(format: "%08x", crc)
-    }
+    // MARK: Older layouts
 
     /// Earlier builds kept games and saves in private storage under UUID names.
-    /// Move them into the Files app folders with readable names.
+    /// Move them into the Files app folders with readable names (then into the store).
     private func migrateFromPrivateStorage() {
         let fm = FileManager.default
         let oldROMs = root.appendingPathComponent("ROMs", isDirectory: true)
         let oldSaves = root.appendingPathComponent("Saves", isDirectory: true)
         guard fm.fileExists(atPath: oldROMs.path) else { return }
-        for index in games.indices {
+        for index in games.indices where games[index].sha1 == nil {
             let game = games[index]
             let oldROM = oldROMs.appendingPathComponent(game.romFileName)
             guard fm.fileExists(atPath: oldROM.path) else { continue }
             let ext = (game.romFileName as NSString).pathExtension
-            let newName = uniqueFileName(base: game.title, ext: ext)
+            var newName = "\(Self.safeName(game.title)).\(ext)"
+            var n = 2
+            while fm.fileExists(atPath: romsFolder.appendingPathComponent(newName).path) {
+                newName = "\(Self.safeName(game.title)) (\(n)).\(ext)"
+                n += 1
+            }
             do {
                 try fm.moveItem(at: oldROM, to: romsFolder.appendingPathComponent(newName))
             } catch {
@@ -542,6 +574,36 @@ final class GameLibrary: ObservableObject {
         }
     }
 
+    /// States an earlier build kept privately by game ID go to the game's states folder.
+    private func migrateLegacyStates() {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: legacyStatesFolder.path) else { return }
+        for game in games {
+            let old = legacyStatesFolder.appendingPathComponent(game.id.uuidString, isDirectory: true)
+            guard fm.fileExists(atPath: old.path) else { continue }
+            let destination = statesFolder(for: game)
+            for name in (try? fm.contentsOfDirectory(atPath: old.path)) ?? []
+            where !fm.fileExists(atPath: destination.appendingPathComponent(name).path) {
+                try? fm.moveItem(at: old.appendingPathComponent(name), to: destination.appendingPathComponent(name))
+            }
+            if (try? fm.contentsOfDirectory(atPath: old.path))?.isEmpty == true { try? fm.removeItem(at: old) }
+        }
+        if (try? fm.contentsOfDirectory(atPath: legacyStatesFolder.path))?.isEmpty == true {
+            try? fm.removeItem(at: legacyStatesFolder)
+        }
+    }
+
+    /// Box art kept by an earlier build for games deleted in the Files app goes after 30 days.
+    private func pruneRemoved(now: Date = Date()) {
+        let fm = FileManager.default
+        guard let folders = try? fm.contentsOfDirectory(at: removedFolder, includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return }
+        for folder in folders {
+            let date = (try? folder.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(date) > 30 * 24 * 3600 { try? fm.removeItem(at: folder) }
+        }
+    }
+
     // MARK: Persistence
 
     private func load() {
@@ -550,7 +612,7 @@ final class GameLibrary: ObservableObject {
         games = decoded
     }
 
-    private func save() {
+    func save() {
         guard let data = try? JSONEncoder().encode(games) else { return }
         try? data.write(to: indexURL, options: .atomic)
     }

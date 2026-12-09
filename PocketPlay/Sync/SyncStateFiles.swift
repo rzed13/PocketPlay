@@ -5,8 +5,8 @@
 import CryptoKit
 import Foundation
 
-/// Where save sync remembers what each service last agreed with this device:
-/// one file per service and account, "Save Sync/<service>-<account>-v3.json",
+/// Where sync remembers what each service last agreed with this device:
+/// one file per service and account, "Save Sync/<service>-<account>-v4.json",
 /// so signing in to another account never starts from the first one's memory.
 struct SyncStateFiles {
     let folder: URL
@@ -16,23 +16,9 @@ struct SyncStateFiles {
             .appendingPathComponent("Save Sync", isDirectory: true)
     }
 
-    /// "v3": one versioned record per game. "v2" synced files one by one.
-    /// Without an account, the name files had before they were kept per account.
-    func url(service: String, account: String?, version: Int = 3) -> URL {
-        let name = account.map { "\(service)-\($0)" } ?? service
-        return folder.appendingPathComponent("\(name)-v\(version).json")
-    }
-
-    /// Hands files from before state was kept per account to `account` (the
-    /// one signed in when this build first ran), unless it already has its own.
-    func adoptUnkeyedFiles(service: String, account: String) {
-        let fm = FileManager.default
-        for version in [2, 3] {
-            let old = url(service: service, account: nil, version: version)
-            let new = url(service: service, account: account, version: version)
-            guard fm.fileExists(atPath: old.path), !fm.fileExists(atPath: new.path) else { continue }
-            try? fm.moveItem(at: old, to: new)
-        }
+    /// "v4": records by game SHA-1 (Delta-style). Earlier versions' files are left unused.
+    func url(service: String, account: String, version: Int = 4) -> URL {
+        folder.appendingPathComponent("\(service)-\(account)-v\(version).json")
     }
 
     /// A short, stable name for an account that doesn't reveal who it is.

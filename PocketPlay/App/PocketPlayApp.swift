@@ -41,8 +41,8 @@ struct PocketPlayApp: App {
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .active:
-                // Pick up games added or removed in the Files app while we were away.
-                library.scanForNewGames()
+                // Pick up games and saves added in the Files app while we were away.
+                library.refreshFilesFolder()
                 // Bring saves up to date with the chosen sync service, if any.
                 Task { await sync.sync(library: library, running: running) }
             case .background:

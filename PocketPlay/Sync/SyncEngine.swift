@@ -1,0 +1,740 @@
+// PocketPlay
+// Copyright (C) 2026 rzed13
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import Foundation
+
+/// A game on this device, as sync sees it.
+struct SyncGame: Equatable {
+    /// SHA-1 of the game file: the game's identity everywhere.
+    let sha1: String
+    let title: String
+    let platform: GamePlatform
+    /// The game file's name as the player knows it.
+    let fileName: String
+    let romURL: URL
+    let saveURL: URL
+    let statesFolder: URL
+
+    var metadata: [String: String] { ["title": title, "platform": platform.rawValue, "fileName": fileName] }
+}
+
+/// The library, as sync uses it.
+protocol SyncLibrary: AnyObject {
+    func games() async -> [SyncGame]
+    /// Whether the game is being played: its save and states aren't replaced then.
+    func isOpen(_ sha1: String) -> Bool
+    /// Adds a game fetched from the cloud. `file` is checked already and may be moved.
+    func addGame(sha1: String, from file: URL, metadata: [String: String]) async throws
+    /// Applies a title changed on another device.
+    func updateGame(sha1: String, metadata: [String: String]) async
+    /// Removes a game deleted on another device. Its save and states go to Sync Backups.
+    func removeGame(sha1: String) async
+}
+
+/// What's being sent or fetched now, for Save Sync's status line.
+struct GameTransferProgress: Equatable {
+    enum Direction { case sending, receiving }
+    var direction: Direction
+    var title: String
+    var bytes: Int64
+    var total: Int64
+}
+
+struct SyncReport {
+    var sent: Set<String> = []
+    var received: Set<String> = []
+    var deletedHere: Set<String> = []
+    var conflicts: [SyncConflict] = []
+    /// Games whose newer cloud copy waits until the game is closed.
+    var waitingForClose: Set<String> = []
+    /// Game files waiting for Wi-Fi.
+    var waitingForWiFi: Set<String> = []
+    var noSpace: Set<String> = []
+    /// Title and reason.
+    var failed: [(String, String)] = []
+
+    var summary: String? {
+        var parts: [String] = []
+        if !sent.isEmpty { parts.append("Sent " + Self.list(sent)) }
+        if !received.isEmpty { parts.append("Got " + Self.list(received)) }
+        if !deletedHere.isEmpty { parts.append("Deleted on another device: " + Self.list(deletedHere)) }
+        if !conflicts.isEmpty { parts.append("\(conflicts.count) to choose") }
+        if !waitingForClose.isEmpty { parts.append("Close \(Self.list(waitingForClose)) to get its newer save") }
+        if !waitingForWiFi.isEmpty { parts.append("Waiting for Wi-Fi: " + Self.list(waitingForWiFi)) }
+        if !noSpace.isEmpty { parts.append("Not enough free space for \(Self.list(noSpace)) (keeps 1 GB free)") }
+        for (title, reason) in failed { parts.append("\(title): \(reason)") }
+        return parts.isEmpty ? "Everything is up to date." : parts.joined(separator: ". ") + "."
+    }
+
+    private static func list(_ titles: Set<String>) -> String { titles.sorted().joined(separator: ", ") }
+}
+
+/// Keeps this device's games, saves and states in step with one cloud folder.
+///
+/// For each record it compares three things: what's here now, what's in the
+/// cloud now, and the version both last agreed on.
+///
+/// - Changed only here: sent, as the next version.
+/// - Changed only in the cloud, or missing here: fetched. A missing file is
+///   never taken as a deletion; only deleting in the app deletes.
+/// - Changed in both, and different: a conflict, left for the player.
+/// - Never agreed (a new device, or a new store): the cloud's copy is fetched,
+///   or it's a conflict. Nothing is ever sent over a record this device hasn't
+///   seen. A blank battery save counts as no save.
+///
+/// Sending writes the files first, then the record last, after checking that
+/// no other device sent one meanwhile. The previous record goes to History.
+struct SyncEngine {
+    let cloud: SyncCloud
+    let library: SyncLibrary
+    /// What this device agreed with this service and account.
+    let storeURL: URL
+    /// Where this device's copy goes before anything replaces or removes it.
+    let backupsFolder: URL
+    /// Records deleted here, waiting to be deleted in the cloud.
+    let deletions: PendingDeletions
+    let deviceName: String
+    /// Whether games themselves sync (Settings › Save Sync › Sync Games).
+    var includeGames = false
+    /// False on mobile data unless the player allows it: game files then wait for Wi-Fi.
+    var gameTransfersAllowed = true
+    var freeSpace: () -> Int64? = SyncEngine.deviceFreeSpace
+    /// A game download that would leave less than this free waits.
+    var minimumFreeSpace: Int64 = 1 << 30
+    /// How many earlier versions of each record the cloud keeps.
+    var historyLength = 5
+    var progress: (GameTransferProgress?) -> Void = { _ in }
+
+    enum Choice { case keepLocal, keepCloud }
+
+    /// Syncs everything, or only the records of the games in `only`.
+    func run(only: Set<String>? = nil, now: Date = Date()) async throws -> SyncReport {
+        let run = try await Run(engine: self, now: now)
+        defer { run.finish() }
+        try await run.syncAll(only: only)
+        return run.report
+    }
+
+    /// Settles a game's conflicts by keeping one copy of everything (save and states together).
+    func resolve(game sha1: String, keeping choice: Choice, now: Date = Date()) async throws -> SyncReport {
+        let run = try await Run(engine: self, now: now)
+        defer { run.finish() }
+        try await run.resolve(game: sha1, keeping: choice)
+        return run.report
+    }
+
+    func conflicts() -> [SyncConflict] {
+        SyncStore.load(from: storeURL).conflicts.values.sorted { $0.key < $1.key }
+    }
+
+    /// Games in the cloud, live and deleted, read fresh.
+    func cloudGames() async throws -> [RemoteRecord] {
+        let run = try await Run(engine: self, now: Date())
+        defer { run.finish() }
+        return try await run.allRecords(of: .game)
+    }
+
+    /// Brings back a deleted game and its save and states, if the cloud still has them.
+    func restore(game sha1: String, now: Date = Date()) async throws {
+        let run = try await Run(engine: self, now: now)
+        defer { run.finish() }
+        try await run.restore(game: sha1)
+    }
+
+    static func deviceFreeSpace() -> Int64? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    static let stampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return f
+    }()
+}
+
+/// A record as it is on this device.
+private struct LocalRecord {
+    var files: [String: URL]
+    var metadata: [String: String]
+    var game: SyncGame
+}
+
+/// One sync, from listing the cloud to saving what was agreed.
+private final class Run {
+    let engine: SyncEngine
+    let now: Date
+    var store: SyncStore
+    var report = SyncReport()
+    let scratch: URL
+    /// The cloud's files by path, kept current as this sync writes.
+    var listing: [String: RemoteSave] = [:]
+    var games: [String: SyncGame] = [:]
+    lazy var backupFolder = engine.backupsFolder
+        .appendingPathComponent(SyncEngine.stampFormatter.string(from: now), isDirectory: true)
+
+    init(engine: SyncEngine, now: Date) async throws {
+        self.engine = engine
+        self.now = now
+        store = SyncStore.load(from: engine.storeURL)
+        scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketPlay Sync \(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        for file in try await engine.cloud.listAll() { listing[file.name] = file }
+    }
+
+    func finish() {
+        try? FileManager.default.removeItem(at: scratch)
+        engine.progress(nil)
+    }
+
+    func saveStore() throws {
+        store.hashes = store.hashes.filter { FileManager.default.fileExists(atPath: $0.key) }
+        try store.save(to: engine.storeURL)
+    }
+
+    // MARK: Syncing
+
+    func syncAll(only: Set<String>?) async throws {
+        engine.deletions.prune(now: now)
+        let pending = engine.deletions.all
+        let kinds: [RecordKind] = engine.includeGames ? [.game, .save, .state] : [.save, .state]
+        for kind in kinds {
+            await loadGames()
+            let locals = try localRecords(of: kind)
+            var keys = Set(locals.keys)
+            keys.formUnion(remoteKeys(of: kind))
+            keys.formUnion(pending.keys.filter { $0.kind == kind })
+            keys.formUnion(store.agreed.keys.filter { $0.kind == kind })
+            for key in keys.sorted() {
+                if let only, !only.contains(key.gameID) { continue }
+                // Saves and states belong to a game: they sync only where the game is.
+                if kind != .game && games[key.gameID] == nil { continue }
+                do {
+                    try await sync(key, local: locals[key], deletedAt: pending[key])
+                } catch {
+                    report.failed.append((title(of: key), error.localizedDescription))
+                }
+                try saveStore()
+            }
+        }
+        if only == nil { try await purgeExpired() }
+        try saveStore()
+    }
+
+    func sync(_ key: RecordKey, local: LocalRecord?, deletedAt: Date?) async throws {
+        let remote = try await record(at: listing[key.recordPath], for: key)
+        // Read again: a file iCloud only now brought onto this device has its real revision.
+        let remoteFile = listing[key.recordPath]
+        if remoteFile != nil && remote == nil { throw SyncError.server("its cloud record couldn't be read") }
+        let agreed = store.agreed[key]
+        let localDigest = try local.map { try digest(of: $0, key: key) }
+        var deletedAt = deletedAt
+
+        // Saved again after it was deleted: the delete no longer applies.
+        if let when = deletedAt, let local, (local.files.values.compactMap(modificationDate).max() ?? .distantPast) > when {
+            engine.deletions.remove([key])
+            deletedAt = nil
+        }
+
+        // Deleted here.
+        if let deletedAt {
+            guard let remote, remote.deletedAt == nil else {
+                engine.deletions.remove([key])
+                if let remote { store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest) }
+                return
+            }
+            if agreed?.version == remote.version {
+                var gone = remote
+                gone.version += 1
+                gone.device = engine.deviceName
+                gone.deletedAt = deletedAt
+                if try await write(gone, over: remoteFile, previous: remote) {
+                    report.sent.insert(title(of: key))
+                    engine.deletions.remove([key])
+                }
+            } else {
+                // Changed on another device after this one last saw it: that copy
+                // is kept, and comes back here if the game is still here.
+                engine.deletions.remove([key])
+                if games[key.gameID] != nil || key.kind == .game { try await fetch(remote, over: local) }
+            }
+            return
+        }
+
+        // Deleted in the cloud.
+        if let remote, remote.deletedAt != nil {
+            if agreed?.version == remote.version { return }
+            guard let local, let localDigest else {
+                store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest)
+                return
+            }
+            if localDigest == agreed?.digest || localDigest == remote.digest {
+                try await removeHere(key, local: local)
+                store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest)
+                report.deletedHere.insert(title(of: key))
+            } else {
+                // Changed here since: kept, and sent as the newest version.
+                if try await send(key, local: local, version: remote.version + 1, over: remoteFile, previous: remote) {
+                    report.sent.insert(title(of: key))
+                }
+            }
+            return
+        }
+
+        guard let remote else {
+            guard let local else {
+                store.agreed[key] = nil
+                return
+            }
+            if try await send(key, local: local, version: (agreed?.version ?? 0) + 1, over: nil, previous: nil) {
+                report.sent.insert(title(of: key))
+            }
+            return
+        }
+
+        // In the cloud. Missing here: fetched, whatever was agreed before.
+        guard let local, let localDigest else {
+            try await fetch(remote, over: nil)
+            return
+        }
+        if localDigest == remote.digest {
+            if key.kind == .game, remote.metadata != local.metadata {
+                // Same game; only the title differs, and the cloud's is newer.
+                await engine.library.updateGame(sha1: key.identifier, metadata: remote.metadata)
+            }
+            store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest)
+            store.conflicts[key] = nil
+            return
+        }
+        guard let agreed else {
+            // Never agreed: this device's copy is never sent over the cloud's.
+            conflict(key, local: local, remote: remote)
+            return
+        }
+        let localChanged = localDigest != agreed.digest
+        let remoteChanged = remote.version != agreed.version || remote.digest != agreed.digest
+        switch (localChanged, remoteChanged) {
+        case (true, false):
+            if try await send(key, local: local, version: remote.version + 1, over: remoteFile, previous: remote) {
+                report.sent.insert(title(of: key))
+                store.conflicts[key] = nil
+            }
+        case (false, true):
+            try await fetch(remote, over: local)
+        case (true, true):
+            conflict(key, local: local, remote: remote)
+        case (false, false):
+            break
+        }
+    }
+
+    func conflict(_ key: RecordKey, local: LocalRecord, remote: RemoteRecord) {
+        let conflict = SyncConflict(key: key, localSavedAt: local.files.values.compactMap(modificationDate).max() ?? now,
+                                    cloudDevice: remote.device, cloudSavedAt: remote.savedAt, cloudVersion: remote.version)
+        store.conflicts[key] = conflict
+        report.conflicts.append(conflict)
+    }
+
+    // MARK: Conflicts and restoring
+
+    func resolve(game sha1: String, keeping choice: SyncEngine.Choice) async throws {
+        await loadGames()
+        let keys = store.conflicts.keys.filter { $0.gameID == sha1 }.sorted()
+        for kind in RecordKind.allCases {
+            let locals = try localRecords(of: kind)
+            for key in keys where key.kind == kind {
+                let fresh = try await engine.cloud.remoteFile(at: key.recordPath)
+                listing[key.recordPath] = fresh
+                guard let remote = try await record(at: fresh, for: key) else {
+                    store.conflicts[key] = nil
+                    continue
+                }
+                let remoteFile = listing[key.recordPath]
+                switch choice {
+                case .keepLocal:
+                    if let local = locals[key] {
+                        guard try await send(key, local: local, version: remote.version + 1, over: remoteFile,
+                                             previous: remote) else {
+                            try saveStore()
+                            throw SyncError.server("Another device sent this game's saves just now. Sync again, then choose.")
+                        }
+                    }
+                case .keepCloud:
+                    if engine.library.isOpen(sha1) {
+                        throw SyncError.server("Close the game first.")
+                    }
+                    try await fetch(remote, over: locals[key])
+                }
+                store.conflicts[key] = nil
+                try saveStore()
+            }
+        }
+        try saveStore()
+    }
+
+    func allRecords(of kind: RecordKind) async throws -> [RemoteRecord] {
+        var records: [RemoteRecord] = []
+        for (path, file) in listing where path.hasPrefix("Records/\(kind.rawValue)-") && path.hasSuffix(".json") {
+            let name = String(path.dropFirst("Records/".count).dropLast(".json".count))
+            guard let key = RecordKey(name), let record = try await record(at: file, for: key) else { continue }
+            records.append(record)
+        }
+        try saveStore()
+        return records.sorted { ($0.metadata["title"] ?? "") < ($1.metadata["title"] ?? "") }
+    }
+
+    func restore(game sha1: String) async throws {
+        for (path, file) in listing.sorted(by: { $0.key < $1.key }) where path.hasPrefix("Records/") && path.hasSuffix(".json") {
+            let name = String(path.dropFirst("Records/".count).dropLast(".json".count))
+            guard let key = RecordKey(name), key.gameID == sha1,
+                  let record = try await record(at: file, for: key), record.deletedAt != nil, !record.files.isEmpty else { continue }
+            guard record.files.values.allSatisfy({ listing[$0.blob] != nil }) else { continue }
+            let file = listing[path]
+            var back = record
+            back.version += 1
+            back.device = engine.deviceName
+            back.deletedAt = nil
+            _ = try await write(back, over: file, previous: record)
+            engine.deletions.remove([key])
+        }
+        try saveStore()
+    }
+
+    // MARK: Local records
+
+    func loadGames() async {
+        games = Dictionary(await engine.library.games().map { ($0.sha1, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    func localRecords(of kind: RecordKind) throws -> [RecordKey: LocalRecord] {
+        let fm = FileManager.default
+        var records: [RecordKey: LocalRecord] = [:]
+        for game in games.values {
+            switch kind {
+            case .game:
+                records[.game(game.sha1)] = LocalRecord(files: ["rom": game.romURL], metadata: game.metadata, game: game)
+            case .save:
+                // A blank save holds no progress: as good as none.
+                if fm.fileExists(atPath: game.saveURL.path), !FileHash.isBlank(game.saveURL) {
+                    records[.save(game.sha1)] = LocalRecord(files: ["sav": game.saveURL], metadata: [:], game: game)
+                }
+            case .state:
+                for slot in Self.slots {
+                    let state = Self.stateURL(game, slot: slot, ext: "ss")
+                    guard fm.fileExists(atPath: state.path) else { continue }
+                    var files: [String: URL] = [:]
+                    for ext in Self.stateExtensions {
+                        let url = Self.stateURL(game, slot: slot, ext: ext)
+                        if fm.fileExists(atPath: url.path) { files[ext] = url }
+                    }
+                    records[.state(game.sha1, slot: slot)] = LocalRecord(files: files, metadata: [:], game: game)
+                }
+            }
+        }
+        return records
+    }
+
+    static let slots = 0...8
+    static let stateExtensions = ["ss", "png", "json"]
+
+    static func stateURL(_ game: SyncGame, slot: Int, ext: String) -> URL {
+        game.statesFolder.appendingPathComponent("slot-\(slot).\(ext)")
+    }
+
+    /// Where a record's file lives on this device.
+    func localURL(_ key: RecordKey, file: String) -> URL? {
+        guard let game = games[key.gameID] else { return nil }
+        switch key.kind {
+        case .game: return file == "rom" ? game.romURL : nil
+        case .save: return file == "sav" ? game.saveURL : nil
+        case .state:
+            guard let slot = key.slot, Self.slots.contains(slot), Self.stateExtensions.contains(file) else { return nil }
+            return Self.stateURL(game, slot: slot, ext: file)
+        }
+    }
+
+    func remoteKeys(of kind: RecordKind) -> [RecordKey] {
+        listing.keys.compactMap { path in
+            guard path.hasPrefix("Records/"), path.hasSuffix(".json") else { return nil }
+            return RecordKey(String(path.dropFirst("Records/".count).dropLast(".json".count)))
+        }.filter { $0.kind == kind }
+    }
+
+    func hash(of url: URL, key: RecordKey, file: String) throws -> String {
+        // A game file's hash is its SHA-1, which is the game's identity already.
+        if key.kind == .game && file == "rom" { return key.identifier }
+        let values = try url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let modified = values.contentModificationDate ?? .distantPast, size = Int64(values.fileSize ?? 0)
+        if let cached = store.hashes[url.path], cached.modified == modified, cached.size == size { return cached.hash }
+        let hash = try FileHash.sha256(of: url)
+        store.hashes[url.path] = .init(modified: modified, size: size, hash: hash)
+        return hash
+    }
+
+    func digest(of local: LocalRecord, key: RecordKey) throws -> String {
+        var hashes: [String: String] = [:]
+        for (file, url) in local.files { hashes[file] = try hash(of: url, key: key, file: file) }
+        return RemoteRecord.digest(files: hashes, metadata: local.metadata)
+    }
+
+    func title(of key: RecordKey) -> String {
+        games[key.gameID]?.title ?? store.records[.game(key.gameID)]?.record.metadata["title"] ?? "a game"
+    }
+
+    // MARK: Reading records
+
+    /// The record in a cloud file, read again only if the file changed.
+    func record(at file: RemoteSave?, for key: RecordKey) async throws -> RemoteRecord? {
+        guard var file else { return nil }
+        if file.revision != RemoteSave.pendingRevision, let cached = store.records[key], cached.revision == file.revision {
+            return cached.record
+        }
+        let url = scratch.appendingPathComponent(UUID().uuidString)
+        try await engine.cloud.get(file, to: url) { _ in }
+        if file.revision == RemoteSave.pendingRevision, let now = try await engine.cloud.remoteFile(at: file.name) {
+            file = now
+            listing[file.name] = now
+        }
+        guard let record = RemoteRecord.decode(try Data(contentsOf: url)), record.key == key else { return nil }
+        store.records[key] = .init(revision: file.revision, record: record)
+        return record
+    }
+
+    // MARK: Sending
+
+    /// Sends a record: its files (those not in the cloud already), then the record.
+    func send(_ key: RecordKey, local: LocalRecord, version: Int, over remoteFile: RemoteSave?,
+              previous: RemoteRecord?) async throws -> Bool {
+        let isGame = key.kind == .game
+        var files: [String: RecordFile] = [:]
+        for (file, url) in local.files.sorted(by: { $0.key < $1.key }) {
+            let hash = try hash(of: url, key: key, file: file)
+            let size = Int64((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
+            let blob = key.blobPath(file: file, hash: hash)
+            files[file] = RecordFile(hash: hash, size: size, blob: blob)
+            guard listing[blob] == nil else { continue }
+            if isGame && !engine.gameTransfersAllowed {
+                report.waitingForWiFi.insert(local.game.title)
+                return false
+            }
+            let title = local.game.title
+            let progress = engine.progress
+            if isGame { progress(GameTransferProgress(direction: .sending, title: title, bytes: 0, total: size)) }
+            let stored = try await engine.cloud.put(url, as: blob, replacing: nil) { bytes in
+                if isGame { progress(GameTransferProgress(direction: .sending, title: title, bytes: bytes, total: size)) }
+            }
+            listing[blob] = stored
+        }
+        let savedAt = local.files.values.compactMap(modificationDate).max() ?? now
+        let record = RemoteRecord(key: key, version: version, device: engine.deviceName, savedAt: savedAt,
+                                  files: files, metadata: local.metadata, deletedAt: nil)
+        return try await write(record, over: remoteFile, previous: previous)
+    }
+
+    /// Writes a record over the one this sync read, unless another device has
+    /// written it since. The one replaced goes to History.
+    func write(_ record: RemoteRecord, over remoteFile: RemoteSave?, previous: RemoteRecord?) async throws -> Bool {
+        let key = record.key
+        let record = record.normalized
+        let url = scratch.appendingPathComponent("record-\(UUID().uuidString).json")
+        try record.encoded().write(to: url)
+        // Last look before writing.
+        let current = try await engine.cloud.remoteFile(at: key.recordPath)
+        guard current?.revision == remoteFile?.revision else { return false }
+        if let previous {
+            let old = scratch.appendingPathComponent("history-\(UUID().uuidString).json")
+            try previous.encoded().write(to: old)
+            let path = "\(key.historyFolder)/v\(previous.version).json"
+            listing[path] = try await engine.cloud.put(old, as: path, replacing: listing[path]) { _ in }
+        }
+        let stored = try await engine.cloud.put(url, as: key.recordPath, replacing: current) { _ in }
+        listing[key.recordPath] = stored
+        store.records[key] = .init(revision: stored.revision, record: record)
+        store.agreed[key] = AgreedVersion(version: record.version, digest: record.digest)
+        store.conflicts[key] = nil
+
+        // Two devices can still write at the same moment: whichever record is there now counts.
+        if let there = try await engine.cloud.remoteFile(at: key.recordPath), there.revision != stored.revision {
+            listing[key.recordPath] = there
+            if try await self.record(at: there, for: key) != record { store.agreed[key] = nil }
+        }
+        try await pruneHistory(of: key, keeping: record)
+        return true
+    }
+
+    /// Keeps the last few versions of a record; files only older versions used are deleted.
+    func pruneHistory(of key: RecordKey, keeping current: RemoteRecord) async throws {
+        let prefix = key.historyFolder + "/v"
+        let versions = listing.keys.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") }
+            .compactMap { path -> (Int, String)? in
+                Int(path.dropFirst(prefix.count).dropLast(".json".count)).map { ($0, path) }
+            }
+            .sorted { $0.0 > $1.0 }
+        guard versions.count > engine.historyLength else { return }
+        var kept = Set(current.files.values.map(\.blob))
+        for (_, path) in versions.prefix(engine.historyLength) {
+            if let old = try await historyRecord(at: path) { kept.formUnion(old.files.values.map(\.blob)) }
+        }
+        for (_, path) in versions.dropFirst(engine.historyLength) {
+            if let old = try await historyRecord(at: path) {
+                for blob in Set(old.files.values.map(\.blob)).subtracting(kept) {
+                    if let file = listing[blob] { try await engine.cloud.delete(file) }
+                    listing[blob] = nil
+                }
+            }
+            if let file = listing[path] { try await engine.cloud.delete(file) }
+            listing[path] = nil
+        }
+    }
+
+    func historyRecord(at path: String) async throws -> RemoteRecord? {
+        guard let file = listing[path] else { return nil }
+        let url = scratch.appendingPathComponent(UUID().uuidString)
+        try await engine.cloud.get(file, to: url) { _ in }
+        return RemoteRecord.decode(try Data(contentsOf: url))
+    }
+
+    /// A record deleted more than 30 days ago keeps only its tombstone.
+    func purgeExpired() async throws {
+        for key in remoteKeys(of: .game) + remoteKeys(of: .save) + remoteKeys(of: .state) {
+            guard let cached = store.records[key]?.record, let deletedAt = cached.deletedAt,
+                  now.timeIntervalSince(deletedAt) > PendingDeletions.lifetime, !cached.files.isEmpty else { continue }
+            guard let record = try await record(at: listing[key.recordPath], for: key), record.deletedAt != nil else { continue }
+            let file = listing[key.recordPath]
+            var emptied = record
+            emptied.files = [:]
+            emptied.version += 1
+            guard try await write(emptied, over: file, previous: nil) else { continue }
+            for blob in Set(record.files.values.map(\.blob)) {
+                if let blobFile = listing[blob] { try await engine.cloud.delete(blobFile) }
+                listing[blob] = nil
+            }
+            for (path, old) in listing where path.hasPrefix(key.historyFolder + "/") {
+                if let history = try await historyRecord(at: path) {
+                    for blob in history.files.values.map(\.blob) {
+                        if let blobFile = listing[blob] { try await engine.cloud.delete(blobFile) }
+                        listing[blob] = nil
+                    }
+                }
+                try await engine.cloud.delete(old)
+                listing[path] = nil
+            }
+        }
+    }
+
+    // MARK: Fetching
+
+    /// Brings a record in. Every file is fetched and checked first; then this
+    /// device's copy goes to Sync Backups and the record is swapped in whole.
+    func fetch(_ remote: RemoteRecord, over local: LocalRecord?) async throws {
+        let key = remote.key
+        if key.kind != .game, engine.library.isOpen(key.gameID) {
+            report.waitingForClose.insert(title(of: key))
+            return
+        }
+        if key.kind == .game {
+            try await fetchGame(remote, here: local != nil)
+            return
+        }
+        var fetched: [String: URL] = [:]
+        for (file, entry) in remote.files {
+            guard let destination = localURL(key, file: file) else { continue }
+            if FileManager.default.fileExists(atPath: destination.path),
+               (try? hash(of: destination, key: key, file: file)) == entry.hash { continue }
+            guard let blob = listing[entry.blob] else { throw SyncError.server("a file of its cloud copy is missing") }
+            let url = scratch.appendingPathComponent(UUID().uuidString)
+            try await engine.cloud.get(blob, to: url) { _ in }
+            guard try FileHash.sha256(of: url) == entry.hash else {
+                throw SyncError.server("a file of its cloud copy didn't match, so nothing was changed")
+            }
+            fetched[file] = url
+        }
+        if let local {
+            for (file, url) in local.files where fetched[file] != nil || remote.files[file] == nil {
+                try backUp(url, key: key)
+            }
+            for (file, url) in local.files where remote.files[file] == nil {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        // A blank save left by a game started before its save arrived is kept too.
+        if key.kind == .save, local == nil, let destination = localURL(key, file: "sav"),
+           FileManager.default.fileExists(atPath: destination.path), fetched["sav"] != nil {
+            try backUp(destination, key: key)
+        }
+        for (file, url) in fetched {
+            guard let destination = localURL(key, file: file) else { continue }
+            try replaceFile(at: destination, with: url)
+            try? FileManager.default.setAttributes([.modificationDate: remote.savedAt], ofItemAtPath: destination.path)
+        }
+        store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest)
+        store.conflicts[key] = nil
+        report.received.insert(title(of: key))
+    }
+
+    func fetchGame(_ remote: RemoteRecord, here: Bool) async throws {
+        let key = remote.key
+        let title = remote.metadata["title"] ?? "a game"
+        if here {
+            await engine.library.updateGame(sha1: key.identifier, metadata: remote.metadata)
+        } else {
+            guard let entry = remote.files["rom"], let blob = listing[entry.blob] else {
+                throw SyncError.server("its game file is missing from the cloud")
+            }
+            guard engine.gameTransfersAllowed else {
+                report.waitingForWiFi.insert(title)
+                return
+            }
+            if let free = engine.freeSpace(), free - entry.size < engine.minimumFreeSpace {
+                report.noSpace.insert(title)
+                return
+            }
+            let url = scratch.appendingPathComponent(UUID().uuidString)
+            let progress = engine.progress
+            progress(GameTransferProgress(direction: .receiving, title: title, bytes: 0, total: entry.size))
+            try await engine.cloud.get(blob, to: url) { bytes in
+                progress(GameTransferProgress(direction: .receiving, title: title, bytes: bytes, total: entry.size))
+            }
+            guard try FileHash.sha1(of: url) == key.identifier else {
+                throw SyncError.server("the downloaded game file didn't match, so it wasn't added")
+            }
+            try await engine.library.addGame(sha1: key.identifier, from: url, metadata: remote.metadata)
+            report.received.insert(title)
+        }
+        store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest)
+        store.conflicts[key] = nil
+    }
+
+    /// Takes a record deleted on another device off this one (to Sync Backups first).
+    func removeHere(_ key: RecordKey, local: LocalRecord) async throws {
+        if key.kind == .game {
+            await engine.library.removeGame(sha1: key.identifier)
+            games[key.identifier] = nil
+            return
+        }
+        guard !engine.library.isOpen(key.gameID) else {
+            report.waitingForClose.insert(title(of: key))
+            throw SyncError.server("it was deleted on another device; close it to remove it here")
+        }
+        for url in local.files.values {
+            try backUp(url, key: key)
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// "Sync Backups/<time>/<Title>/<file>".
+    func backUp(_ url: URL, key: RecordKey) throws {
+        let folder = backupFolder.appendingPathComponent(Self.safeName(title(of: key)), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = key.kind == .state ? "State \(key.slot ?? 0) - \(url.lastPathComponent)" : url.lastPathComponent
+        try FileManager.default.copyItem(at: url, to: unusedURL(in: folder, named: name))
+    }
+
+    static func safeName(_ name: String) -> String {
+        name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    }
+}
