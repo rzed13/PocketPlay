@@ -318,7 +318,9 @@ struct SaveSyncView: View {
     @EnvironmentObject private var sync: SaveSyncManager
     @EnvironmentObject private var library: GameLibrary
     @EnvironmentObject private var running: RunningGame
-    @State private var choosing: RecordConflict?
+    @State private var choosing: GameConflict?
+    @State private var bringingIn = false
+    @State private var importResult: String?
 
     var body: some View {
         Form {
@@ -345,7 +347,7 @@ struct SaveSyncView: View {
                     ForEach(SaveSyncManager.Service.allCases) { Text($0.title).tag($0) }
                 }
             } footer: {
-                Text("Keeps each game's in-game save, resume point and save-state slots together as one copy per game, so you can carry on from another device. If a game was played only here or only elsewhere since the last sync, the newer copy is brought across whole; the one replaced is kept in Saves > Sync Backups. If it was played in both places, it's marked Conflicted until you choose. Syncs when the app opens or goes to the background, when you leave a game, and when you tap Sync Now.")
+                Text("Keeps each game's in-game save, resume point and save states the same on all your devices. Games are matched by their file's contents, not their names. Before a game starts, its newest save is fetched. A save missing here is fetched again, never deleted from the cloud; only deleting a game or a state in the app deletes it everywhere. If a game was played here and elsewhere since the last sync, it's marked Conflicted until you choose. Copies replaced here go to Saves > Sync Backups, and the cloud keeps each save's last 5 versions.")
             }
 
             if sync.service == .googleDrive && GoogleDriveConfig.isConfigured {
@@ -378,7 +380,7 @@ struct SaveSyncView: View {
                 } header: {
                     Text("Conflicted")
                 } footer: {
-                    Text("These games were played on this iPhone and on another device since they last synced. Neither copy is touched until you choose. The save, resume point and save states stay together; the copy you don't keep goes to Saves > Sync Backups.")
+                    Text("These games were played on this iPhone and on another device since they last synced. Neither copy is touched until you choose. The save, resume point and save states stay together; if you keep the cloud's, this iPhone's goes to Saves > Sync Backups, and if you keep this iPhone's, the cloud keeps the other in its history.")
                 }
             }
 
@@ -413,8 +415,28 @@ struct SaveSyncView: View {
                     }
                     .disabled(sync.isSyncing || sync.problem(with: sync.service) != nil)
                     GameTransferStatus()
+                    Button {
+                        bringingIn = true
+                        Task {
+                            do {
+                                let count = try await sync.bringInOldSaves(library: library, replaceNone: false)
+                                importResult = count == 0 ? "No saves from the earlier version matched a game here."
+                                    : "Brought in saves for \(count) game\(count == 1 ? "" : "s"). Any that differ from a save here are waiting for you to choose in the library."
+                            } catch {
+                                importResult = "Couldn't read the earlier version's saves: \(error.localizedDescription)"
+                            }
+                            bringingIn = false
+                        }
+                    } label: {
+                        HStack {
+                            Text("Bring In Saves from Earlier Version")
+                            Spacer()
+                            if bringingIn { ProgressView() }
+                        }
+                    }
+                    .disabled(bringingIn || sync.isSyncing || sync.problem(with: sync.service) != nil)
                 } footer: {
-                    if let message = sync.lastMessage {
+                    if let message = importResult ?? sync.lastMessage {
                         Text(message)
                     }
                 }
@@ -433,7 +455,7 @@ struct SaveSyncView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Its save, resume point and save states are kept together. The other copy goes to Saves > Sync Backups.")
+            Text("Its save, resume point and save states are kept together. The other copy is kept too: in Saves > Sync Backups, or in the cloud's history.")
         }
     }
 

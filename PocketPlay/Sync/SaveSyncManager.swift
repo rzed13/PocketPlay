@@ -6,8 +6,17 @@ import Foundation
 import Network
 import UIKit
 
-/// Runs save sync with the service chosen in Settings, and remembers how the
-/// last run went.
+/// A game whose save or states changed here and in the cloud: neither copy is
+/// touched until the player picks one, for all of the game's records together.
+struct GameConflict: Identifiable, Equatable {
+    var gameID: String
+    var localSavedAt: Date
+    var cloudDevice: String
+    var cloudSavedAt: Date
+    var id: String { gameID }
+}
+
+/// Runs sync with the service chosen in Settings, and remembers how the last run went.
 @MainActor
 final class SaveSyncManager: ObservableObject {
     enum Service: String, CaseIterable, Identifiable {
@@ -23,16 +32,16 @@ final class SaveSyncManager: ObservableObject {
     }
 
     static let serviceKey = "saveSyncService"
-    /// Before syncs were tracked per service there was one date for all.
-    private static let legacyLastSyncKey = "saveSyncLast"
     private static func lastSyncKey(_ service: Service) -> String { "saveSyncLast.\(service.rawValue)" }
     private static func lastFailureKey(_ service: Service) -> String { "saveSyncFailure.\(service.rawValue)" }
+    private static func oldSavesKey(_ service: Service) -> String { "sync.oldSavesBroughtIn.\(service.rawValue)" }
 
     @Published var service: Service {
         didSet {
             UserDefaults.standard.set(service.rawValue, forKey: Self.serviceKey)
-            conflicts = savedConflicts()
             loadSyncHistory()
+            reloadConflicts()
+            cloudGames = nil
         }
     }
     @Published private(set) var isSyncing = false
@@ -43,10 +52,10 @@ final class SaveSyncManager: ObservableObject {
     @Published private(set) var lastFailure: String?
     @Published private(set) var iCloudAvailable = false
     @Published private(set) var googleSignedIn: Bool
-    /// Games changed on this iPhone and in the cloud since they last matched.
-    /// Neither copy is touched until the player picks one in Save Sync.
-    @Published private(set) var conflicts: [RecordConflict] = []
+    @Published private(set) var conflicts: [GameConflict] = []
     @Published private(set) var isResolving = false
+    /// Getting a game's save before it starts.
+    @Published private(set) var isPreparing = false
     /// This device's name in the records it sends, shown to other devices when they have to choose.
     @Published var deviceName: String {
         didSet { UserDefaults.standard.set(deviceName, forKey: Self.deviceNameKey) }
@@ -55,11 +64,8 @@ final class SaveSyncManager: ObservableObject {
 
     let google = GoogleDriveProvider()
     let iCloud = ICloudDriveProvider()
-    /// Game files, in a folder of their own beside the saves.
-    let googleGames = GoogleDriveProvider(rootName: GoogleDriveConfig.gamesFolderName)
-    let iCloudGames = ICloudDriveProvider(subfolder: "Games")
 
-    /// Games are copied between this person's devices along with their saves. Off until turned on.
+    /// Games themselves are copied between this person's devices. Off until turned on.
     @Published var syncGames: Bool {
         didSet { UserDefaults.standard.set(syncGames, forKey: Self.syncGamesKey) }
     }
@@ -70,30 +76,24 @@ final class SaveSyncManager: ObservableObject {
     static let syncGamesKey = "gameSync.enabled", mobileDataKey = "gameSync.mobileData"
     /// The game file being sent or fetched now.
     @Published private(set) var gameTransfer: GameTransferProgress?
-    /// The cloud's list of games, as last read for Games in the Cloud.
-    @Published private(set) var cloudGames: CloudGameIndex?
+    /// The cloud's games, live and deleted, as last read for Games in the Cloud.
+    @Published private(set) var cloudGames: [RemoteRecord]?
     @Published private(set) var isChangingCloudGames = false
     private let network = NetworkWatcher()
 
     init() {
         let defaults = UserDefaults.standard
-        let chosen = Service(rawValue: defaults.string(forKey: Self.serviceKey) ?? "") ?? .off
-        if let legacy = defaults.object(forKey: Self.legacyLastSyncKey) as? Date {
-            if chosen != .off { defaults.set(legacy, forKey: Self.lastSyncKey(chosen)) }
-            defaults.removeObject(forKey: Self.legacyLastSyncKey)
-        }
-        service = chosen
+        service = Service(rawValue: defaults.string(forKey: Self.serviceKey) ?? "") ?? .off
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? UIDevice.current.name
         syncGames = defaults.bool(forKey: Self.syncGamesKey)
         useMobileDataForGames = defaults.bool(forKey: Self.mobileDataKey)
         googleSignedIn = google.isSignedIn
-        adoptOldStateFiles()
         loadSyncHistory()
         refreshAvailability()
-        conflicts = savedConflicts()
+        reloadConflicts()
     }
 
-    private var provider: SaveSyncProvider? {
+    private var cloud: SyncCloud? {
         switch service {
         case .off: return nil
         case .iCloud: return iCloud
@@ -112,34 +112,8 @@ final class SaveSyncManager: ObservableObject {
         }
     }
 
-    /// Where the engine keeps what the service's signed-in account last agreed
-    /// with this device; nil when no account is known.
-    private func stateURL(for service: Service, version: Int = 3) -> URL? {
-        guard let account = accountKey(for: service) else { return nil }
-        return stateFiles.url(service: service.rawValue, account: account, version: version)
-    }
-
-    private static func adoptedKey(_ service: Service) -> String { "saveSyncStatePerAccount.\(service.rawValue)" }
-
-    /// Once: state files from before they were kept per account go to the
-    /// account signed in now. If none is, they're left unused, as nobody can
-    /// tell whose they were.
-    private func adoptOldStateFiles() {
-        let defaults = UserDefaults.standard
-        for service in [Service.iCloud, .googleDrive] where !defaults.bool(forKey: Self.adoptedKey(service)) {
-            if let account = accountKey(for: service) {
-                stateFiles.adoptUnkeyedFiles(service: service.rawValue, account: account)
-                defaults.set(true, forKey: Self.adoptedKey(service))
-            } else if service == .iCloud || !google.isSignedIn {
-                defaults.set(true, forKey: Self.adoptedKey(service))
-            }
-            // Signed in to Google but the address isn't known yet: decided once it is.
-        }
-    }
-
-    private func savedConflicts() -> [RecordConflict] {
-        guard let url = stateURL(for: service) else { return [] }
-        return SyncState.load(from: url).conflicts.values.sorted { $0.game < $1.game }
+    private func storeURL(for service: Service) -> URL? {
+        accountKey(for: service).map { stateFiles.url(service: service.rawValue, account: $0) }
     }
 
     /// The name records are sent under: the one set in Save Sync, or the device's.
@@ -148,35 +122,47 @@ final class SaveSyncManager: ObservableObject {
         return name.isEmpty ? UIDevice.current.name : name
     }
 
-    private func engine(library: GameLibrary) -> SaveSyncEngine? {
-        guard let provider, let state = stateURL(for: service) else { return nil }
-        var engine = SaveSyncEngine(catalog: LibraryCatalog(library: library),
-                                    backupsFolder: library.savesFolder.appendingPathComponent("Sync Backups", isDirectory: true),
-                                    stateURL: state, provider: provider,
-                                    deviceName: effectiveDeviceName)
-        engine.legacyStateURL = stateURL(for: service, version: 2)
+    /// Game files wait for Wi-Fi unless mobile data is allowed for them.
+    var gameTransfersAllowed: Bool { useMobileDataForGames || !network.isExpensiveOrConstrained }
+
+    private func engine(library: GameLibrary, allowGameTransfers: Bool? = nil) -> SyncEngine? {
+        guard let cloud, problem(with: service) == nil, let store = storeURL(for: service) else { return nil }
+        var engine = SyncEngine(cloud: cloud, library: LibrarySyncAdapter(library: library), storeURL: store,
+                                backupsFolder: library.backupsFolder, deletions: library.deletions,
+                                deviceName: effectiveDeviceName)
+        engine.includeGames = syncGames
+        engine.gameTransfersAllowed = allowGameTransfers ?? gameTransfersAllowed
+        engine.progress = { [weak self] progress in
+            DispatchQueue.main.async { self?.gameTransfer = progress }
+        }
         return engine
     }
 
-    private func game(named folder: String, in library: GameLibrary) -> Game? {
-        library.games.first { LibraryCatalog.gameFolder(forSave: library.saveURL(for: $0)) == folder }
+    // MARK: Conflicts
+
+    private func reloadConflicts() {
+        guard let url = storeURL(for: service) else { conflicts = []; return }
+        let byGame = Dictionary(grouping: SyncStore.load(from: url).conflicts.values, by: { $0.key.gameID })
+        conflicts = byGame.map { gameID, records in
+            GameConflict(gameID: gameID,
+                         localSavedAt: records.map(\.localSavedAt).max() ?? Date(),
+                         cloudDevice: records.max { $0.cloudSavedAt < $1.cloudSavedAt }?.cloudDevice ?? "another device",
+                         cloudSavedAt: records.map(\.cloudSavedAt).max() ?? Date())
+        }.sorted { $0.gameID < $1.gameID }
     }
 
-    /// The game's name, for showing a conflict.
-    func title(for conflict: RecordConflict, in library: GameLibrary) -> String {
-        game(named: conflict.game, in: library)?.title ?? conflict.game
+    func title(for conflict: GameConflict, in library: GameLibrary) -> String {
+        library.game(sha1: conflict.gameID)?.title ?? "A game"
     }
 
-    /// The game's conflict, if its saves are waiting for the player to pick a copy.
-    func conflict(for game: Game, in library: GameLibrary) -> RecordConflict? {
-        guard service != .off, !conflicts.isEmpty else { return nil }
-        let folder = LibraryCatalog.gameFolder(forSave: library.saveURL(for: game))
-        return conflicts.first { $0.game == folder }
+    func conflict(for game: Game, in library: GameLibrary) -> GameConflict? {
+        guard service != .off, let sha1 = game.sha1 else { return nil }
+        return conflicts.first { $0.gameID == sha1 }
     }
 
-    func isConflicted(_ game: Game, in library: GameLibrary) -> Bool {
-        conflict(for: game, in: library) != nil
-    }
+    func isConflicted(_ game: Game, in library: GameLibrary) -> Bool { conflict(for: game, in: library) != nil }
+
+    // MARK: Services
 
     func refreshAvailability() {
         Task.detached {
@@ -207,37 +193,32 @@ final class SaveSyncManager: ObservableObject {
             lastMessage = error.localizedDescription
         }
         googleSignedIn = google.isSignedIn
-        googleGames.forgetFolders()
+        google.forgetFolders()
         cloudGames = nil
-        adoptOldStateFiles()
-        conflicts = savedConflicts()
+        reloadConflicts()
     }
 
-    /// Forgets the account here, including what this device remembered of it
-    /// (that stays on disk for if it signs in again).
+    /// Forgets the account here (what this device remembered of it stays on disk for if it signs in again).
     func signOutOfGoogle() {
         google.signOut()
-        googleGames.forgetFolders()
+        google.forgetFolders()
         googleSignedIn = false
-        conflicts = savedConflicts()
         cloudGames = nil
         lastMessage = nil
+        reloadConflicts()
     }
+
+    // MARK: Syncing
 
     /// Set when a sync is asked for while one is running, so it runs once more after.
     private var syncAgain = false
 
-    /// Syncs now. The open game's files are sent but never replaced (the
-    /// emulator has its save open), and a game whose save arrives from
-    /// elsewhere loses its resume point, so it starts from the newer save.
+    /// Syncs now. The open game's files are sent but never replaced.
     func sync(library: GameLibrary, running: RunningGame) async {
-        guard problem(with: service) == nil, provider != nil else { return }
-        if isSyncing || isResolving {
-            // One is already running: make it go round once more, and return
-            // when it's done (a background task waits on this).
+        guard service != .off, problem(with: service) == nil else { return }
+        if isSyncing || isResolving || isPreparing {
             syncAgain = true
-            while isSyncing || isResolving { try? await Task.sleep(nanoseconds: 200_000_000) }
-            // Settling a conflict doesn't re-run sync, so do it here if still wanted.
+            while isSyncing || isResolving || isPreparing { try? await Task.sleep(nanoseconds: 200_000_000) }
             guard syncAgain else { return }
         }
         isSyncing = true
@@ -249,28 +230,19 @@ final class SaveSyncManager: ObservableObject {
     }
 
     private func runOnce(library: GameLibrary, running: RunningGame) async {
-        if service == .googleDrive && google.accountEmail == nil {
-            // Signed in, but which account wasn't found out then.
-            await google.fetchAccountEmail()
-            adoptOldStateFiles()
-        }
-        guard let engine = engine(library: library) else {
-            if provider != nil {
-                lastMessage = "Sync failed: couldn't tell which account is signed in. Try again in a moment."
-                lastFailure = lastMessage
-            }
-            return
-        }
+        if service == .googleDrive && google.accountEmail == nil { await google.fetchAccountEmail() }
         // Put the open game's latest in-game save on disk so it can be sent.
         await running.flushSave()
+        library.refreshFilesFolder()
+        await bringInOldSavesOnce(library: library)
+        guard let engine = engine(library: library) else {
+            lastMessage = "Sync failed: couldn't tell which account is signed in. Try again in a moment."
+            lastFailure = lastMessage
+            return
+        }
         do {
             let report = try await engine.run()
-            conflicts = engine.conflicts()
             lastMessage = report.summary
-            if !report.skipped.isEmpty {
-                let games = report.skipped.sorted().map { game(named: $0, in: library)?.title ?? $0 }
-                lastMessage = (lastMessage ?? "") + " Waiting on \(games.joined(separator: ", ")): the cloud has newer saves, but the game is open. Close it (✕ on the Resume bar) to bring them in."
-            }
             lastSync = Date()
             lastFailure = nil
             UserDefaults.standard.set(lastSync, forKey: Self.lastSyncKey(service))
@@ -279,131 +251,194 @@ final class SaveSyncManager: ObservableObject {
             lastMessage = "Sync failed: \(error.localizedDescription)"
             lastFailure = error.localizedDescription
             UserDefaults.standard.set(lastFailure, forKey: Self.lastFailureKey(service))
-            return
         }
-        // Then the games themselves.
-        guard syncGames, let games = gameEngine(library: library) else { return }
-        do {
-            let report = try await games.run()
-            gameTransfer = nil
-            if let summary = report.summary { lastMessage = [lastMessage, summary].compactMap { $0 }.joined(separator: " ") }
-            if !report.downloaded.isEmpty {
-                // Games just added bring their saves in now rather than next time.
-                _ = try? await engine.run()
-                conflicts = engine.conflicts()
+        gameTransfer = nil
+        reloadConflicts()
+        library.refreshFilesFolder()
+        if service == .iCloud { iCloud.releaseLargeFiles() }
+    }
+
+    /// Before a game starts: brings in its save and states if the cloud has
+    /// newer ones, so a game never starts on an old or blank save that then gets
+    /// sent. Returns a warning when the cloud couldn't be checked.
+    func prepare(_ game: Game, library: GameLibrary) async -> String? {
+        guard service != .off, problem(with: service) == nil, let sha1 = game.sha1,
+              let engine = engine(library: library) else { return nil }
+        isPreparing = true
+        defer { isPreparing = false }
+        // A sync already running brings it in anyway.
+        var waited = 0
+        while isSyncing || isResolving {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            waited += 1
+            if waited > 75 { return "Sync is still running, so this game starts with the save on this iPhone." }
+        }
+        let outcome = await Self.withTimeout(seconds: 15) { try await engine.run(only: [sha1]) }
+        reloadConflicts()
+        library.refreshFilesFolder()
+        switch outcome {
+        case .some(.success(let report)):
+            if !report.failed.isEmpty { return "Couldn't get the cloud's save: \(report.failed[0].1). Playing the copy on this iPhone." }
+            return nil
+        case .some(.failure(let error)):
+            return "Couldn't check the cloud for a newer save (\(error.localizedDescription)). Playing the copy on this iPhone."
+        case .none:
+            return "The cloud didn't answer in time, so this game starts with the save on this iPhone."
+        }
+    }
+
+    private static func withTimeout<T>(seconds: UInt64, _ work: @escaping () async throws -> T) async -> Result<T, Error>? {
+        await withTaskGroup(of: Result<T, Error>?.self) { group in
+            group.addTask {
+                do { return .success(try await work()) } catch { return .failure(error) }
             }
-            if service == .iCloud { iCloudGames.releaseSentFiles() }
-        } catch {
-            gameTransfer = nil
-            lastMessage = [lastMessage, "Games didn't sync: \(error.localizedDescription)"].compactMap { $0 }.joined(separator: " ")
+            group.addTask {
+                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 
-    // MARK: Games
-
-    private var gameProvider: GameFileProvider? {
-        switch service {
-        case .off: return nil
-        case .iCloud: return iCloudGames
-        case .googleDrive: return googleGames
+    /// Keeps one copy of everything for a conflicted game: this device's, or
+    /// the cloud's. The other goes to History in the cloud or Sync Backups here.
+    func resolve(_ conflict: GameConflict, keeping choice: SyncEngine.Choice,
+                 library: GameLibrary, running: RunningGame) async {
+        guard let engine = engine(library: library), !isResolving else { return }
+        isResolving = true
+        defer { isResolving = false }
+        while isSyncing || isPreparing { try? await Task.sleep(nanoseconds: 200_000_000) }
+        if let current = running.current, current.game.sha1 == conflict.gameID {
+            await withCheckedContinuation { continuation in running.end { continuation.resume() } }
         }
-    }
-
-    /// Game files wait for Wi-Fi unless mobile data is allowed for them.
-    var gameTransfersAllowed: Bool { useMobileDataForGames || !network.isExpensiveOrConstrained }
-
-    private func gameEngine(library: GameLibrary) -> GameSyncEngine? {
-        guard let provider = gameProvider, problem(with: service) == nil else { return nil }
-        var engine = GameSyncEngine(catalog: LibraryGameCatalog(library: library), provider: provider,
-                                    deviceName: effectiveDeviceName)
-        engine.transfersAllowed = gameTransfersAllowed
-        engine.skipList = library.skipList.entries
-        engine.progress = { [weak self] progress in
-            DispatchQueue.main.async { self?.gameTransfer = progress }
-        }
-        return engine
-    }
-
-    /// Reads the cloud's list of games for Games in the Cloud.
-    func refreshCloudGames(library: GameLibrary) async {
-        guard let engine = gameEngine(library: library) else { cloudGames = nil; return }
+        let title = title(for: conflict, in: library)
         do {
-            cloudGames = try await engine.cloudIndex()
+            _ = try await engine.resolve(game: conflict.gameID, keeping: choice)
+            lastMessage = choice == .keepLocal
+                ? "Kept this iPhone's copy of \(title). The \(conflict.cloudDevice) copy stays in the cloud's history."
+                : "Kept the \(conflict.cloudDevice) copy of \(title). This iPhone's copy is in Sync Backups."
+        } catch {
+            lastMessage = "Couldn't settle \(title): \(error.localizedDescription)"
+        }
+        reloadConflicts()
+        library.refreshFilesFolder()
+    }
+
+    // MARK: Games in the cloud
+
+    func refreshCloudGames(library: GameLibrary) async {
+        guard let engine = engine(library: library) else { cloudGames = nil; return }
+        do {
+            cloudGames = try await engine.cloudGames()
         } catch {
             lastMessage = "Couldn't read the games in the cloud: \(error.localizedDescription)"
         }
     }
 
-    /// Fetches a game the player asked for, even one deleted here before.
-    func download(_ game: CloudGame, library: GameLibrary) async {
-        guard let engine = gameEngine(library: library), !isChangingCloudGames, !isSyncing else { return }
+    /// Fetches one game now, on mobile data too (the player asked).
+    func download(_ record: RemoteRecord, library: GameLibrary) async {
+        guard var engine = engine(library: library, allowGameTransfers: true), !isChangingCloudGames, !isSyncing else { return }
         isChangingCloudGames = true
         defer { isChangingCloudGames = false; gameTransfer = nil }
-        library.skipList.remove(game)
+        engine.includeGames = true
         do {
-            let report = try await engine.download(game.romChecksum)
+            let report = try await engine.run(only: [record.key.identifier])
             lastMessage = report.summary
         } catch {
-            lastMessage = "Couldn't download \(game.title): \(error.localizedDescription)"
+            lastMessage = "Couldn't download \(record.metadata["title"] ?? "the game"): \(error.localizedDescription)"
+        }
+        library.refreshFilesFolder()
+    }
+
+    /// Brings back a game deleted in the last 30 days, with its save and states.
+    func restore(_ record: RemoteRecord, library: GameLibrary, running: RunningGame) async {
+        guard let engine = engine(library: library), !isChangingCloudGames else { return }
+        isChangingCloudGames = true
+        do {
+            try await engine.restore(game: record.key.identifier)
+            lastMessage = "Restored \(record.metadata["title"] ?? "the game")."
+        } catch {
+            lastMessage = "Couldn't restore it: \(error.localizedDescription)"
+        }
+        isChangingCloudGames = false
+        await refreshCloudGames(library: library)
+        await sync(library: library, running: running)
+    }
+
+    // MARK: Saves from earlier versions
+
+    /// Once per service: saves kept by earlier versions of the app (one cloud
+    /// folder per game) fill in games here that have no save. Nothing is replaced.
+    private func bringInOldSavesOnce(library: GameLibrary) async {
+        let key = Self.oldSavesKey(service)
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        if (try? await bringInOldSaves(library: library, replaceNone: true)) != nil {
+            UserDefaults.standard.set(true, forKey: key)
         }
     }
 
-    /// Takes a game out of the cloud (to the service's bin). Devices that have it keep it.
-    func removeFromCloud(_ game: CloudGame, library: GameLibrary) async {
-        guard let engine = gameEngine(library: library), !isChangingCloudGames, !isSyncing else { return }
-        isChangingCloudGames = true
-        defer { isChangingCloudGames = false }
-        do {
-            try await engine.remove(game.romChecksum)
-            lastMessage = "Removed \(game.title) from the cloud."
-        } catch {
-            lastMessage = "Couldn't remove \(game.title): \(error.localizedDescription)"
+    /// Reads the folder earlier versions synced saves to and imports each game's
+    /// save and states (matched by name). With `replaceNone`, only games without a
+    /// save take one; otherwise a different save waits for the player's choice.
+    @discardableResult
+    func bringInOldSaves(library: GameLibrary, replaceNone: Bool) async throws -> Int {
+        let old: SyncCloud
+        switch service {
+        case .off: return 0
+        case .iCloud: old = ICloudDriveProvider(subfolder: "Saves")
+        case .googleDrive: old = GoogleDriveProvider(rootName: GoogleDriveConfig.oldSavesFolderName)
         }
-        await refreshCloudGames(library: library)
-    }
-
-    /// Lets a game removed from the cloud be sent again by the next sync.
-    func sendAgain(_ game: CloudGame, library: GameLibrary) async {
-        guard let engine = gameEngine(library: library), !isChangingCloudGames else { return }
-        isChangingCloudGames = true
-        defer { isChangingCloudGames = false }
-        do {
-            try await engine.allowAgain(game.romChecksum)
-        } catch {
-            lastMessage = "Couldn't change \(game.title): \(error.localizedDescription)"
+        let files = try await old.listAll()
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("PocketPlay Old Saves \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var count = 0
+        let byFolder = Dictionary(grouping: files.filter { $0.name.contains("/") }, by: { String($0.name.split(separator: "/")[0]) })
+        for (folder, entries) in byFolder {
+            guard let save = entries.first(where: { $0.name == "\(folder)/\(folder).sav" }) else { continue }
+            let local = scratch.appendingPathComponent(save.name)
+            guard let game = library.matchingGame(for: local) else { continue }
+            if replaceNone, FileManager.default.fileExists(atPath: library.saveURL(for: game).path),
+               !FileHash.isBlank(library.saveURL(for: game)) { continue }
+            for entry in entries where entry.name.hasSuffix(".sav") || entry.name.contains("/States/") {
+                try await old.get(entry, to: scratch.appendingPathComponent(entry.name)) { _ in }
+            }
+            try library.importSave(local, into: game, move: false)
+            count += 1
         }
-        await refreshCloudGames(library: library)
+        library.refreshFilesFolder()
+        return count
     }
 
     private func loadSyncHistory() {
         lastSync = UserDefaults.standard.object(forKey: Self.lastSyncKey(service)) as? Date
         lastFailure = UserDefaults.standard.string(forKey: Self.lastFailureKey(service))
     }
+}
 
-    /// Settles a conflicted game by keeping one device's save, resume point and
-    /// states together; the other copy is kept in Sync Backups. If the game is
-    /// open it's closed first, so it can't write over what's kept.
-    func resolve(_ conflict: RecordConflict, keeping choice: SaveSyncEngine.Choice,
-                 library: GameLibrary, running: RunningGame) async {
-        guard let engine = engine(library: library), !isResolving else { return }
-        isResolving = true
-        defer { isResolving = false }
-        while isSyncing { try? await Task.sleep(nanoseconds: 200_000_000) }
+/// The library, for sync running off the main thread.
+final class LibrarySyncAdapter: SyncLibrary, @unchecked Sendable {
+    let library: GameLibrary
 
-        if let current = running.current,
-           LibraryCatalog.gameFolder(forSave: library.saveURL(for: current.game)) == conflict.game {
-            await withCheckedContinuation { continuation in running.end { continuation.resume() } }
+    init(library: GameLibrary) { self.library = library }
+
+    func games() async -> [SyncGame] { await MainActor.run { library.syncGames() } }
+
+    func isOpen(_ sha1: String) -> Bool { OpenGames.shared.contains(sha1) }
+
+    func addGame(sha1: String, from file: URL, metadata: [String: String]) async throws {
+        try await MainActor.run { try library.addSyncedGame(sha1: sha1, from: file, metadata: metadata) }
+    }
+
+    func updateGame(sha1: String, metadata: [String: String]) async {
+        await MainActor.run { library.updateSyncedGame(sha1: sha1, metadata: metadata) }
+    }
+
+    func removeGame(sha1: String) async {
+        await MainActor.run {
+            if let game = library.game(sha1: sha1) { library.remove(game) }
         }
-        let title = title(for: conflict, in: library)
-        do {
-            try await engine.resolve(conflict.game, keeping: choice)
-            lastMessage = choice == .keepLocal
-                ? "Kept this iPhone's saves for \(title). The \(conflict.cloudDevice) copy is in Sync Backups."
-                : "Kept the \(conflict.cloudDevice) saves for \(title). This iPhone's copy is in Sync Backups."
-        } catch {
-            lastMessage = "Couldn't settle \(title): \(error.localizedDescription)"
-        }
-        conflicts = engine.conflicts()
     }
 }
 

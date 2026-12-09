@@ -18,6 +18,11 @@ struct LibraryView: View {
     @State private var choosingCopy: Game?
     /// Choosing a copy didn't work: why, and the game, to play anyway or not.
     @State private var choiceFailed: (game: Game, message: String)?
+    /// Dropped saves the player put off choosing for until next launch.
+    @State private var postponedImports: Set<String> = []
+    private var nextImport: SaveImport? { library.pendingSaveImports.first { !postponedImports.contains($0.id) } }
+    /// The cloud couldn't be checked before a game started: why, and the game.
+    @State private var prepareWarning: (game: Game, message: String)?
     @State private var renaming: Game?
     @State private var newTitle = ""
     @AppStorage(LibraryPage.storageKey) private var storedPage = LibraryPage.recent.rawValue
@@ -129,7 +134,7 @@ struct LibraryView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { game in
-                Text("\(game.title) was played on this iPhone and on another device since they last synced. Its save, resume point and save states stay together; the copy you don't pick goes to Saves > Sync Backups.")
+                Text("\(game.title) was played on this iPhone and on another device since they last synced. Its save, resume point and save states stay together; the copy you don't pick is kept, in Saves > Sync Backups or the cloud's history.")
             }
             .alert("Couldn't use that copy", isPresented: Binding(get: { choiceFailed != nil },
                                                                  set: { if !$0 { choiceFailed = nil } }),
@@ -139,9 +144,27 @@ struct LibraryView: View {
             } message: { failed in
                 Text(failed.message + " It's still marked Conflicted, so you can choose again later.")
             }
+            .alert("Save not checked", isPresented: Binding(get: { prepareWarning != nil },
+                                                            set: { if !$0 { prepareWarning = nil } }),
+                   presenting: prepareWarning) { warning in
+                Button("Play") { playing = warning.game }
+                Button("Cancel", role: .cancel) {}
+            } message: { warning in
+                Text(warning.message)
+            }
+            .confirmationDialog(nextImport.map { "Use the save you added for \($0.title)?" } ?? "",
+                                isPresented: Binding(get: { nextImport != nil && playing == nil },
+                                                     set: { _ in }),
+                                titleVisibility: .visible, presenting: nextImport) { pending in
+                Button("Use \(pending.droppedName)") { library.resolveImport(pending, useImported: true) }
+                Button("Keep the Current Save") { library.resolveImport(pending, useImported: false) }
+                Button("Decide Later", role: .cancel) { postponedImports.insert(pending.id) }
+            } message: { pending in
+                Text("\(pending.droppedName) was added in the Files app, and \(pending.title) already has a different save. The one you don't use is kept in Saves > Sync Backups.")
+            }
             .overlay {
-                if sync.isResolving {
-                    ProgressView("Getting your saves…")
+                if sync.isResolving || sync.isPreparing {
+                    ProgressView(sync.isPreparing ? "Getting your save…" : "Getting your saves…")
                         .padding(20)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
@@ -186,16 +209,30 @@ struct LibraryView: View {
     }
 
     /// Plays a game, first asking which copy to keep if its saves are conflicted.
+    /// The game's newest save is fetched first (so it never starts on an old or blank one).
     private func open(_ game: Game) {
         if sync.conflict(for: game, in: library) != nil {
             choosingCopy = game
-        } else {
+            return
+        }
+        guard sync.service != .off, running.current?.game.id != game.id else {
             playing = game
+            return
+        }
+        Task {
+            let warning = await sync.prepare(game, library: library)
+            if sync.conflict(for: game, in: library) != nil {
+                choosingCopy = game
+            } else if let warning {
+                prepareWarning = (game, warning)
+            } else {
+                playing = game
+            }
         }
     }
 
     /// Keeps the chosen copy (the other goes to Sync Backups), then starts the game.
-    private func choose(_ choice: SaveSyncEngine.Choice, _ conflict: RecordConflict, _ game: Game) {
+    private func choose(_ choice: SyncEngine.Choice, _ conflict: GameConflict, _ game: Game) {
         Task {
             await sync.resolve(conflict, keeping: choice, library: library, running: running)
             if sync.isConflicted(game, in: library) {

@@ -14,11 +14,12 @@ import UIKit
 /// "Not configured".
 enum GoogleDriveConfig {
     static let clientID = "1086529071460-g4kiktsstbghdht6flkcs7hpqmab9dua.apps.googleusercontent.com"
-    /// Access only to files this app creates (its "PocketPlay Saves" folder).
+    /// Access only to files this app creates (its own folders).
     static let scope = "https://www.googleapis.com/auth/drive.file"
-    static let folderName = "PocketPlay Saves"
-    /// Game files (game sync), beside the saves folder.
-    static let gamesFolderName = "PocketPlay Games"
+    /// Games, saves and states, with their history.
+    static let folderName = "PocketPlay Sync"
+    /// Where earlier builds kept saves (one folder per game); read once to bring them over.
+    static let oldSavesFolderName = "PocketPlay Saves"
 
     static var isConfigured: Bool { !clientID.isEmpty }
     /// Google's iOS clients use the reversed client ID as the redirect scheme.
@@ -28,15 +29,15 @@ enum GoogleDriveConfig {
     static var redirectURI: String { "\(redirectScheme):/oauth2redirect" }
 }
 
-/// Saves in a "PocketPlay Saves" folder in the user's Google Drive, using
+/// A "PocketPlay Sync" folder in the user's Google Drive, using
 /// Google's OAuth sign-in (with PKCE) and the Drive REST API directly.
-final class GoogleDriveProvider: NSObject, SaveSyncProvider {
+final class GoogleDriveProvider: NSObject {
     let displayName = "Google Drive"
 
     private static let keychainService = "PocketPlay.GoogleDrive"
     private static let emailKey = "googleDriveEmail"
 
-    /// The Drive folder this provider works in: saves, or game files.
+    /// The Drive folder this provider works in.
     let rootName: String
 
     init(rootName: String = GoogleDriveConfig.folderName) {
@@ -130,7 +131,7 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         folderIDs = [:]
     }
 
-    // MARK: SaveSyncProvider
+    // MARK: Files
 
     func listSaves() async throws -> [RemoteSave] {
         let root = try await folderIdentifier()
@@ -166,7 +167,7 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         return files
     }
 
-    func upload(_ local: URL, as path: String, modified: Date, replacing existing: RemoteSave?) async throws -> RemoteSave {
+    private func upload(_ local: URL, as path: String, modified: Date, replacing existing: RemoteSave?) async throws -> RemoteSave {
         var metadata: [String: Any] = ["modifiedTime": Self.formatDate(modified)]
         let endpoint: String, method: String
         if let existing {
@@ -251,12 +252,6 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         let size = (file["size"] as? String).flatMap { Int64($0) }
         let revision = (file["md5Checksum"] as? String).map { "md5:" + $0 } ?? "time:\(modifiedText)"
         return RemoteSave(name: path, modified: modified, id: id, revision: revision, size: size)
-    }
-
-    func download(_ remote: RemoteSave, to local: URL) async throws {
-        let data = try await send(request(path: "drive/v3/files/\(remote.id)?alt=media"))
-        try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: local, options: .atomic)
     }
 
     // MARK: Drive helpers
@@ -407,15 +402,6 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         guard let http = response as? HTTPURLResponse else { throw SyncError.server("Google Drive didn't answer.") }
         if http.statusCode == 401 { Self.tokenLock.withLock { Self.accessToken = nil } }
         return (data, http)
-    }
-
-    /// The game files: everything directly in the folder.
-    func listFiles() async throws -> [RemoteSave] {
-        let root = try await folderIdentifier()
-        return try await children(of: root).compactMap { file in
-            guard file["mimeType"] as? String != Self.folderType, let name = file["name"] as? String else { return nil }
-            return Self.remoteSave(from: file, path: name)
-        }
     }
 
     func uploadFile(_ local: URL, as path: String, replacing existing: RemoteSave?,
@@ -580,8 +566,6 @@ final class GoogleDriveProvider: NSObject, SaveSyncProvider {
         return formatter.string(from: date)
     }
 }
-
-extension GoogleDriveProvider: GameFileProvider {}
 
 /// Passes a download's progress on as it arrives.
 private final class DownloadProgress: NSObject, URLSessionTaskDelegate {
