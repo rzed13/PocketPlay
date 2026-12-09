@@ -10,6 +10,13 @@ final class FolderCloud: SyncCloud {
     let folder: URL
     var puts: [String] = []
     var gets: [String] = []
+    /// Requests of each kind, for checking how little a quick sync asks for.
+    var fullListings = 0, folderListings = 0, lookups = 0, walkedFolders = 0
+    /// Every request waits this long, as a network would.
+    var latency: TimeInterval = 0
+    /// Files that exist but this device can't see yet (another device's upload still arriving).
+    var notArrived: Set<String> = []
+    var requests: Int { walkedFolders + folderListings + lookups + gets.count + puts.count }
     /// Runs once, at the next look at a record file (the check just before a record is written).
     var beforeNextRecordCheck: (() throws -> Void)?
     private var generations: [String: Int] = [:]
@@ -19,7 +26,12 @@ final class FolderCloud: SyncCloud {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
+    private func wait() async {
+        if latency > 0 { try? await Task.sleep(nanoseconds: UInt64(latency * 1_000_000_000)) }
+    }
+
     private func remote(_ path: String) -> RemoteSave? {
+        if notArrived.contains(path) { return nil }
         let url = folder.appendingPathComponent(path)
         guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]),
               values.isDirectory != true else { return nil }
@@ -28,11 +40,26 @@ final class FolderCloud: SyncCloud {
     }
 
     func listAll() async throws -> [RemoteSave] {
+        fullListings += 1
         guard let walker = FileManager.default.enumerator(atPath: folder.path) else { return [] }
-        return (walker.allObjects as? [String] ?? []).compactMap(remote)
+        let paths = walker.allObjects as? [String] ?? []
+        // A walk costs one request per folder, as on Google Drive.
+        let folders = 1 + paths.filter { (try? folder.appendingPathComponent($0).resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }.count
+        walkedFolders += folders
+        for _ in 0..<folders { await wait() }
+        return paths.compactMap(remote)
+    }
+
+    func list(_ subfolder: String) async throws -> [RemoteSave] {
+        folderListings += 1
+        await wait()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(subfolder).path)) ?? []
+        return names.compactMap { remote(subfolder + "/" + $0) }
     }
 
     func remoteFile(at path: String) async throws -> RemoteSave? {
+        lookups += 1
+        await wait()
         if path.hasPrefix("Records/"), let hook = beforeNextRecordCheck {
             beforeNextRecordCheck = nil
             try hook()
@@ -43,6 +70,7 @@ final class FolderCloud: SyncCloud {
     func put(_ local: URL, as path: String, replacing existing: RemoteSave?,
              progress: @escaping (Int64) -> Void) async throws -> RemoteSave {
         puts.append(path)
+        await wait()
         try replaceFile(at: folder.appendingPathComponent(path), with: local)
         generations[path, default: 0] += 1
         let stored = remote(path)!
@@ -52,6 +80,8 @@ final class FolderCloud: SyncCloud {
 
     func get(_ remote: RemoteSave, to local: URL, progress: @escaping (Int64) -> Void) async throws {
         gets.append(remote.name)
+        await wait()
+        if notArrived.contains(remote.name) { throw SyncError.notYetHere }
         try replaceFile(at: local, with: folder.appendingPathComponent(remote.id))
         progress(remote.size ?? 0)
     }
@@ -99,6 +129,7 @@ final class TestDevice {
                                 storeURL: folder.appendingPathComponent("store.json"),
                                 backupsFolder: library.backupsFolder, deletions: deletions, deviceName: name)
         engine.includeGames = games
+        engine.deviceID = name
         engine.freeSpace = { 100 << 30 }
         return engine
     }

@@ -62,13 +62,21 @@ final class ICloudDriveProvider {
     /// Every file under the folder. A ".name.icloud" stand-in (in iCloud, not on
     /// this device yet) is listed under its real name as pending, and iCloud is
     /// asked for it.
-    func listEverything() throws -> [RemoteSave] {
+    /// With `subfolder`, only the files directly in it.
+    func listEverything(in subfolder: String? = nil) throws -> [RemoteSave] {
         let folder = try folder()
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey]
-        guard let walker = fm.enumerator(at: folder, includingPropertiesForKeys: keys) else { return [] }
+        let urls: [URL]
+        if let subfolder {
+            urls = (try? fm.contentsOfDirectory(at: folder.appendingPathComponent(subfolder, isDirectory: true),
+                                                includingPropertiesForKeys: keys)) ?? []
+        } else {
+            guard let walker = fm.enumerator(at: folder, includingPropertiesForKeys: keys) else { return [] }
+            urls = walker.allObjects.compactMap { $0 as? URL }
+        }
         var files: [RemoteSave] = []
-        for case let url as URL in walker.allObjects {
+        for url in urls {
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { continue }
             let name = url.lastPathComponent
             if name.hasPrefix(".") {
@@ -118,7 +126,8 @@ final class ICloudDriveProvider {
             current.removeAllCachedResourceValues()
             let status = (try? current.resourceValues(forKeys: keys))?.ubiquitousItemDownloadingStatus
             if status == .current || (status == nil && fm.fileExists(atPath: url.path)) { break }
-            guard waited < 30 * 60 else { throw SyncError.server("iCloud is still downloading it. Sync again later.") }
+            // Not here within a few seconds: left for the next sync, which asks again.
+            guard waited < 20 else { throw SyncError.notYetHere }
             try await Task.sleep(nanoseconds: 1_000_000_000)
             waited += 1
         }

@@ -51,6 +51,8 @@ struct SyncReport {
     /// Game files waiting for Wi-Fi.
     var waitingForWiFi: Set<String> = []
     var noSpace: Set<String> = []
+    /// Sent by another device but not all here yet; fetched by a later sync.
+    var arriving: Set<String> = []
     /// Title and reason.
     var failed: [(String, String)] = []
 
@@ -62,6 +64,7 @@ struct SyncReport {
         if !conflicts.isEmpty { parts.append("\(conflicts.count) to choose") }
         if !waitingForClose.isEmpty { parts.append("Close \(Self.list(waitingForClose)) to get its newer save") }
         if !waitingForWiFi.isEmpty { parts.append("Waiting for Wi-Fi: " + Self.list(waitingForWiFi)) }
+        if !arriving.isEmpty { parts.append("Still arriving from another device: " + Self.list(arriving)) }
         if !noSpace.isEmpty { parts.append("Not enough free space for \(Self.list(noSpace)) (keeps 1 GB free)") }
         for (title, reason) in failed { parts.append("\(title): \(reason)") }
         return parts.isEmpty ? "Everything is up to date." : parts.joined(separator: ". ") + "."
@@ -95,6 +98,10 @@ struct SyncEngine {
     /// Records deleted here, waiting to be deleted in the cloud.
     let deletions: PendingDeletions
     let deviceName: String
+    /// This device's own ID (stays the same when its name changes).
+    var deviceID = "unknown"
+    /// Told how far a sync has got: records done and records to look at.
+    var recordProgress: (_ done: Int, _ total: Int) -> Void = { _, _ in }
     /// Whether games themselves sync (Settings › Save Sync › Sync Games).
     var includeGames = false
     /// False on mobile data unless the player allows it: game files then wait for Wi-Fi.
@@ -108,19 +115,50 @@ struct SyncEngine {
 
     enum Choice { case keepLocal, keepCloud }
 
-    /// Syncs everything, or only the records of the games in `only`.
-    func run(only: Set<String>? = nil, now: Date = Date()) async throws -> SyncReport {
-        let run = try await Run(engine: self, now: now)
+    /// Syncs everything, or only the records of the games in `only`. A quick run
+    /// lists only the cloud's records and looks other files up as needed; a full
+    /// one walks everything, to clear out what expired (once a day is plenty).
+    func run(only: Set<String>? = nil, full: Bool = false, now: Date = Date()) async throws -> SyncReport {
+        let run = try await Run(engine: self, now: now, listing: full ? .everything : .records, withMarker: only == nil)
         defer { run.finish() }
-        try await run.syncAll(only: only)
+        try await run.syncAll(only: only, full: full)
+        return run.report
+    }
+
+    /// Whether a sync has anything to do: false only when no device has changed
+    /// the cloud since this one last synced (one small file read) and nothing
+    /// changed here (file dates and sizes, hashing only files that changed).
+    /// Anything unclear (the marker unreadable, never synced) means yes.
+    func needsSync(now: Date = Date()) async -> Bool {
+        do {
+            let run = try await Run(engine: self, now: now, listing: .none)
+            defer { run.finish() }
+            return try await run.needsSync()
+        } catch {
+            return true
+        }
+    }
+
+    /// True once a sync has fetched everything the cloud had when sync was set up here.
+    func isSetUp() -> Bool { SyncStore.load(from: storeURL).setUp }
+
+    /// Before a game starts: fetches its save and states where the cloud has
+    /// newer ones. Lists only the records, reads only records that changed, hashes
+    /// nothing unless the cloud moved on, and sends nothing (the next full sync
+    /// does). Deletes wait for the full sync too.
+    func fetchNewer(game sha1: String, now: Date = Date()) async throws -> SyncReport {
+        let run = try await Run(engine: self, now: now, listing: .records)
+        defer { run.finish() }
+        try await run.fetchNewer(game: sha1)
         return run.report
     }
 
     /// Settles a game's conflicts by keeping one copy of everything (save and states together).
     func resolve(game sha1: String, keeping choice: Choice, now: Date = Date()) async throws -> SyncReport {
-        let run = try await Run(engine: self, now: now)
+        let run = try await Run(engine: self, now: now, listing: .records)
         defer { run.finish() }
         try await run.resolve(game: sha1, keeping: choice)
+        try await run.settleMarker()
         return run.report
     }
 
@@ -130,7 +168,7 @@ struct SyncEngine {
 
     /// Games in the cloud, live and deleted, read fresh.
     func cloudGames() async throws -> [RemoteRecord] {
-        let run = try await Run(engine: self, now: Date())
+        let run = try await Run(engine: self, now: Date(), listing: .records)
         defer { run.finish() }
         return try await run.allRecords(of: .game)
     }
@@ -140,6 +178,7 @@ struct SyncEngine {
         let run = try await Run(engine: self, now: now)
         defer { run.finish() }
         try await run.restore(game: sha1)
+        try await run.settleMarker()
     }
 
     static func deviceFreeSpace() -> Int64? {
@@ -176,14 +215,105 @@ private final class Run {
     lazy var backupFolder = engine.backupsFolder
         .appendingPathComponent(SyncEngine.stampFormatter.string(from: now), isDirectory: true)
 
-    init(engine: SyncEngine, now: Date) async throws {
+    enum Listing { case everything, records, none }
+    /// Only Records/ (or nothing) was listed: other files are looked up one by one.
+    let partial: Bool
+    /// The cloud's change marker when this sync began.
+    var marker: ChangeMarker?
+    var markerWritten = false
+
+    /// `withMarker`: read the change marker first (before listing, so nothing
+    /// that lands after it is taken as seen). Only a sync of everything needs it.
+    init(engine: SyncEngine, now: Date, listing mode: Listing = .everything, withMarker: Bool = false) async throws {
         self.engine = engine
         self.now = now
         store = SyncStore.load(from: engine.storeURL)
         scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("PocketPlay Sync \(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        for file in try await engine.cloud.listAll() { listing[file.name] = file }
+        partial = mode != .everything
+        if withMarker { marker = try? await readMarker() }
+        switch mode {
+        case .everything: for file in try await engine.cloud.listAll() { listing[file.name] = file }
+        case .records: for file in try await engine.cloud.list("Records") { listing[file.name] = file }
+        case .none: return
+        }
+    }
+
+    // MARK: Who changed the cloud last
+
+    func readMarker() async throws -> ChangeMarker? {
+        guard let file = try await engine.cloud.remoteFile(at: ChangeMarker.path) else { return nil }
+        listing[ChangeMarker.path] = file
+        let url = scratch.appendingPathComponent(UUID().uuidString)
+        try await engine.cloud.get(file, to: url) { _ in }
+        return try ChangeMarker.decode(Data(contentsOf: url))
+    }
+
+    /// Written after everything else a sync sent, so a device that sees it
+    /// changed finds the records it's about already there.
+    func writeMarker() async throws {
+        // Another device wrote since this sync began: what it changed may not
+        // have been seen here, so the next check looks properly.
+        let changedMeanwhile = (try? await readMarker())?.id != self.marker?.id
+        let marker = ChangeMarker(id: UUID().uuidString, deviceID: engine.deviceID, device: engine.deviceName, time: now)
+        let url = scratch.appendingPathComponent(UUID().uuidString)
+        try marker.encoded().write(to: url)
+        listing[ChangeMarker.path] = try await engine.cloud.put(url, as: ChangeMarker.path,
+                                                                replacing: try await lookUp(ChangeMarker.path)) { _ in }
+        store.seenMarker = changedMeanwhile ? nil : marker.id
+        markerWritten = true
+        store.markerOwed = false
+    }
+
+    /// After a resolve or restore: tells other devices if anything was sent.
+    func settleMarker() async throws {
+        try saveStore()
+        guard store.markerOwed else { return }
+        try await writeMarker()
+        try saveStore()
+    }
+
+    /// Devices/<id>.json: which devices sync, by name, and when each last did.
+    func registerDevice() async throws {
+        let path = "Devices/\(engine.deviceID).json"
+        let info = ["id": engine.deviceID, "name": engine.deviceName, "lastSync": ISO8601DateFormatter().string(from: now)]
+        let url = scratch.appendingPathComponent(UUID().uuidString)
+        try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys]).write(to: url)
+        _ = try await engine.cloud.put(url, as: path, replacing: try await lookUp(path)) { _ in }
+        store.registeredAs = engine.deviceName
+    }
+
+    func needsSync() async throws -> Bool {
+        guard store.setUp, let seen = store.seenMarker,
+              let marker = try await readMarker(), marker.id == seen else { return true }
+        // The cloud is as this device last saw it. Anything new here?
+        if !engine.deletions.all.isEmpty { return true }
+        await loadGames()
+        let kinds: [RecordKind] = engine.includeGames ? [.game, .save, .state] : [.save, .state]
+        for kind in kinds {
+            let locals = try localRecords(of: kind)
+            for (key, local) in locals {
+                guard let agreed = store.agreed[key], try digest(of: local, key: key) == agreed.digest else { return true }
+            }
+            // Agreed but gone here: to be fetched again.
+            for key in store.agreed.keys where key.kind == kind && locals[key] == nil {
+                guard games[key.gameID] != nil || kind == .game,
+                      store.records[key]?.record.deletedAt == nil else { continue }
+                return true
+            }
+        }
+        try saveStore()
+        return false
+    }
+
+    /// A cloud file, from the listing or (after a partial one) looked up.
+    func lookUp(_ path: String) async throws -> RemoteSave? {
+        if let file = listing[path] { return file }
+        guard partial else { return nil }
+        let file = try await engine.cloud.remoteFile(at: path)
+        listing[path] = file
+        return file
     }
 
     func finish() {
@@ -192,16 +322,24 @@ private final class Run {
     }
 
     func saveStore() throws {
+        // Sent something and the marker isn't rewritten yet: the next check looks properly.
+        if !report.sent.isEmpty && !markerWritten {
+            store.markerOwed = true
+            store.seenMarker = nil
+        }
         store.hashes = store.hashes.filter { FileManager.default.fileExists(atPath: $0.key) }
         try store.save(to: engine.storeURL)
     }
 
     // MARK: Syncing
 
-    func syncAll(only: Set<String>?) async throws {
+    func syncAll(only: Set<String>?, full: Bool) async throws {
         engine.deletions.prune(now: now)
         let pending = engine.deletions.all
         let kinds: [RecordKind] = engine.includeGames ? [.game, .save, .state] : [.save, .state]
+        let total = remoteKeys(of: nil).filter { kinds.contains($0.kind) && (only?.contains($0.gameID) ?? true) }.count
+        var done = 0
+        engine.recordProgress(0, total)
         for kind in kinds {
             await loadGames()
             let locals = try localRecords(of: kind)
@@ -211,18 +349,68 @@ private final class Run {
             keys.formUnion(store.agreed.keys.filter { $0.kind == kind })
             for key in keys.sorted() {
                 if let only, !only.contains(key.gameID) { continue }
+                if listing[key.recordPath] != nil {
+                    done += 1
+                    engine.recordProgress(min(done, total), total)
+                }
                 // Saves and states belong to a game: they sync only where the game is
                 // (or where it was just deleted, to delete them everywhere).
                 if kind != .game && games[key.gameID] == nil && pending[key] == nil { continue }
                 do {
                     try await sync(key, local: locals[key], deletedAt: pending[key])
+                } catch SyncError.notYetHere {
+                    report.arriving.insert(title(of: key))
                 } catch {
                     report.failed.append((title(of: key), error.localizedDescription))
                 }
                 try saveStore()
             }
         }
-        if only == nil { try await purgeExpired() }
+        if only == nil && full { try await purgeExpired() }
+        if !report.sent.isEmpty || store.registeredAs != engine.deviceName { try await registerDevice() }
+        try saveStore()
+        if store.markerOwed || (only == nil && marker == nil) {
+            try await writeMarker()
+        } else if only == nil {
+            // Up to date with the cloud as it was when this began.
+            store.seenMarker = marker?.id
+        }
+        // Set up once everything listed was dealt with: nothing failed, waited or was refused.
+        if only == nil, report.failed.isEmpty, report.waitingForClose.isEmpty, report.noSpace.isEmpty, report.arriving.isEmpty,
+           report.waitingForWiFi.isEmpty || !engine.includeGames {
+            store.setUp = true
+        }
+        try saveStore()
+    }
+
+    func fetchNewer(game sha1: String) async throws {
+        guard let game = await engine.library.games().first(where: { $0.sha1 == sha1 }) else { return }
+        games = [sha1: game]
+        let pending = engine.deletions.all
+        var keys: [RecordKey] = []
+        for kind in [RecordKind.save, .state] {
+            keys += remoteKeys(of: kind).filter { $0.gameID == sha1 && pending[$0] == nil }
+        }
+        guard !keys.isEmpty else { return }
+        let locals = try localRecords(of: .save).merging(try localRecords(of: .state)) { a, _ in a }
+        for key in keys.sorted() {
+            do {
+                // Read again only if its file changed since last time.
+                guard let remote = try await record(at: listing[key.recordPath], for: key),
+                      remote.deletedAt == nil else { continue }
+                let local = locals[key]
+                // Nothing new in the cloud, and it's here: no need to look closer.
+                if local != nil, let agreed = store.agreed[key],
+                   agreed.version == remote.version, agreed.digest == remote.digest { continue }
+                // The cloud moved on (or it's missing here): the usual rules,
+                // which can't send anything when the cloud is ahead.
+                try await sync(key, local: local, deletedAt: nil)
+            } catch SyncError.notYetHere {
+                report.arriving.insert(title(of: key))
+            } catch {
+                report.failed.append((title(of: key), error.localizedDescription))
+            }
+        }
         try saveStore()
     }
 
@@ -368,7 +556,17 @@ private final class Run {
                     if engine.library.isOpen(sha1) {
                         throw SyncError.server("Close the game first.")
                     }
-                    try await fetch(remote, over: locals[key])
+                    // The other device's files may still be arriving: give them a little longer.
+                    var tries = 0
+                    while true {
+                        do {
+                            try await fetch(remote, over: locals[key])
+                            break
+                        } catch SyncError.notYetHere where tries < 3 {
+                            tries += 1
+                            try await Task.sleep(nanoseconds: 2_000_000_000)
+                        }
+                    }
                 }
                 store.conflicts[key] = nil
                 try saveStore()
@@ -458,11 +656,11 @@ private final class Run {
         }
     }
 
-    func remoteKeys(of kind: RecordKind) -> [RecordKey] {
+    func remoteKeys(of kind: RecordKind?) -> [RecordKey] {
         listing.keys.compactMap { path in
             guard path.hasPrefix("Records/"), path.hasSuffix(".json") else { return nil }
             return RecordKey(String(path.dropFirst("Records/".count).dropLast(".json".count)))
-        }.filter { $0.kind == kind }
+        }.filter { kind == nil || $0.kind == kind }
     }
 
     func hash(of url: URL, key: RecordKey, file: String) throws -> String {
@@ -517,7 +715,7 @@ private final class Run {
             let size = Int64((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
             let blob = key.blobPath(file: file, hash: hash)
             files[file] = RecordFile(hash: hash, size: size, blob: blob)
-            guard listing[blob] == nil else { continue }
+            guard try await lookUp(blob) == nil else { continue }
             if isGame && !engine.gameTransfersAllowed {
                 report.waitingForWiFi.insert(local.game.title)
                 return false
@@ -569,6 +767,9 @@ private final class Run {
 
     /// Keeps the last few versions of a record; files only older versions used are deleted.
     func pruneHistory(of key: RecordKey, keeping current: RemoteRecord) async throws {
+        if partial {
+            for file in try await engine.cloud.list(key.historyFolder) { listing[file.name] = file }
+        }
         let prefix = key.historyFolder + "/v"
         let versions = listing.keys.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") }
             .compactMap { path -> (Int, String)? in
@@ -583,7 +784,7 @@ private final class Run {
         for (_, path) in versions.dropFirst(engine.historyLength) {
             if let old = try await historyRecord(at: path) {
                 for blob in Set(old.files.values.map(\.blob)).subtracting(kept) {
-                    if let file = listing[blob] { try await engine.cloud.delete(file) }
+                    if let file = try await lookUp(blob) { try await engine.cloud.delete(file) }
                     listing[blob] = nil
                 }
             }
@@ -646,7 +847,9 @@ private final class Run {
             guard let destination = localURL(key, file: file) else { continue }
             if FileManager.default.fileExists(atPath: destination.path),
                (try? hash(of: destination, key: key, file: file)) == entry.hash { continue }
-            guard let blob = listing[entry.blob] else { throw SyncError.server("a file of its cloud copy is missing") }
+            // The record can get here before its files (iCloud brings them down
+            // separately, Drive can list them late): tried again next sync.
+            guard let blob = try await lookUp(entry.blob) else { throw SyncError.notYetHere }
             let url = scratch.appendingPathComponent(UUID().uuidString)
             try await engine.cloud.get(blob, to: url) { _ in }
             guard try FileHash.sha256(of: url) == entry.hash else {
@@ -671,6 +874,12 @@ private final class Run {
             guard let destination = localURL(key, file: file) else { continue }
             try replaceFile(at: destination, with: url)
             try? FileManager.default.setAttributes([.modificationDate: remote.savedAt], ofItemAtPath: destination.path)
+            // Its hash is known: never left to a cached one from the file it replaced
+            // (same size, and a date that can fall in the same second).
+            if let entry = remote.files[file], let values = try? destination.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) {
+                store.hashes[destination.path] = .init(modified: values.contentModificationDate ?? .distantPast,
+                                                       size: Int64(values.fileSize ?? 0), hash: entry.hash)
+            }
         }
         store.agreed[key] = AgreedVersion(version: remote.version, digest: remote.digest)
         store.conflicts[key] = nil
@@ -683,8 +892,8 @@ private final class Run {
         if here {
             await engine.library.updateGame(sha1: key.identifier, metadata: remote.metadata)
         } else {
-            guard let entry = remote.files["rom"], let blob = listing[entry.blob] else {
-                throw SyncError.server("its game file is missing from the cloud")
+            guard let entry = remote.files["rom"], let blob = try await lookUp(entry.blob) else {
+                throw SyncError.notYetHere
             }
             guard engine.gameTransfersAllowed else {
                 report.waitingForWiFi.insert(title)

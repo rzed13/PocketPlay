@@ -51,6 +51,11 @@ struct CloudGamesView: View {
     @EnvironmentObject private var library: GameLibrary
     @EnvironmentObject private var running: RunningGame
     @State private var loading = true
+    @State private var confirmingDownloadAll = false
+
+    /// In the cloud, not deleted, and not on this device.
+    private var missing: [RemoteRecord] { available.filter { library.game(sha1: $0.key.identifier) == nil } }
+    private var missingSize: Int64 { missing.reduce(0) { $0 + ($1.files["rom"]?.size ?? 0) } }
 
     private var available: [RemoteRecord] { (sync.cloudGames ?? []).filter { $0.deletedAt == nil } }
     private var deleted: [RemoteRecord] {
@@ -66,6 +71,24 @@ struct CloudGamesView: View {
                 HStack { ProgressView(); Text("Reading the list…").foregroundStyle(.secondary) }
             } else if available.isEmpty && deleted.isEmpty {
                 Text("No games in the cloud yet.").foregroundStyle(.secondary)
+            }
+            if !missing.isEmpty {
+                Section {
+                    Button {
+                        confirmingDownloadAll = true
+                    } label: {
+                        HStack {
+                            Text("Download All (\(missing.count))")
+                            Spacer()
+                            if sync.isChangingCloudGames, let progress = sync.setupProgress {
+                                Text("\(progress.done) of \(progress.total)").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(sync.isChangingCloudGames || sync.isSyncing)
+                } footer: {
+                    Text("Every game in the cloud that isn't on this device, \(GameTransferStatus.bytes(missingSize)) in all, with its save and states.")
+                }
             }
             if !available.isEmpty {
                 Section {
@@ -95,11 +118,32 @@ struct CloudGamesView: View {
             GameTransferStatus()
         }
         .navigationTitle("Games in the Cloud")
+        .confirmationDialog("Download \(missing.count) game\(missing.count == 1 ? "" : "s"), \(GameTransferStatus.bytes(missingSize))?",
+                            isPresented: $confirmingDownloadAll, titleVisibility: .visible) {
+            if sync.onMobileData && !sync.useMobileDataForGames {
+                Button("Download on Mobile Data") { downloadAll(mobileData: true) }
+            } else {
+                Button("Download") { downloadAll(mobileData: false) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let free = SyncEngine.deviceFreeSpace().map { GameTransferStatus.bytes($0) } ?? "unknown"
+            Text("Free space on this device: \(free). At least 1 GB is always left free."
+                 + (sync.onMobileData && !sync.useMobileDataForGames ? " You're on mobile data; on Wi-Fi this needs no confirming." : ""))
+        }
         .task {
             await sync.refreshCloudGames(library: library)
             loading = false
         }
         .refreshable { await sync.refreshCloudGames(library: library) }
+    }
+
+    private func downloadAll(mobileData: Bool) {
+        let records = missing
+        Task {
+            await sync.downloadAll(records, useMobileData: mobileData, library: library)
+            await sync.refreshCloudGames(library: library)
+        }
     }
 
     @ViewBuilder

@@ -79,7 +79,20 @@ final class SaveSyncManager: ObservableObject {
     /// The cloud's games, live and deleted, as last read for Games in the Cloud.
     @Published private(set) var cloudGames: [RemoteRecord]?
     @Published private(set) var isChangingCloudGames = false
+    /// Until the first sync here has fetched everything: records done, and to do.
+    @Published private(set) var setupProgress: (done: Int, total: Int)?
+    /// The first sync with this service and account has fetched everything.
+    @Published private(set) var isSetUp = true
     private let network = NetworkWatcher()
+    /// This device, to the cloud's Devices/ folder and change marker.
+    static let deviceIDKey = "sync.deviceID"
+    private static func fullSyncKey(_ service: Service) -> String { "sync.lastFull.\(service.rawValue)" }
+    let deviceID: String = {
+        if let id = UserDefaults.standard.string(forKey: SaveSyncManager.deviceIDKey) { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: SaveSyncManager.deviceIDKey)
+        return id
+    }()
 
     init() {
         let defaults = UserDefaults.standard
@@ -131,6 +144,7 @@ final class SaveSyncManager: ObservableObject {
                                 backupsFolder: library.backupsFolder, deletions: library.deletions,
                                 deviceName: effectiveDeviceName)
         engine.includeGames = syncGames
+        engine.deviceID = deviceID
         engine.gameTransfersAllowed = allowGameTransfers ?? gameTransfersAllowed
         engine.progress = { [weak self] progress in
             DispatchQueue.main.async { self?.gameTransfer = progress }
@@ -235,13 +249,34 @@ final class SaveSyncManager: ObservableObject {
         await running.flushSave()
         library.refreshFilesFolder()
         await bringInOldSavesOnce(library: library)
-        guard let engine = engine(library: library) else {
+        guard var engine = engine(library: library) else {
             lastMessage = "Sync failed: couldn't tell which account is signed in. Try again in a moment."
             lastFailure = lastMessage
             return
         }
+        isSetUp = engine.isSetUp()
+        if !isSetUp {
+            engine.recordProgress = { [weak self] done, total in
+                DispatchQueue.main.async { self?.setupProgress = (done, total) }
+            }
+        }
+        defer { setupProgress = nil }
+        // A full look once a day (it also clears out what expired); otherwise only
+        // when another device changed something or something changed here.
+        let lastFull = UserDefaults.standard.object(forKey: Self.fullSyncKey(service)) as? Date ?? .distantPast
+        let full = Date().timeIntervalSince(lastFull) > 24 * 3600
+        if !full, !(await engine.needsSync()) {
+            lastMessage = "Everything is up to date."
+            lastSync = Date()
+            lastFailure = nil
+            UserDefaults.standard.set(lastSync, forKey: Self.lastSyncKey(service))
+            UserDefaults.standard.removeObject(forKey: Self.lastFailureKey(service))
+            return
+        }
         do {
-            let report = try await engine.run()
+            let report = try await engine.run(full: full)
+            if full { UserDefaults.standard.set(Date(), forKey: Self.fullSyncKey(service)) }
+            isSetUp = engine.isSetUp()
             lastMessage = report.summary
             lastSync = Date()
             lastFailure = nil
@@ -258,24 +293,27 @@ final class SaveSyncManager: ObservableObject {
         if service == .iCloud { iCloud.releaseLargeFiles() }
     }
 
-    /// Before a game starts: brings in its save and states if the cloud has
-    /// newer ones, so a game never starts on an old or blank save that then gets
-    /// sent. With no network at all it starts straight away (sync catches up
-    /// later); with a network but no answer from the cloud, the player is asked.
+    /// Whether a game has to wait for its save before it starts: only when sync
+    /// is on and this device has no save for it at all (or a blank one), so a
+    /// game never starts from nothing over progress made elsewhere. Anything
+    /// else starts at once; background syncs keep saves current, and a save
+    /// changed on two devices becomes the usual choice.
+    func needsSaveFirst(_ game: Game, library: GameLibrary) -> Bool {
+        guard service != .off, problem(with: service) == nil, game.sha1 != nil else { return false }
+        let save = library.saveURL(for: game)
+        let size = (try? save.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        return size == 0 || FileHash.isBlank(save)
+    }
+
+    /// Fetches the save of a game with none here (see `needsSaveFirst`). With no
+    /// network it starts straight away; if the cloud fails or is slow, the
+    /// player is asked.
     func prepare(_ game: Game, library: GameLibrary) async -> StartCheck.Outcome {
-        guard service != .off, problem(with: service) == nil, let sha1 = game.sha1,
-              let engine = engine(library: library) else { return .ready }
+        guard let sha1 = game.sha1, let engine = engine(library: library) else { return .ready }
         if network.isOffline { return .offline }
         isPreparing = true
         defer { isPreparing = false }
-        // A sync already running brings it in anyway.
-        var waited = 0
-        while isSyncing || isResolving {
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            waited += 1
-            if waited > 50 { return .warning("Sync is still running. Play the copy on this iPhone?") }
-        }
-        let outcome = await StartCheck.run(offline: network.isOffline) { try await engine.run(only: [sha1]) }
+        let outcome = await StartCheck.run(offline: network.isOffline) { try await engine.fetchNewer(game: sha1) }
         reloadConflicts()
         library.refreshFilesFolder()
         return outcome
@@ -315,6 +353,30 @@ final class SaveSyncManager: ObservableObject {
             lastMessage = "Couldn't read the games in the cloud: \(error.localizedDescription)"
         }
     }
+
+    /// Fetches every game in the cloud that isn't on this device, whether or not
+    /// Sync Games is on. On mobile data only if the player said so.
+    func downloadAll(_ records: [RemoteRecord], useMobileData: Bool, library: GameLibrary) async {
+        let allowed = useMobileData || gameTransfersAllowed
+        guard var engine = engine(library: library, allowGameTransfers: allowed), !isChangingCloudGames, !isSyncing,
+              !records.isEmpty else { return }
+        isChangingCloudGames = true
+        defer { isChangingCloudGames = false; gameTransfer = nil; setupProgress = nil }
+        engine.includeGames = true
+        engine.recordProgress = { [weak self] done, total in
+            DispatchQueue.main.async { self?.setupProgress = (done, total) }
+        }
+        do {
+            let report = try await engine.run(only: Set(records.map(\.key.identifier)))
+            lastMessage = report.summary
+        } catch {
+            lastMessage = "Couldn't download the games: \(error.localizedDescription)"
+        }
+        library.refreshFilesFolder()
+    }
+
+    /// Whether game files would go over mobile data now.
+    var onMobileData: Bool { network.isExpensiveOrConstrained }
 
     /// Fetches one game now, on mobile data too (the player asked).
     func download(_ record: RemoteRecord, library: GameLibrary) async {
@@ -484,13 +546,13 @@ enum StartCheck {
         switch result {
         case .some(.success(let report)):
             if let failure = report.failed.first {
-                return .warning("Couldn't get the cloud's save: \(failure.1). Play the copy on this iPhone?")
+                return .warning("The cloud's save couldn't be fetched: \(failure.1) Start the game without it?")
             }
             return .ready
         case .some(.failure(let error)):
-            return .warning("Couldn't check the cloud for a newer save (\(error.localizedDescription)). Play the copy on this iPhone?")
+            return .warning("The cloud couldn't be reached (\(error.localizedDescription)). Start the game without it?")
         case .none:
-            return .warning("The cloud didn't answer in time. Play the copy on this iPhone?")
+            return .warning("The cloud didn't answer in time. Start the game without it?")
         }
     }
 }

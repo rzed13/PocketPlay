@@ -151,6 +151,14 @@ struct SyncStore: Codable {
     var records: [RecordKey: CachedRecord] = [:]
     /// Hashes of local files by path, reused while the file's date and size are unchanged.
     var hashes: [String: CachedHash] = [:]
+    /// The cloud's change marker as of this device's last full look.
+    var seenMarker: String?
+    /// The name this device last registered under in Devices/.
+    var registeredAs: String?
+    /// A sync has fetched everything the cloud had since sync was set up here.
+    var setUp = false
+    /// Something was sent and Changes.json hasn't been rewritten for it yet.
+    var markerOwed = false
 
     struct CachedRecord: Codable { var revision: String; var record: RemoteRecord }
     struct CachedHash: Codable { var modified: Date; var size: Int64; var hash: String }
@@ -172,7 +180,7 @@ struct SyncStore: Codable {
     init() {}
 
     // Dictionaries keyed by RecordKey are stored with string keys.
-    private enum CodingKeys: String, CodingKey { case agreed, conflicts, records, hashes }
+    private enum CodingKeys: String, CodingKey { case agreed, conflicts, records, hashes, seenMarker, registeredAs, setUp, markerOwed }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -184,6 +192,10 @@ struct SyncStore: Codable {
         conflicts = try keyed(.conflicts)
         records = try keyed(.records)
         hashes = try c.decodeIfPresent([String: CachedHash].self, forKey: .hashes) ?? [:]
+        seenMarker = try c.decodeIfPresent(String.self, forKey: .seenMarker)
+        registeredAs = try c.decodeIfPresent(String.self, forKey: .registeredAs)
+        setUp = try c.decodeIfPresent(Bool.self, forKey: .setUp) ?? false
+        markerOwed = try c.decodeIfPresent(Bool.self, forKey: .markerOwed) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -195,6 +207,10 @@ struct SyncStore: Codable {
         try c.encode(raw(conflicts), forKey: .conflicts)
         try c.encode(raw(records), forKey: .records)
         try c.encode(hashes, forKey: .hashes)
+        try c.encodeIfPresent(seenMarker, forKey: .seenMarker)
+        try c.encodeIfPresent(registeredAs, forKey: .registeredAs)
+        try c.encode(setUp, forKey: .setUp)
+        try c.encode(markerOwed, forKey: .markerOwed)
     }
 }
 
@@ -257,4 +273,28 @@ enum DeletePolicy {
     /// device (each keeps a copy in Sync Backups, and the cloud keeps the
     /// record for 30 days to restore). False: a delete is for this device only.
     static let deletesEverywhere = true
+}
+
+/// Changes.json in the cloud: rewritten, last, by every sync that sends
+/// anything. A device that finds the one it last saw knows nothing changed.
+struct ChangeMarker: Codable, Equatable {
+    static let path = "Changes.json"
+    /// New for every write, so two devices writing at once never look alike.
+    var id: String
+    var deviceID: String
+    var device: String
+    var time: Date
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(self)
+    }
+
+    static func decode(_ data: Data) throws -> ChangeMarker {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(ChangeMarker.self, from: data)
+    }
 }

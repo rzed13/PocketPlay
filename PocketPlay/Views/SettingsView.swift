@@ -335,6 +335,15 @@ struct SaveSyncView: View {
                             Text("Never")
                         }
                     }
+                    if let progress = sync.setupProgress, !sync.isSetUp {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Setting up sync: \(progress.done) of \(progress.total)")
+                            ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                            Text("Downloading your saves and states. Games can be played meanwhile; a game whose save hasn't arrived yet waits for it.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     if let failure = sync.lastFailure, !sync.isSyncing {
                         Label("Last attempt failed: \(failure)", systemImage: "exclamationmark.triangle")
                             .font(.footnote)
@@ -346,8 +355,13 @@ struct SaveSyncView: View {
                 Picker("Sync Saves With", selection: $sync.service) {
                     ForEach(SaveSyncManager.Service.allCases) { Text($0.title).tag($0) }
                 }
+                // Turned on (or switched): everything in the cloud comes down now.
+                .onChange(of: sync.service) { service in
+                    guard service != .off else { return }
+                    Task { await sync.sync(library: library, running: running) }
+                }
             } footer: {
-                Text("Keeps each game's in-game save, resume point and save states the same on all your devices. Games are matched by their file's contents, not their names. Before a game starts, its newest save is fetched. A save missing here is fetched again, never deleted from the cloud; only deleting a game or a state in the app deletes it everywhere. If a game was played here and elsewhere since the last sync, it's marked Conflicted until you choose. Copies replaced here go to Saves > Sync Backups, and the cloud keeps each save's last 5 versions.")
+                Text("Keeps each game's in-game save, resume point and save states the same on all your devices. Games are matched by their file's contents, not their names. Turned on, everything in the cloud is downloaded straight away; after that, saves sync when the app opens, when you leave a game and when it goes to the background, so games start at once. A save missing here is fetched again, never deleted from the cloud; only deleting a game or a state in the app deletes it everywhere. If a game was played here and elsewhere since the last sync, it's marked Conflicted until you choose. Copies replaced here go to Saves > Sync Backups, and the cloud keeps each save's last 5 versions.")
             }
 
             if sync.service == .googleDrive && GoogleDriveConfig.isConfigured {

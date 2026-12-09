@@ -21,6 +21,9 @@ struct LibraryView: View {
     /// Dropped saves the player put off choosing for until next launch.
     @State private var postponedImports: Set<String> = []
     private var nextImport: SaveImport? { library.pendingSaveImports.first { !postponedImports.contains($0.id) } }
+    /// A game with no save here, waiting for the cloud's before it starts.
+    @State private var waitingForSave: Game?
+    @State private var showSaveWait = false
     /// Shown for a few seconds over a game started with no network.
     @State private var showOfflineNote = false
     /// The cloud couldn't be checked before a game started: why, and the game.
@@ -146,10 +149,10 @@ struct LibraryView: View {
             } message: { failed in
                 Text(failed.message + " It's still marked Conflicted, so you can choose again later.")
             }
-            .alert("Couldn't reach the cloud", isPresented: Binding(get: { prepareWarning != nil },
+            .alert("Couldn't get your save", isPresented: Binding(get: { prepareWarning != nil },
                                                             set: { if !$0 { prepareWarning = nil } }),
                    presenting: prepareWarning) { warning in
-                Button("Play") { playing = warning.game }
+                Button("Play Without It") { playing = warning.game }
                 Button("Cancel", role: .cancel) {}
             } message: { warning in
                 Text(warning.message)
@@ -165,8 +168,20 @@ struct LibraryView: View {
                 Text("\(pending.droppedName) was added in the Files app, and \(pending.title) already has a different save. The one you don't use is kept in Saves > Sync Backups.")
             }
             .overlay {
-                if sync.isResolving || sync.isPreparing {
-                    ProgressView(sync.isPreparing ? "Getting your save…" : "Getting your saves…")
+                if showSaveWait, let game = waitingForSave {
+                    VStack(spacing: 14) {
+                        ProgressView("Getting your save…")
+                        Button("Play Without It") {
+                            waitingForSave = nil
+                            showSaveWait = false
+                            playing = game
+                        }
+                        .font(.footnote)
+                    }
+                    .padding(20)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                } else if sync.isResolving {
+                    ProgressView("Getting your saves…")
                         .padding(20)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
@@ -233,12 +248,23 @@ struct LibraryView: View {
             choosingCopy = game
             return
         }
-        guard sync.service != .off, running.current?.game.id != game.id else {
+        // Games start at once. Only one with no save here waits for the cloud's.
+        guard running.current?.game.id != game.id, sync.needsSaveFirst(game, library: library) else {
             playing = game
             return
         }
+        waitingForSave = game
+        Task {
+            // "Getting your save…" only if it takes a moment.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if waitingForSave?.id == game.id { showSaveWait = true }
+        }
         Task {
             let outcome = await sync.prepare(game, library: library)
+            // The player chose to play without it meanwhile.
+            guard waitingForSave?.id == game.id else { return }
+            waitingForSave = nil
+            showSaveWait = false
             if sync.conflict(for: game, in: library) != nil {
                 choosingCopy = game
             } else if case .warning(let message) = outcome {

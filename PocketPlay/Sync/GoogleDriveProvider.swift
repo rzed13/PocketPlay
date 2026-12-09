@@ -153,6 +153,15 @@ final class GoogleDriveProvider: NSObject {
         return saves
     }
 
+    /// The files directly in one folder, without walking its subfolders.
+    func listFolder(_ path: String) async throws -> [RemoteSave] {
+        guard let id = try await folder(at: path, create: false) else { return [] }
+        return try await children(of: id).compactMap { file in
+            guard file["mimeType"] as? String != Self.folderType, let name = file["name"] as? String else { return nil }
+            return Self.remoteSave(from: file, path: path + "/" + name)
+        }
+    }
+
     private func children(of folder: String) async throws -> [[String: Any]] {
         let query = "'\(folder)' in parents and trashed=false"
         var files: [[String: Any]] = []

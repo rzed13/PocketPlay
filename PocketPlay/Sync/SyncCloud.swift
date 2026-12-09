@@ -30,6 +30,8 @@ protocol SyncCloud: AnyObject {
     /// Every file under the folder, including ones the service hasn't brought
     /// onto this device yet (their revision is `RemoteSave.pendingRevision`).
     func listAll() async throws -> [RemoteSave]
+    /// The files directly in one folder (e.g. "Records"): one listing, not a walk.
+    func list(_ folder: String) async throws -> [RemoteSave]
     /// The file at `path` now, or nil: one lookup, not a listing.
     func remoteFile(at path: String) async throws -> RemoteSave?
     /// Copies `local` to `path`; `progress` gets the bytes sent so far.
@@ -45,12 +47,16 @@ enum SyncError: LocalizedError {
     case unavailable(String)
     case notSignedIn
     case server(String)
+    /// A file another device sent hasn't reached this one yet (iCloud still
+    /// bringing it down, or Drive not listing it yet). Tried again next sync.
+    case notYetHere
 
     var errorDescription: String? {
         switch self {
         case .unavailable(let message): return message
         case .notSignedIn: return "Sign in to Google Drive first."
         case .server(let message): return message
+        case .notYetHere: return "It hasn't finished arriving from the other device yet. Try again in a minute."
         }
     }
 }
@@ -59,6 +65,7 @@ enum SyncError: LocalizedError {
 
 extension GoogleDriveProvider: SyncCloud {
     func listAll() async throws -> [RemoteSave] { try await listSaves() }
+    func list(_ folder: String) async throws -> [RemoteSave] { try await listFolder(folder) }
 
     func put(_ local: URL, as path: String, replacing existing: RemoteSave?,
              progress: @escaping (Int64) -> Void) async throws -> RemoteSave {
@@ -75,6 +82,7 @@ extension GoogleDriveProvider: SyncCloud {
 extension ICloudDriveProvider: SyncCloud {
     /// Walks the folder, listing iCloud's ".name.icloud" stand-ins under their real names.
     func listAll() async throws -> [RemoteSave] { try listEverything() }
+    func list(_ folder: String) async throws -> [RemoteSave] { try listEverything(in: folder) }
 
     func put(_ local: URL, as path: String, replacing existing: RemoteSave?,
              progress: @escaping (Int64) -> Void) async throws -> RemoteSave {
