@@ -51,51 +51,64 @@ struct DuoLid {
 
 // MARK: The closed case
 
-/// Where the closed case's parts go on the cover screen: the lid, as large as fits in the
-/// console's own proportions, the hinge across its top edge, the lid's raised panel and the
-/// power and charge lights at the hinge's right end.
+/// The closed case, filling the cover screen edge to edge: always sideways to the phone's
+/// hinge, its own hinge bar along the screen edge by the phone's hinge, its raised panel
+/// below that and the power and charge lights at the hinge bar's right end. Worked out in
+/// a frame turned so the hinge is on top (`canvas`); `edge` says where that top is on screen.
 struct ClosedLidLayout {
-    static let aspect: CGFloat = 1.37
+    enum Edge: Equatable { case top, bottom, left, right }
 
+    /// The cover screen edge by the phone's hinge. The cover screen is upright with its
+    /// camera hole top-right and the hinge down its right-hand edge (see `FoldOrientation`);
+    /// sideways, iOS reports the hole's side as an inset: on the left with the hinge on top,
+    /// on the right with it underneath.
+    static func hingeEdge(size: CGSize, insets: UIEdgeInsets) -> Edge {
+        if size.height > size.width { return insets.left > insets.right ? .left : .right }
+        return insets.right > insets.left ? .bottom : .top
+    }
+
+    let edge: Edge
+    /// The screen in the hinge-on-top frame: wider than tall whenever the phone is shut.
+    let canvas: CGSize
     let lid: CGRect
     let hinge: CGRect
     let panel: CGRect
     let powerLight: CGRect
     let chargeLight: CGRect
-    var corner: CGFloat { lid.width * 0.07 }
+    let corner: CGFloat
 
     init(size: CGSize, insets: UIEdgeInsets) {
-        // The cover screen's side inset is only its camera, a small hole in one corner:
-        // the case may use that side, kept clear of the hole itself.
-        let margin: CGFloat = 14
-        let area = CGRect(origin: .zero, size: size)
-            .inset(by: UIEdgeInsets(top: max(insets.top, margin), left: margin, bottom: max(insets.bottom, margin), right: margin))
-        var width = min(area.width, area.height * Self.aspect)
-        var box = CGRect(x: area.midX - width / 2, y: area.midY - width / Self.aspect / 2, width: width, height: width / Self.aspect)
-        if let camera = SkinLayout.coverCamera(size: size, insets: insets), box.intersects(camera) {
-            // Slide away from the hole as far as there's room, then shrink if it still overlaps.
-            let away: CGFloat = camera.midX < size.width / 2 ? 1 : -1
-            let slack = (area.width - width) / 2
-            let need = away > 0 ? camera.maxX - box.minX : box.maxX - camera.minX
-            box.origin.x += away * min(slack, need)
-            if box.intersects(camera) {
-                let over = away > 0 ? camera.maxX - box.minX : box.maxX - camera.minX
-                width -= over
-                box = CGRect(x: away > 0 ? camera.maxX : camera.minX - width, y: area.midY - width / Self.aspect / 2,
-                             width: width, height: width / Self.aspect)
-            }
-        }
-        let height = width / Self.aspect
-        lid = box.integral
+        edge = Self.hingeEdge(size: size, insets: insets)
+        canvas = edge == .top || edge == .bottom ? size : CGSize(width: size.height, height: size.width)
+        let width = canvas.width, height = canvas.height
+        lid = CGRect(origin: .zero, size: canvas)
+        corner = SkinLayout.displayCornerRadius(size: size, insets: insets).clamped(to: 12...min(width, height) / 4)
         let hingeHeight = (height * 0.12).rounded()
-        hinge = CGRect(x: lid.minX + width * 0.035, y: lid.minY, width: width * 0.93, height: hingeHeight)
-        panel = CGRect(x: lid.minX + width * 0.06, y: hinge.maxY + height * 0.06,
-                       width: width * 0.88, height: lid.maxY - hinge.maxY - height * 0.12)
-        let dot = max(5, (hingeHeight * 0.18).rounded())
+        hinge = CGRect(x: corner, y: 0, width: width - corner * 2, height: hingeHeight)
+        panel = CGRect(x: width * 0.07, y: hinge.maxY + height * 0.07,
+                       width: width * 0.86, height: height - hinge.maxY - height * 0.14)
+        let dot = max(6, (hingeHeight * 0.18).rounded())
         let y = hinge.midY - dot / 2
         chargeLight = CGRect(x: hinge.maxX - hingeHeight * 0.9 - dot, y: y, width: dot, height: dot)
         powerLight = CGRect(x: chargeLight.minX - dot * 2.6, y: y, width: dot, height: dot)
     }
+
+    /// Turns the hinge-on-top frame onto a screen `size` across.
+    func transform(for size: CGSize) -> CGAffineTransform {
+        switch edge {
+        case .top: return .identity
+        case .bottom: return CGAffineTransform(translationX: size.width, y: size.height).rotated(by: .pi)
+        case .right: return CGAffineTransform(translationX: size.width, y: 0).rotated(by: .pi / 2)
+        case .left: return CGAffineTransform(translationX: 0, y: size.height).rotated(by: -.pi / 2)
+        }
+    }
+
+    /// A part's place on screen.
+    func onScreen(_ rect: CGRect, size: CGSize) -> CGRect { rect.applying(transform(for: size)) }
+}
+
+private extension CGFloat {
+    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat { Swift.min(Swift.max(self, range.lowerBound), range.upperBound) }
 }
 
 /// The closed console, drawn in the skin's colour: no words, no marks. Touches do nothing.
@@ -123,12 +136,10 @@ final class ClosedLidView: UIView {
         let top = style.bodyTop, bottom = style.bodyBottom
         let light = SkinStyle.luma(top) > 0.55
         let lid = UIBezierPath(roundedRect: l.lid, cornerRadius: l.corner)
+        // Drawn hinge-on-top, then turned to the phone's hinge.
+        ctx.concatenate(l.transform(for: bounds.size))
 
-        // The case, with a soft shadow under it.
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 6), blur: 18, color: UIColor.black.withAlphaComponent(0.6).cgColor)
         bottom.setFill(); lid.fill()
-        ctx.restoreGState()
         ctx.saveGState()
         lid.addClip()
         linear(ctx, [SkinView.mix(top, .white, 0.08), top, bottom], from: l.lid.minY, to: l.lid.maxY)
@@ -185,7 +196,7 @@ final class ClosedLidView: UIView {
         lid.lineWidth = 1.5
         UIColor.black.withAlphaComponent(0.35).setStroke()
         lid.stroke()
-        let rim = UIBezierPath(roundedRect: l.lid.insetBy(dx: 1.5, dy: 1.5), cornerRadius: l.corner - 1.5)
+        let rim = UIBezierPath(roundedRect: l.lid.insetBy(dx: 1.5, dy: 1.5), cornerRadius: max(l.corner - 1.5, 0))
         rim.lineWidth = 1
         UIColor.white.withAlphaComponent(light ? 0.5 : 0.22).setStroke()
         rim.stroke()

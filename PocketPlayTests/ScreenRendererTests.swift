@@ -184,32 +184,27 @@ final class ScreenRendererTests: XCTestCase {
         XCTAssertTrue(GameScreenEffect.choices(for: .nds).contains(.crt))
     }
 
-    func testScreenSizePositionAndIntegerScaling() {
+    func testPictureAlwaysFillsAndPositionPlacesIt() {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 600)
         let gb = CGSize(width: 160, height: 144)
-        // Default: fills the width (snapped only when small pixels make it worthwhile).
         var fit = ScreenFit()
-        let full = fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false)
-        XCTAssertEqual(full.width, 400, accuracy: 0.5)
-        XCTAssertEqual(full.midY, 300, accuracy: 1)
-        fit.size = 0.5
-        XCTAssertEqual(fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false).width, 200, accuracy: 0.5)
+        let full = fit.frame(for: gb, in: bounds)
+        XCTAssertEqual(full.width, 400, accuracy: 0.01, "as wide as the room: never shrunk or snapped")
+        XCTAssertEqual(full.midY, 300, accuracy: 0.01)
         fit.position = .top
-        XCTAssertEqual(fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false).minY, 0)
+        XCTAssertEqual(fit.frame(for: gb, in: bounds).minY, 0)
         fit.position = .bottom
-        XCTAssertEqual(fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false).maxY, 600, accuracy: 1)
-        // Integer: 400 points x 3 = 1200 device pixels; 160 x 7 = 1120 fits, so each game pixel is 7.
-        fit = ScreenFit(integer: true)
-        let whole = fit.frame(for: gb, in: bounds, displayScale: 3, snapSmall: false)
-        XCTAssertEqual(whole.width * 3, 1120, accuracy: 0.5)
-        XCTAssertEqual(whole.midX, 200, accuracy: 1)
-        // Too small for even one device pixel each: it fits instead.
-        XCTAssertEqual(fit.frame(for: CGSize(width: 2000, height: 100), in: bounds, displayScale: 1, snapSmall: false).width, 400, accuracy: 0.5)
+        XCTAssertEqual(fit.frame(for: gb, in: bounds).maxY, 600, accuracy: 0.01)
+        // Landscape room: the picture takes the full height.
+        let wide = CGRect(x: 62, y: 0, width: 750, height: 402)
+        XCTAssertEqual(ScreenFit().frame(for: gb, in: wide).height, 402, accuracy: 0.01)
 
+        // 0.7.0's Screen Size and Integer Scaling are ignored if still saved.
         let defaults = UserDefaults(suiteName: "fit-\(UUID().uuidString)")!
+        defaults.set(0.5, forKey: "display.screenSize")
+        defaults.set(true, forKey: "display.integerScaling")
         XCTAssertEqual(ScreenFit.current(defaults), ScreenFit())
-        defaults.set(0.1, forKey: ScreenFit.sizeKey)
-        XCTAssertEqual(ScreenFit.current(defaults).size, 0.5, "never smaller than half")
+        XCTAssertEqual(ScreenFit.current(defaults).frame(for: gb, in: bounds).width, 400, accuracy: 0.01)
     }
 
     /// Every console's settings read on their own, and the defaults leave each picture as it was.

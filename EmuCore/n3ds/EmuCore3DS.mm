@@ -34,6 +34,9 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/file_sys/archive_extsavedata.h"
+#include "core/file_sys/archive_source_sd_savedata.h"
+#include "core/file_sys/directory_backend.h"
+#include "core/file_sys/file_backend.h"
 #include "core/frontend/applets/default_applets.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -218,7 +221,9 @@ void collect(const std::string &root, const std::string &relative, std::vector<s
     for (NSString *item in walk) {
         BOOL isDir = NO;
         [NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:item] isDirectory:&isDir];
-        if (!isDir) out.push_back(relative + item.UTF8String);
+        // A folder is kept as its name with a closing "/" (and no bytes): a game can make an
+        // empty folder and expect to find it again.
+        out.push_back(relative + item.UTF8String + (isDir ? "/" : ""));
     }
 }
 
@@ -235,8 +240,11 @@ bool packSave(const std::vector<std::string> &folders, const std::string &path) 
         if (!out) return false;
         out.write(kSaveMagic, sizeof kSaveMagic);
         for (const auto &file : files) {
-            std::ifstream in(root + file, std::ios::binary);
-            std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::vector<char> bytes;
+            if (file.back() != '/') {
+                std::ifstream in(root + file, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
             const uint32_t nameLength = uint32_t(file.size());
             const uint64_t size = bytes.size();
             out.write(reinterpret_cast<const char *>(&nameLength), 4);
@@ -275,12 +283,129 @@ bool unpackSave(const std::vector<std::string> &folders, const std::string &path
         std::vector<char> bytes(size);
         if (!in.read(bytes.data(), std::streamsize(size))) return false;
         const std::string target = root + name;
+        if (name.back() == '/') {
+            if (!FileUtil::CreateFullPath(target)) return false;
+            continue;
+        }
         FileUtil::CreateFullPath(target);
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         out.write(bytes.data(), std::streamsize(size));
         if (!out.good()) return false;
     }
     return true;
+}
+
+bool setUpOnce();
+
+/// Runs a game's save through the steps a game takes (format, create, write, flush, close,
+/// folders), then through PocketPlay's packing into one file and back, against the real
+/// folder layout under `user_dir`. Writes a line per step to `report`; true if all pass.
+bool selfTestSaves(const std::string &userDir, std::string &report) {
+    bool ok = true;
+    auto step = [&](const std::string &name, bool passed, const std::string &detail = "") {
+        report += (passed ? "ok   " : "FAIL ") + name + (detail.empty() ? "" : " (" + detail + ")") + "\n";
+        ok &= passed;
+    };
+    auto hex = [](u32 v) { char b[16]; snprintf(b, sizeof b, "0x%08x", v); return std::string(b); };
+    std::string dir = userDir;
+    if (dir.back() != '/') dir += '/';
+    step("user folder", FileUtil::CreateFullPath(dir) && FileUtil::IsDirectory(dir), dir);
+    FileUtil::SetUserPath(dir);
+    setUpOnce();
+    const std::string sdmc = FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir);
+    const u64 programId = 0x0004000000054000ull;
+    using Service::FS::ArchiveIdCode;
+    FileSys::ArchiveSource_SDSaveData source(sdmc);
+    const std::string mount = FileSys::ArchiveSource_SDSaveData::GetSaveDataPathFor(sdmc, programId);
+    FileUtil::DeleteDirRecursively(sdRoot());
+
+    // A state made before the app's folder moved names the old folder; loading it has to
+    // land in the current one (or the game saves into a folder that's gone, and hangs).
+    {
+        const std::string user = FileUtil::GetUserPath(FileUtil::UserPath::UserDir);
+        const auto at = user.find("/Containers/Data/Application/");
+        if (at == std::string::npos) {
+            step("app folder in the path", false, user);
+        } else {
+            const auto idEnd = user.find('/', at + 29);
+            const std::string old = user.substr(0, at + 29) + "00000000-0000-0000-0000-000000000000" + user.substr(idEnd);
+            const std::string saved = old + "sdmc/Nintendo 3DS/x/y/title/00040000/00054000/data/00000001/";
+            const std::string loaded = FileUtil::SerializePath(saved, false);
+            step("a state's old folder moves to the current one", loaded == user + "sdmc/Nintendo 3DS/x/y/title/00040000/00054000/data/00000001/", loaded);
+            const std::string here = FileUtil::SerializePath(FileUtil::SerializePath(mount, true), false);
+            step("a state's path round trip", here == mount, here);
+        }
+    }
+
+    auto fresh = source.Open(ArchiveIdCode::SaveData, FileSys::Path(""), programId);
+    step("a new save isn't formatted yet", fresh.Failed(), fresh.Failed() ? hex(fresh.Code().raw) : "opened");
+    FileSys::ArchiveFormatInfo info{};
+    info.total_size = 0x100000; info.number_directories = 10; info.number_files = 10; info.duplicate_data = 0;
+    auto formatted = source.Format(programId, info, ArchiveIdCode::SaveData, FileSys::Path(""), 0, 0);
+    step("format", formatted.IsSuccess(), hex(formatted.raw));
+    step("save folder made", FileUtil::IsDirectory(mount), mount);
+    auto formatInfo = source.GetFormatInfo(programId, ArchiveIdCode::SaveData, FileSys::Path(""));
+    step("format info", formatInfo.Succeeded() && formatInfo->total_size == info.total_size);
+
+    std::vector<u8> bytes(0x2000);
+    for (size_t i = 0; i < bytes.size(); i++) bytes[i] = u8(i * 7 + 3);
+    {
+        auto archive = source.Open(ArchiveIdCode::SaveData, FileSys::Path(""), programId);
+        step("open", archive.Succeeded(), archive.Succeeded() ? "" : hex(archive.Code().raw));
+        if (!archive.Succeeded()) return false;
+        auto &a = *archive.Unwrap();
+        step("create file", a.CreateFile("/GameData.bin", bytes.size()).IsSuccess());
+        FileSys::Mode mode; mode.read_flag.Assign(1); mode.write_flag.Assign(1);
+        auto file = a.OpenFile("/GameData.bin", mode);
+        step("open file", file.Succeeded());
+        if (file.Succeeded()) {
+            auto &f = *file.Unwrap();
+            auto written = f.Write(0, bytes.size(), true, true, bytes.data());
+            step("write + flush", written.Succeeded() && *written == bytes.size());
+            f.Flush();
+            std::vector<u8> back(bytes.size());
+            auto read = f.Read(0, back.size(), back.data());
+            step("read back", read.Succeeded() && back == bytes);
+            step("close", f.Close());
+        }
+        step("create folder", a.CreateDirectory("/backup").IsSuccess());
+        step("create file in folder", a.CreateFile("/backup/GameData.bin", 16).IsSuccess());
+        step("create empty folder", a.CreateDirectory("/empty").IsSuccess());
+        auto openDir = a.OpenDirectory("/backup");
+        step("open folder", openDir.Succeeded());
+        auto notDir = a.OpenDirectory("/GameData.bin");
+        step("a file opened as a folder is refused", notDir.Failed(), notDir.Failed() ? hex(notDir.Code().raw) : "opened");
+        step("rename", a.RenameFile("/backup/GameData.bin", "/backup/Old.bin").IsSuccess());
+        step("delete", a.DeleteFile("/backup/Old.bin").IsSuccess());
+    }
+
+    // PocketPlay's one-file save, and back, as when the game is closed and opened again.
+    std::vector<std::string> folders;
+    char folder[64];
+    snprintf(folder, sizeof folder, "title/%08x/%08x/data/", u32(programId >> 32), u32(programId));
+    folders.push_back(folder);
+    const std::string packed = dir + "selftest.sav";
+    std::remove(packed.c_str());
+    step("pack", packSave(folders, packed));
+    step("unpack", unpackSave(folders, packed));
+    std::remove(packed.c_str());
+    {
+        auto archive = source.Open(ArchiveIdCode::SaveData, FileSys::Path(""), programId);
+        step("open after unpacking", archive.Succeeded(), archive.Succeeded() ? "" : hex(archive.Code().raw));
+        if (archive.Succeeded()) {
+            auto &a = *archive.Unwrap();
+            FileSys::Mode mode; mode.read_flag.Assign(1);
+            auto file = a.OpenFile("/GameData.bin", mode);
+            std::vector<u8> back(bytes.size());
+            step("save intact after unpacking", file.Succeeded() && (*file)->Read(0, back.size(), back.data()).Succeeded() && back == bytes);
+            step("folder kept", a.OpenDirectory("/backup").Succeeded());
+            step("empty folder kept", a.OpenDirectory("/empty").Succeeded());
+        }
+        auto formatInfo = source.GetFormatInfo(programId, ArchiveIdCode::SaveData, FileSys::Path(""));
+        step("format info kept", formatInfo.Succeeded());
+    }
+    FileUtil::DeleteDirRecursively(sdRoot());
+    return ok;
 }
 
 void setError(char *error, size_t length, const std::string &message) {
@@ -311,8 +436,16 @@ bool setUpOnce() {
     static bool done = false;
     if (done) return true;
     done = true;
+    // PP_3DS_LOG (a log filter such as "*:Info Service.FS:Trace"), for finding a fault on
+    // a phone: every line is written out at once and also to the console.
+    const char *logFilter = getenv("PP_3DS_LOG");
+    if (logFilter) {
+        Settings::values.log_filter = std::string(logFilter);
+        Settings::values.instant_debug_log = true;
+    }
     Common::Log::Initialize();
     Common::Log::Start();
+    if (logFilter) Common::Log::SetColorConsoleBackendEnabled(true);
     for (const auto &module : Service::service_module_map)
         Settings::values.lle_modules.emplace(module.name, false);
     Input::RegisterFactory<Input::ButtonDevice>("pocketplay", std::make_shared<ButtonFactory>());
@@ -622,4 +755,12 @@ bool n3ds_load_state(N3DSCore *core, const char *path) {
     } catch (...) {
         return false;
     }
+}
+
+bool n3ds_self_test_saves(const char *user_dir, char *report, size_t report_len) {
+    if (!user_dir || active) return false;
+    std::string text;
+    const bool ok = selfTestSaves(user_dir, text);
+    if (report && report_len) snprintf(report, report_len, "%s", text.c_str());
+    return ok;
 }

@@ -574,7 +574,11 @@ struct SkinLayout {
             // Screen and its bezel take about half the display.
             let margin: CGFloat = 8, side: CGFloat = 10, bottomStrip: CGFloat = 10
             let topStrip: CGFloat = 18
-            let blockMax = h * (hasTouchScreen ? 0.6 : 0.5) - top
+            // The Game Boy and Game Boy Color on the folded foldable: their near-square
+            // picture gets more of the display, the controls below still fit.
+            let gbOnCover = !hasShoulders && !hasFaceDiamond && !hasTouchScreen
+                && SkinLayout.coverCamera(size: size, insets: insets) != nil
+            let blockMax = h * (hasTouchScreen ? 0.6 : gbOnCover ? 0.57 : 0.5) - top
             var screenWidth = w - 2 * margin - 2 * side
             var screenHeight = screenWidth / aspect
             if screenHeight + topStrip + bottomStrip > blockMax {
@@ -632,8 +636,11 @@ struct SkinLayout {
     private mutating func dropShouldersToControls(top: CGFloat) {
         guard hasShoulders, roundStartSelect else { return }
         let gap = Self.shoulderGap
-        l.origin.y = max(top, dpad.minY - gap - l.height)
-        r.origin.y = max(top, min(a.minY, b.minY) - gap - r.height)
+        // Down to just above the higher of the d-pad and A/B, level with each other, the
+        // same size and mirror images across the display.
+        let y = max(top, min(dpad.minY - gap - l.height, min(a.minY, b.minY) - gap - r.height))
+        l.origin.y = y
+        r = CGRect(x: bounds.width - l.maxX, y: y, width: l.width, height: l.height)
     }
 
     private mutating func layoutPortraitControls(in area: CGRect, platform: GamePlatform) {
@@ -698,9 +705,14 @@ struct SkinLayout {
         // Controls around the edges first; the screen is then fitted between them.
         // The open foldable keeps them a size smaller, so the game gets the room.
         let trim: CGFloat = Self.isOpenFoldable(size: size) ? Self.openLandscapeTrim : 1
-        let dpadSide = (min(h * 0.36, 180) * trim).rounded()
-        let button = (min(h * 0.17, 80) * trim).rounded()
-        let shoulderWidth: CGFloat = (130 * trim).rounded()
+        // On a phone the Game Boy family's Select and Start go beside the screen (over the
+        // d-pad and A/B) so the screen gets the display's height; the GBA's wide screen also
+        // takes a little from its controls.
+        let phoneSides = !roomy && Self.isRegularPhone(size: size) && !hasFaceDiamond
+        let gbaPhone = phoneSides && hasShoulders
+        let dpadSide = (min(h * (gbaPhone ? 0.32 : 0.36), 180) * trim).rounded()
+        let button = (min(h * (gbaPhone ? 0.15 : 0.17), 80) * trim).rounded()
+        let shoulderWidth: CGFloat = ((gbaPhone ? 110 : 130) * trim).rounded()
         let gap: CGFloat = 10
 
         displaySize = size
@@ -710,7 +722,9 @@ struct SkinLayout {
         // display's rounded corners. On a roomy one they go down by the d-pad and A/B (below).
         // GBA on a phone: down by the d-pad and A/B too, beside the screen (placed below).
         let phoneLowShoulders = hasShoulders && roundStartSelect && !roomy && Self.isRegularPhone(size: size)
-        let topShoulders = hasShoulders && !roomy && !phoneLowShoulders
+        // The pad on a phone: Menu and Home up in the corner, L and R just below them.
+        let padPhoneShoulders = hasShoulders && hasFaceDiamond && !roomy && Self.isRegularPhone(size: size)
+        let topShoulders = hasShoulders && !roomy && !phoneLowShoulders && !padPhoneShoulders
         if topShoulders {
             let y = max(controlTop, corner)
             l = CGRect(x: left, y: y, width: shoulderWidth, height: shoulderHeight)
@@ -727,6 +741,11 @@ struct SkinLayout {
         // Home under it, with its own label.
         home = Self.pill(center: CGPoint(x: menu.midX, y: menuLabel.maxY + 8 + menuHeight / 2), width: 52, height: menuHeight)
         homeLabel = CGRect(x: home.midX - 30, y: home.maxY + 3, width: 60, height: 14)
+        if padPhoneShoulders {
+            let y = homeLabel.maxY + gap
+            l = CGRect(x: left, y: y, width: shoulderWidth, height: shoulderHeight)
+            r = CGRect(x: w - right - shoulderWidth, y: y, width: shoulderWidth, height: shoulderHeight)
+        }
 
         // Bottom-left: d-pad. Bottom-right: A and B.
         dpad = Self.square(center: CGPoint(x: left + 14 + dpadSide / 2, y: bottom - 16 - dpadSide / 2), side: dpadSide)
@@ -772,13 +791,21 @@ struct SkinLayout {
         let keyHeight: CGFloat = roundStartSelect ? 24 : 20
         let wordmarkWidth: CGFloat = 118
         struct Placement { var screen, bezel, wordmark, select, start: CGRect }
+        // Beside the screen: Select over the d-pad and Start over A and B, level, their
+        // names under them, clear of whatever sits under them.
+        let sideKeyY = min(hasShoulders ? l.minY : dpad.minY, hasShoulders ? r.minY : min(a.minY, b.minY))
+            - gap - 17 - keyHeight / 2
         func place(width screenWidth: CGFloat) -> Placement {
             let screenHeight = screenWidth / aspect
             let screen = CGRect(x: (w - screenWidth) / 2, y: top + border, width: screenWidth, height: screenHeight)
             let bezel = screen.insetBy(dx: -border, dy: -border)
             var wordmark = CGRect.zero
             let rowY: CGFloat, offset: CGFloat
-            if roomy {
+            if phoneSides {
+                let select = Self.pill(center: CGPoint(x: dpad.midX, y: sideKeyY), width: keyWidth, height: keyHeight)
+                let start = Self.pill(center: CGPoint(x: (a.midX + b.midX) / 2, y: sideKeyY), width: keyWidth, height: keyHeight)
+                return Placement(screen: screen, bezel: bezel, wordmark: .zero, select: select, start: start)
+            } else if roomy {
                 // PocketPlay, then Select and Start side by side below it.
                 wordmark = CGRect(x: w / 2 - wordmarkWidth / 2, y: bezel.maxY + 8, width: wordmarkWidth, height: 20)
                 rowY = wordmark.maxY + 10 + keyHeight / 2
@@ -802,6 +829,12 @@ struct SkinLayout {
                          hasFaceDiamond ? .zero : ledLens, hasFaceDiamond ? .zero : speakerRect]
             .filter { !$0.isEmpty }.map { $0.insetBy(dx: -gap, dy: -gap) }
         func fits(_ p: Placement) -> Bool {
+            if phoneSides {
+                let keys = [p.select, p.start].map { $0.union(CGRect(x: $0.minX, y: $0.maxY, width: 1, height: 17)).insetBy(dx: -8, dy: 0) }
+                return p.bezel.minX >= left && p.bezel.maxX <= w - right && p.bezel.minY >= 2 && p.bezel.maxY <= h - 2
+                    && !keys.contains { $0.intersects(p.bezel) }
+                    && !obstacles.contains { $0.intersects(p.bezel) }
+            }
             // Start/Select labels hang 17 pt below their keys.
             let parts = [p.bezel, p.wordmark, p.select.union(p.start).insetBy(dx: -24, dy: 0)
                             .union(CGRect(x: p.select.minX, y: p.select.maxY, width: 1, height: 17))]
@@ -820,11 +853,15 @@ struct SkinLayout {
                                            hasShoulders ? shoulderWidth : 52) + gap
         let column = max(leftColumn, rightColumn)
         let below: CGFloat = roomy ? 8 + 20 + 10 + keyHeight : 6 + 24
-        let maxHeight = bottom - top - 2 * border - below
+        let maxHeight = phoneSides ? h - 4 - 2 * border : bottom - top - 2 * border - below
         var width = min(w - 2 * column - 2 * border, maxHeight * aspect)
         while width + 1 <= maxHeight * aspect, fits(place(width: width + 1)) { width += 1 }
         var placement = place(width: width)
-        if !roomy {
+        if phoneSides {
+            // The screen in the middle of the display, top to bottom.
+            let shift = (h - placement.bezel.height) / 2 - placement.bezel.minY
+            placement.screen.origin.y += shift; placement.bezel.origin.y += shift
+        } else if !roomy {
             // Centre the screen and the row under it as one block, as before.
             let block = placement.select.maxY - placement.bezel.minY
             let shift = max((bottom - top - block) / 2, 0)
@@ -893,7 +930,10 @@ struct SkinLayout {
         dpad = inside(Self.square(center: CGPoint(x: left + edge + dpadSide / 2, y: bottom - lift - dpadSide / 2), side: dpadSide))
         let aCenter = CGPoint(x: right - edge - button / 2, y: bottom - lift - button)
         a = inside(Self.square(center: aCenter, side: button))
-        b = Self.square(center: CGPoint(x: a.midX - button * 1.2, y: a.midY + button * 0.5), side: button)
+        // The Game Boy and Game Boy Color: Select and Start go over the d-pad and A/B, and B
+        // tucks in under A, so the screen gets the middle of the display down to its bottom.
+        let sideKeys = !hasShoulders && !hasFaceDiamond
+        b = Self.square(center: CGPoint(x: a.midX - button * (sideKeys ? 0.95 : 1.2), y: a.midY + button * 0.5), side: button)
         // The d-pad's centre level with the middle of A and B.
         var levelKeys = [a, b]
         Self.levelDpad(&dpad, with: &levelKeys, maxBottom: bottom - 4)
@@ -907,7 +947,7 @@ struct SkinLayout {
 
         // The screen, in a black frame, centred above them.
         let border: CGFloat = 10
-        let maxHeight = bottom - band - top - 2 * border
+        let maxHeight = sideKeys ? h - 4 - top - 2 * border : bottom - band - top - 2 * border
         var screenHeight = maxHeight, screenWidth = screenHeight * aspect
         let maxWidth = right - left - 2 * border
         if screenWidth > maxWidth {
@@ -937,13 +977,20 @@ struct SkinLayout {
             let width = height * aspect
             return CGRect(x: (w - width) / 2, y: top + border, width: width, height: height).insetBy(dx: -border, dy: -border)
         }
+        // Select and Start over the d-pad and A/B (Game Boy family), names under them.
+        let pillWidth: CGFloat = 56, pillHeight: CGFloat = 20
+        let sideY = min(dpad.minY, a.minY) - 10 - 17 - pillHeight / 2
+        let sideSelect = Self.pill(center: CGPoint(x: dpad.midX, y: sideY), width: pillWidth, height: pillHeight)
+        let sideStart = Self.pill(center: CGPoint(x: (a.midX + b.midX) / 2, y: sideY), width: pillWidth, height: pillHeight)
+        let sideKeyAreas = sideKeys ? [sideSelect, sideStart].map { $0.union(CGRect(x: $0.minX, y: $0.maxY, width: 1, height: 17)).insetBy(dx: -8, dy: -4) } : []
         func fits(_ height: CGFloat) -> Bool {
             let candidate = frame(height: height)
             // Clear of the camera.
             return height * aspect <= maxWidth
                 && candidate.minX >= left && candidate.maxX <= right
                 && !(camera?.intersects(candidate) ?? false)
-                && candidate.maxY + 70 <= bottom
+                && (sideKeys ? candidate.maxY <= h - 4 && !sideKeyAreas.contains { $0.intersects(candidate) }
+                             : candidate.maxY + 70 <= bottom)
                 && !clearOf.contains { $0.intersects(candidate) }
         }
         while !fits(screenHeight), screenHeight > 60 {
@@ -961,7 +1008,12 @@ struct SkinLayout {
         let midX = w / 2
         wordmark = CGRect(x: midX - 59, y: bezel.maxY + 4, width: 118, height: 20)
         let pillY = max(wordmark.maxY + 18, bottom - 27)
-        if roundStartSelect {
+        if sideKeys {
+            // The wordmark only if there's room under the screen.
+            if wordmark.maxY > h - 4 { wordmark = .zero }
+            select = sideSelect
+            start = sideStart
+        } else if roundStartSelect {
             select = Self.square(center: CGPoint(x: midX - 30, y: pillY), side: 24)
             start = Self.square(center: CGPoint(x: midX + 30, y: pillY), side: 24)
         } else {
@@ -994,14 +1046,7 @@ struct SkinLayout {
         // iOS reports, so there the game keeps just clear of the rounded corners and the
         // camera sits over its corner, as on any punch-hole phone.
         let camera = Self.coverCamera(size: size, insets: insets)
-        let side = camera == nil && !Self.isOpenFoldable(size: size) ? max(insets.left, insets.right) : 20
-        var screenWidth = w - 2 * side, screenHeight = screenWidth / aspect
-        if screenHeight > h {
-            screenHeight = h
-            screenWidth = screenHeight * aspect
-        }
-        screen = CGRect(x: (w - screenWidth) / 2, y: (h - screenHeight) / 2,
-                        width: screenWidth, height: screenHeight)
+        screen = Self.fit(aspect, in: Self.gameRoom(size: size, insets: insets))
 
         let sideMargin = (camera == nil && !Self.isOpenFoldable(size: size) ? max(insets.left, insets.right, 10) : 10) + 12
         let left = sideMargin, right = w - sideMargin

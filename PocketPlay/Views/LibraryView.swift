@@ -272,6 +272,7 @@ struct LibraryView: View {
                                                               set: { if !$0 { artworkMessage = nil } })) {
                 Button("OK") { artworkMessage = nil }
             }
+            .whatsNewAfterUpdate()
             .sheet(isPresented: $showingSettings) {
                 SettingsView()
                     .environmentObject(library)

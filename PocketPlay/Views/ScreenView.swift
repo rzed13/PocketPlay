@@ -206,20 +206,15 @@ final class ScreenUIView: UIView {
         pipe.set(parts: [])
         for layer in partLayers { layer.isHidden = true }
         fallbackLayer.isHidden = false
-        // Fill the screen window. When each game pixel is under 4 device pixels,
-        // snap to a whole number so pixels stay even; above that the difference
-        // can't be seen, and snapping would leave a black border.
+        // Fill the screen window: the largest fit at the picture's shape, no snapping.
         // A touch screen always fills its window, so a finger lands where the skin expects.
         lastAspect = displayAspect
-        // A stretched picture's width follows its height; its pixels aren't square, so it isn't snapped.
+        // A stretched picture's width follows its height.
         let shown = lastAspect.map { CGSize(width: imageSize.height * $0, height: imageSize.height) } ?? imageSize
-        // Settings › Display › Screen sizes and places it; a touch screen keeps filling its window.
+        // Settings › Display › Screen Position places it; a touch screen keeps filling its window.
         let fit = platform.hasTouchScreen ? ScreenFit() : ScreenFit.current()
         lastFit = fit
-        var used = fit
-        if lastAspect != nil { used.integer = false }   // a stretched picture has no whole multiple
-        let rect = used.frame(for: shown, in: bounds, displayScale: displayScale,
-                              snapSmall: lastAspect == nil && !platform.hasTouchScreen)
+        let rect = fit.frame(for: shown, in: bounds)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         metalLayer.frame = rect

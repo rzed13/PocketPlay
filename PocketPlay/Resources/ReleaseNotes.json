@@ -1,0 +1,83 @@
+[
+  {
+    "version": "0.7.1",
+    "notes": [
+      "Duo: games follow how you hold the phone, open or closed. Upright stays upright and sideways stays sideways; folding no longer turns the game.",
+      "Duo: the closed DS case is drawn the right way up, with its hinge along the phone's hinge, whichever way you hold it.",
+      "Duo: opening the phone no longer flashes the game sideways before it turns upright.",
+      "Screen Size and Integer Scaling are gone. The picture is always as large as its shape fits; Screen Position is still there.",
+      "Full-Screen and controller mode on iPhones: every console uses the display's full height, centred and clear of the camera island."
+    ]
+  },
+  {
+    "version": "0.7.0",
+    "notes": [
+      "Settings › Display: Screen Size, Screen Position, Integer Scaling, and a TV Effect (None, Scanlines or CRT) for every console; Sharp or Smooth for GB, GBC and GBA.",
+      "Library page dots shaped like each console.",
+      "\"Game Info\" is now \"Game Settings\".",
+      "Move around the library with a game controller.",
+      "Drag to reorder a game's patches.",
+      "Siri Shortcuts: \"Continue Playing\" and \"Play Game\"."
+    ]
+  },
+  {
+    "version": "0.6.2",
+    "notes": [
+      "3DS: saving no longer freezes when a game was started from a resume point made before the app was reinstalled (Super Mario 3D Land).",
+      "Duo: the game turns sideways with the hinge on top when you close it, and upright again when you open it, for every console.",
+      "Duo: the closed DS case fills the cover screen, with its hinge along the phone's hinge.",
+      "Controller mode and Full-Screen fill the display at the game's shape, centred and clear of the camera island.",
+      "Bigger Game Boy and Game Boy Color pictures on the Duo and on iPhones held sideways; larger DS screens sideways.",
+      "DS and 3DS L and R are squarer; GBA L and R are level and mirrored; SNES L and R sit under Menu and Home on iPhones.",
+      "This What's New sheet after each update, and Settings › What's New.",
+      "The version number shows without the build number."
+    ]
+  },
+  {
+    "version": "0.6.1",
+    "notes": [
+      "The Recent page is now All, with a sort button: Name, Recently Played, Date Added or Console (tap again to reverse).",
+      "Cheat codes pasted with tabs or spaces are accepted."
+    ]
+  },
+  {
+    "version": "0.6.0",
+    "notes": [
+      "Library page dots show each console's outline (a clock for All, a star for Favorites); tap one to jump there.",
+      "Favorites, and search on every page.",
+      "Sort each page its own way.",
+      "Import folders, .zip and .7z files.",
+      "ROM patches: IPS, BPS and UPS.",
+      "Per-game settings."
+    ]
+  },
+  {
+    "version": "0.5.0",
+    "notes": [
+      "Cheats for GB, GBC, GBA, SNES and DS, kept in sync between devices.",
+      "Rewind (Settings › Gameplay, off by default; not for 3DS).",
+      "0.5× slow motion. Fast forward is now 2× or 4×.",
+      "Unlimited named save states you can rename, lock and delete in bulk.",
+      "Automatic save states (off by default) keep the last 5.",
+      "Quick Save makes a new state each time.",
+      "Record Clip, and a choice of screenshot size."
+    ]
+  },
+  {
+    "version": "0.4.1",
+    "notes": [
+      "3DS: a fix aimed at saves that never finish (Super Mario 3D Land).",
+      "Pause DS Games When Closed: folding the Duo sleeps a DS or 3DS game and shows the closed case."
+    ]
+  },
+  {
+    "version": "0.4.0",
+    "notes": [
+      "Games start at once; \"Syncing save…\" shows only while a sync is still running.",
+      "Sync never downloads games by itself: Save Sync › ROMs has Download All, or download per game.",
+      "Upload ROMs to Cloud.",
+      "Renaming a game syncs everywhere.",
+      "Delete Save… and Delete All Save States… in each game's menu, restorable for 30 days."
+    ]
+  }
+]

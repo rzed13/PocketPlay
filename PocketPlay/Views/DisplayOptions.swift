@@ -33,42 +33,22 @@ enum ScreenPosition: String, CaseIterable, Identifiable {
     var title: String { self == .center ? "Centre" : rawValue.capitalized }
 }
 
-/// How the picture is fitted into its space: the same for every console.
+/// How the picture is fitted into its space: the same for every console. Always as large
+/// as its shape allows; Settings › Display › Screen Position says where any spare room goes.
+/// (0.7.0's Screen Size and Integer Scaling are gone: old saved values are ignored.)
 struct ScreenFit: Equatable {
-    /// Share of the space the picture may use, 0.5...1.
-    var size: CGFloat = 1
     var position: ScreenPosition = .center
-    /// Whole multiples of the game's pixels only, so each is exactly as big as the next.
-    var integer = false
 
-    static let sizeKey = "display.screenSize"
     static let positionKey = "display.screenPosition"
-    static let integerKey = "display.integerScaling"
-    static let sizes: ClosedRange<Double> = 0.5...1
 
     static func current(_ defaults: UserDefaults = .standard) -> ScreenFit {
-        let stored = defaults.object(forKey: sizeKey) as? Double ?? 1
-        return ScreenFit(size: CGFloat(min(max(stored, sizes.lowerBound), sizes.upperBound)),
-                         position: defaults.string(forKey: positionKey).flatMap(ScreenPosition.init(rawValue:)) ?? .center,
-                         integer: defaults.bool(forKey: integerKey))
+        ScreenFit(position: defaults.string(forKey: positionKey).flatMap(ScreenPosition.init(rawValue:)) ?? .center)
     }
 
-    /// The picture's frame in `bounds` for a picture `shown` points big (at 1×).
-    /// `snapSmall` keeps the old rule: small pictures snap to whole pixels when that costs little.
-    func frame(for shown: CGSize, in bounds: CGRect, displayScale: CGFloat, snapSmall: Bool) -> CGRect {
+    /// The picture's frame in `bounds` for a picture `shown` points big: the largest fit at its shape.
+    func frame(for shown: CGSize, in bounds: CGRect) -> CGRect {
         guard shown.width > 0, shown.height > 0 else { return .zero }
-        let room = CGSize(width: bounds.width * size, height: bounds.height * size)
-        let fitScale = min(room.width / shown.width, room.height / shown.height)
-        let devicePixels = fitScale * displayScale
-        let integerScale = floor(devicePixels) / displayScale
-        let scale: CGFloat
-        if integer, integerScale * displayScale >= 1 {
-            scale = integerScale
-        } else if snapSmall, devicePixels < 4, integerScale >= 1, integerScale / fitScale > 0.85 {
-            scale = integerScale
-        } else {
-            scale = fitScale
-        }
+        let scale = min(bounds.width / shown.width, bounds.height / shown.height)
         let picture = CGSize(width: shown.width * scale, height: shown.height * scale)
         let x = bounds.minX + (bounds.width - picture.width) / 2
         let spare = bounds.height - picture.height
@@ -78,7 +58,7 @@ struct ScreenFit: Equatable {
         case .center: y = bounds.minY + spare / 2
         case .bottom: y = bounds.minY + spare
         }
-        return CGRect(x: x.rounded(), y: y.rounded(), width: picture.width, height: picture.height)
+        return CGRect(x: x, y: y, width: picture.width, height: picture.height)
     }
 }
 
