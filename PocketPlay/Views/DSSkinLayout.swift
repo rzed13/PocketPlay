@@ -34,7 +34,7 @@ extension SkinLayout {
         }
         menuLabel = .zero
         homeLabel = .zero
-        placeDSHome(insets: insets)
+        if home.isEmpty { placeDSHome(insets: insets) }
         if dsLook == .compact { placeCompactLights(insets: insets) }
         screen = upperScreen.union(lowerScreen)
     }
@@ -178,10 +178,32 @@ extension SkinLayout {
     /// The 3DS's left column: the circle pad where the DS has its d-pad, the d-pad under it,
     /// sharing the room down to `bottom`.
     private mutating func stackCirclePad(in slot: CGRect, bottom: CGFloat, gap: CGFloat) {
-        let room = bottom - slot.minY
-        let padSide = min(slot.width, room * 0.53), dpadSide = min(slot.width * 0.9, room - padSide - gap)
-        circlePad = Self.square(center: CGPoint(x: slot.midX, y: slot.minY + padSide / 2), side: padSide)
-        dpad = Self.square(center: CGPoint(x: slot.midX, y: circlePad.maxY + gap + dpadSide / 2), side: dpadSide)
+        // The same size, one over the other on the same centre line, as on the handheld.
+        let side = min(slot.width, (bottom - slot.minY - gap) / 2).rounded(.down)
+        let top = slot.minY + max(0, (bottom - slot.minY - gap - 2 * side) / 2)
+        circlePad = Self.square(center: CGPoint(x: slot.midX, y: top + side / 2), side: side)
+        dpad = Self.square(center: CGPoint(x: slot.midX, y: circlePad.maxY + gap + side / 2), side: side)
+    }
+
+    /// Upright on the foldable: Menu, Home, Select and Start in one row under the touch
+    /// screen, all one size, Menu and Home mirroring Select and Start about the middle,
+    /// each named centred under it.
+    private mutating func placeKeyRowUnderTouchScreen(key: CGFloat, labelSize: CGFloat, floor: CGFloat) {
+        let w = displaySize.width, labelHeight = labelSize + 4
+        let rowHeight = key + 2 + labelHeight
+        let top = lowerBezel.maxY + 5
+        let rowTop = top + max(0, (floor - top - rowHeight) / 2)
+        let y = rowTop + key / 2
+        let inner = w * 0.13, outer = w * 0.36
+        menu = Self.square(center: CGPoint(x: w / 2 - outer, y: y), side: key)
+        home = Self.square(center: CGPoint(x: w / 2 - inner, y: y), side: key)
+        select = Self.square(center: CGPoint(x: w / 2 + inner, y: y), side: key)
+        start = Self.square(center: CGPoint(x: w / 2 + outer, y: y), side: key)
+        keyLabels = [("MENU", menu), ("HOME", home), ("SELECT", select), ("START", start)].map { name, k in
+            let width = Self.dsLabelWidth(name, size: labelSize)
+            return KeyLabel(text: name, frame: CGRect(x: k.midX - width / 2, y: k.maxY + 2, width: width, height: labelHeight),
+                            size: labelSize)
+        }
     }
 
     // MARK: Clamshell, upright
@@ -243,39 +265,29 @@ extension SkinLayout {
         if open {
             l = ref.rect(38, 1372, 333, 1490)
             r = ref.rect(1282, 1372, 1577, 1490)
-            menu = ref.round(124, 2083, 55)
-            start = ref.round(1409, 1970, 55)
-            select = ref.round(1409, 2083, 55)
+            placeKeyRowUnderTouchScreen(key: (65 * ref.k).rounded(), labelSize: 11, floor: bottom - 2)
             placeFaceKeys(centre: ref.point(1429, 1680), reach: 88 * ref.k, key: 108 * ref.k)
             let slot = ref.rect(42, 1528, 328, 1814)
             if threeDS {
-                stackCirclePad(in: slot, bottom: menu.minY - 12, gap: 10)
+                stackCirclePad(in: CGRect(x: slot.minX, y: l.maxY + 10, width: slot.width, height: 0),
+                               bottom: menu.minY - 10, gap: 10)
             } else {
                 dpad = Self.square(center: CGPoint(x: slot.midX, y: slot.midY), side: slot.width)
             }
         } else {
             l = ref.rect(33, 1212, 290, 1312)
             r = ref.rect(1108, 1212, 1365, 1312)
-            menu = ref.round(108, 1828, 48)
-            start = ref.round(1220, 1730, 48)
-            select = ref.round(1220, 1828, 48)
+            placeKeyRowUnderTouchScreen(key: (57 * ref.k).rounded(), labelSize: 10, floor: bottom - 2)
             placeFaceKeys(centre: ref.point(1237, 1479), reach: 76 * ref.k, key: 93 * ref.k)
             let slot = ref.rect(37, 1347, 285, 1595)
             if threeDS {
-                stackCirclePad(in: slot, bottom: menu.minY - 10, gap: 6)
+                stackCirclePad(in: CGRect(x: slot.minX, y: l.maxY + 8, width: slot.width, height: 0),
+                               bottom: menu.minY - 8, gap: 6)
             } else {
                 dpad = Self.square(center: CGPoint(x: slot.midX, y: slot.midY), side: slot.width)
             }
         }
-        labelClamshellKeys(size: open ? 11 : 10)
         keepClearOfTouchScreen(gap: 5)
-        // Above the home indicator.
-        let lowest = ([menu, start, select] + keyLabels.map(\.frame)).map(\.maxY).max() ?? 0
-        if lowest > bottom - 2 {
-            let lift = lowest - (bottom - 2)
-            menu.origin.y -= lift; start.origin.y -= lift; select.origin.y -= lift
-            keyLabels = keyLabels.map { KeyLabel(text: $0.text, frame: $0.frame.offsetBy(dx: 0, dy: -lift), size: $0.size) }
-        }
     }
 
     // MARK: Clamshell, on its side
@@ -359,9 +371,11 @@ extension SkinLayout {
         }
         if threeDS {
             // The circle pad where the DS has its d-pad, the d-pad beside it, Menu beyond.
-            circlePad = dpad
-            let side = (circlePad.width * 0.84).rounded()
-            dpad = Self.square(center: CGPoint(x: circlePad.maxX + 12 + side / 2, y: circlePad.midY + side * 0.08), side: side)
+            // The circle pad where the DS has its d-pad, the d-pad the same size beside it,
+            // level with it; Menu beyond.
+            let side = (dpad.width * 0.88).rounded()
+            circlePad = Self.square(center: CGPoint(x: dpad.minX + side / 2, y: dpad.midY), side: side)
+            dpad = Self.square(center: CGPoint(x: circlePad.maxX + 12 + side / 2, y: circlePad.midY), side: side)
             menu = Self.square(center: CGPoint(x: dpad.maxX + 14 + menu.width / 2, y: menu.midY), side: menu.width)
         }
         // Keys clear of the folded foldable's camera, moved in only as far as needed.
@@ -502,9 +516,10 @@ extension SkinLayout {
         // with the keys level with it.
         let leftX = 95.7 * ux, faceX = w - 98.6 * ux
         if threeDS {
-            let dpadSide = (124 * u).rounded(), padSide = (104 * u).rounded()
-            dpad = inside(Self.square(center: CGPoint(x: leftX, y: rowTop - 24 * u - dpadSide / 2), side: dpadSide))
-            circlePad = inside(Self.square(center: CGPoint(x: leftX, y: dpad.minY - 14 * u - padSide / 2), side: padSide))
+            // The circle pad over the d-pad, the same size, on the same centre line.
+            let side = (114 * u).rounded()
+            dpad = inside(Self.square(center: CGPoint(x: leftX, y: rowTop - 24 * u - side / 2), side: side))
+            circlePad = Self.square(center: CGPoint(x: dpad.midX, y: dpad.minY - 14 * u - side / 2), side: side)
             placeFaceKeys(centre: CGPoint(x: faceX, y: circlePad.midY + 8 * u), reach: 50 * u, key: (52 * u).rounded())
         } else {
             let dpadSide = (156.7 * u).rounded()
@@ -563,9 +578,10 @@ extension SkinLayout {
         placeFaceKeys(centre: faceCentre, reach: reach, key: faceKey)
         if threeDS {
             // The circle pad in the corner, the d-pad beside it.
-            let padSide = (96 * u).rounded(), dpadSide = (104 * u).rounded()
-            circlePad = inside(Self.square(center: CGPoint(x: left + 4 + padSide / 2, y: faceCentre.y - 4 * u), side: padSide))
-            dpad = Self.square(center: CGPoint(x: circlePad.maxX + 10 * u + dpadSide / 2, y: faceCentre.y + 6 * u), side: dpadSide)
+            // The circle pad in the corner, the d-pad the same size beside it, level with it.
+            let side = (100 * u).rounded()
+            circlePad = inside(Self.square(center: CGPoint(x: left + 4 + side / 2, y: faceCentre.y), side: side))
+            dpad = Self.square(center: CGPoint(x: circlePad.maxX + 10 * u + side / 2, y: circlePad.midY), side: side)
         } else {
             let dpadSide = (134 * u).rounded()
             dpad = inside(Self.square(center: CGPoint(x: max(109 * ux, left + 4 + dpadSide / 2), y: faceCentre.y),

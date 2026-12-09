@@ -584,15 +584,21 @@ final class DSLayoutTests: XCTestCase {
             near(l.dpad, c.dpad, "d-pad")
             near([l.a, l.b, l.x, l.y].reduce(CGRect.null) { $0.union($1) }, c.face, "keys")
             near(l.l, c.l, "L"); near(l.r, c.r, "R")
-            near(l.start, c.start, "Start"); near(l.select, c.select, "Select"); near(l.menu, c.menu, "Menu")
             near(l.lowerScreen, c.lower, "touch screen")
             if let upper = c.upper { near(l.upperScreen, upper, "top screen") }
-            let rowNames = l.keyLabels.filter { $0.text != "HOME" }
-            XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], c.name)
             XCTAssertFalse(l.home.isEmpty, "\(c.name): a Home key")
-            for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
-                XCTAssertGreaterThan(label.frame.minX, key.maxX, "\(c.name): \(label.text) to the right of its key")
-                XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, c.name)
+            if c.size.width > c.size.height {
+                // On its side the keys keep the reference's places, named to the right.
+                near(l.start, c.start, "Start"); near(l.select, c.select, "Select"); near(l.menu, c.menu, "Menu")
+                let rowNames = l.keyLabels.filter { $0.text != "HOME" }
+                XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], c.name)
+                for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
+                    XCTAssertGreaterThan(label.frame.minX, key.maxX, "\(c.name): \(label.text) to the right of its key")
+                    XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, c.name)
+                }
+            } else {
+                // Upright they share one row under the touch screen, each named under it.
+                XCTAssertEqual(l.keyLabels.map(\.text), ["MENU", "HOME", "SELECT", "START"], c.name)
             }
             // The 3DS: the same places, its circle pad where the DS has the d-pad.
             let n3ds = SkinLayout(size: c.size, insets: c.insets, platform: .n3ds)
@@ -650,7 +656,8 @@ final class DSLayoutTests: XCTestCase {
                     XCTAssertLessThanOrEqual(label.frame.maxX, size.width, "\(name): \(label.text) on screen")
                 }
                 let byText = Dictionary(uniqueKeysWithValues: l.keyLabels.map { ($0.text, $0.frame) })
-                if let start = byText["START"], let select = byText["SELECT"] {
+                // (Upright, all four keys share one row under the touch screen: SkinLayoutTests.)
+                if size.width > size.height, let start = byText["START"], let select = byText["SELECT"] {
                     XCTAssertEqual(start.minX, select.minX, accuracy: 0.5, "\(name): START and SELECT in a column")
                     XCTAssertEqual(start.midY, l.start.midY, accuracy: 0.5, "\(name): START centred on its key")
                     XCTAssertEqual(select.midY, l.select.midY, accuracy: 0.5, "\(name): SELECT centred on its key")

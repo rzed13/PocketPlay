@@ -253,7 +253,7 @@ extension SkinView {
         drawGlossyShoulder(ctx, layout.l, "L")
         drawGlossyShoulder(ctx, layout.r, "R")
         drawGlossyDPad(ctx, layout.dpad)
-        if !layout.circlePad.isEmpty { drawCirclePad(ctx, layout.circlePad) }
+        if !layout.circlePad.isEmpty { drawCirclePad(ctx, layout.circlePad, part: .well) }
         for (rect, letter, button) in [(layout.x, "X", GameButton.x), (layout.y, "Y", .y), (layout.a, "A", .a), (layout.b, "B", .b)] {
             drawGlossyKey(ctx, rect, letter: letter, color: style.keyColor(button))
         }
@@ -450,7 +450,7 @@ extension SkinView {
         drawTab(ctx, layout.l, "L", leftSide: true, p)
         drawTab(ctx, layout.r, "R", leftSide: false, p)
         drawChunkyDPad(ctx, layout.dpad, p)
-        drawChunkyCirclePad(ctx, layout.circlePad, p)
+        drawChunkyCirclePad(ctx, layout.circlePad, p, part: .well)
         for (rect, letter) in [(layout.x, "X"), (layout.y, "Y"), (layout.a, "A"), (layout.b, "B")] {
             drawChunkyKey(ctx, rect, letter: letter, p)
         }
@@ -512,8 +512,16 @@ extension SkinView {
     }
 
     /// The 3DS circle pad: a sunken ring in the shell and a round, slightly dished cap.
-    private func drawChunkyCirclePad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette) {
+    func drawChunkyCirclePad(_ ctx: CGContext, _ rect: CGRect, _ p: DSPalette, part: CirclePadPart = .both) {
         guard !rect.isEmpty else { return }
+        if part != .well {
+            let cap = rect.insetBy(dx: rect.width * 0.16, dy: rect.height * 0.16)
+            chunky(ctx, UIBezierPath(ovalIn: cap), cap, p, lineWidth: 2.2)
+            let dish = cap.insetBy(dx: cap.width * 0.22, dy: cap.height * 0.22)
+            Self.shade(p.fill, 0.9).withAlphaComponent(0.7).setFill()
+            UIBezierPath(ovalIn: dish).fill()
+        }
+        guard part != .cap else { return }
         let well = UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
         ctx.saveGState()
         well.addClip()
@@ -523,11 +531,6 @@ extension SkinView {
         well.lineWidth = 2
         p.outline.setStroke()
         well.stroke()
-        let cap = rect.insetBy(dx: rect.width * 0.16, dy: rect.height * 0.16)
-        chunky(ctx, UIBezierPath(ovalIn: cap), cap, p, lineWidth: 2.2)
-        let dish = cap.insetBy(dx: cap.width * 0.22, dy: cap.height * 0.22)
-        Self.shade(p.fill, 0.9).withAlphaComponent(0.7).setFill()
-        UIBezierPath(ovalIn: dish).fill()
     }
 
     private func drawChunkyKey(_ ctx: CGContext, _ rect: CGRect, letter: String, _ p: DSPalette) {

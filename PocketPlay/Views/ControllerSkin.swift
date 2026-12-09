@@ -618,6 +618,9 @@ struct SkinLayout {
         layoutPortraitControls(in: area, platform: platform)
     }
 
+    /// Menu, Home, Select and Start upright on the foldable: a size bigger than before (52×26).
+    static let portraitKey = CGSize(width: 62, height: 30)
+
     /// A phone's display (not a foldable, folded or open): its short side is under 450 pt.
     static func isRegularPhone(size: CGSize) -> Bool { min(size.width, size.height) < 450 }
 
@@ -641,9 +644,12 @@ struct SkinLayout {
             l = CGRect(x: margin, y: area.minY, width: shoulderWidth, height: shoulderHeight)
             r = CGRect(x: w - margin - shoulderWidth, y: area.minY, width: shoulderWidth, height: shoulderHeight)
         }
-        // Menu and Home side by side between the shoulders.
-        menu = Self.pill(center: CGPoint(x: w / 2 - 32, y: area.minY + 16), width: 52, height: 26)
-        home = Self.pill(center: CGPoint(x: w / 2 + 32, y: area.minY + 16), width: 52, height: 26)
+        // Menu and Home side by side between the shoulders, Select and Start under them at the
+        // bottom: all four one size, the two pairs mirrored about the middle.
+        let key = Self.portraitKey, offset = key.width / 2 + 7
+        menu = Self.pill(center: CGPoint(x: w / 2 - offset, y: area.minY + key.height / 2 + 3), width: key.width, height: key.height)
+        home = Self.pill(center: CGPoint(x: w / 2 + offset, y: menu.midY), width: key.width, height: key.height)
+        roundStartSelect = false
 
         let startSelectY = area.maxY - 30
         let bandTop = area.minY + max(shoulderHeight + 10, 34)
@@ -661,13 +667,8 @@ struct SkinLayout {
         b = Self.square(center: CGPoint(x: aCenter.x - button * 1.25, y: midY + button * tilt), side: button)
         placeDiamond()
 
-        if roundStartSelect {
-            select = Self.square(center: CGPoint(x: dpad.midX - 26, y: startSelectY), side: 26)
-            start = Self.square(center: CGPoint(x: dpad.midX + 26, y: startSelectY), side: 26)
-        } else {
-            select = Self.pill(center: CGPoint(x: w / 2 - 40, y: startSelectY), width: 56, height: 20)
-            start = Self.pill(center: CGPoint(x: w / 2 + 40, y: startSelectY), width: 56, height: 20)
-        }
+        select = Self.pill(center: CGPoint(x: menu.midX, y: startSelectY), width: key.width, height: key.height)
+        start = Self.pill(center: CGPoint(x: home.midX, y: startSelectY), width: key.width, height: key.height)
 
         // Speaker in the bottom-right corner, only if it doesn't run into a key.
         // (The original's slots are drawn tilted, reaching ~9 pt past this box, so it sits clear of the edge.)
@@ -1190,13 +1191,86 @@ struct ControllerSkin: UIViewRepresentable {
 
 // MARK: - Drawing and touch handling
 
+/// The circle pad is drawn in two parts: the well, in the skin, and the cap, in a layer of
+/// its own over it that follows the thumb.
+enum CirclePadPart { case well, cap, both }
+
+/// The circle pad's cap: drawn once, then slid about by the thumb and sprung back.
+final class CircleNubView: UIView {
+    weak var skin: SkinView?
+    /// Room round the pad for the cap's shadow.
+    static let margin: CGFloat = 8
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(_ rect: CGRect) {
+        guard let skin, let ctx = UIGraphicsGetCurrentContext() else { return }
+        skin.drawCircleCap(ctx, in: bounds.insetBy(dx: Self.margin, dy: Self.margin))
+    }
+}
+
 final class SkinView: UIView {
     var input: InputState?
     var onMenu: (() -> Void)?
     var onHome: (() -> Void)?
     var onTouch: (() -> Void)?
-    var layout = SkinLayout() { didSet { setNeedsDisplay() } }
-    var style: SkinStyle { didSet { setNeedsDisplay() } }
+    var layout = SkinLayout() { didSet { setNeedsDisplay(); placeNub() } }
+    var style: SkinStyle { didSet { setNeedsDisplay(); nub.setNeedsDisplay() } }
+
+    /// The circle pad's cap, over the skin.
+    private let nub = CircleNubView(frame: .zero)
+
+    /// How far the cap travels from the middle at full tilt.
+    var nubTravel: CGFloat { layout.circlePad.width * (layout.dsLook == .compact ? 0.16 : 0.12) }
+
+    private func placeNub() {
+        let pad = layout.circlePad
+        nub.isHidden = pad.isEmpty || layout.controllerOnly
+        guard !pad.isEmpty else { return }
+        let frame = pad.insetBy(dx: -CircleNubView.margin, dy: -CircleNubView.margin)
+        if nub.bounds.size != frame.size || nub.center != CGPoint(x: frame.midX, y: frame.midY) {
+            nub.transform = .identity
+            nub.frame = frame
+        }
+        nub.alpha = layout.controlOpacity
+        nub.setNeedsDisplay()
+    }
+
+    /// For a still picture of the skin (previews): the cap at rest, where the nub view would be.
+    func drawCircleCapAtRest() {
+        guard !layout.circlePad.isEmpty, !layout.controllerOnly, let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.saveGState()
+        ctx.setAlpha(layout.controlOpacity)
+        drawCircleCap(ctx, in: layout.circlePad)
+        ctx.restoreGState()
+    }
+
+    /// The cap drawn in `rect` (the pad's square in the nub's own space).
+    func drawCircleCap(_ ctx: CGContext, in rect: CGRect) {
+        if layout.dsLook == .compact {
+            drawChunkyCirclePad(ctx, rect, DSPalette(style: style, compact: true), part: .cap)
+        } else {
+            drawCirclePad(ctx, rect, part: .cap)
+        }
+    }
+
+    /// Slides the cap to match the analog value (up positive); springs it home at zero.
+    private func moveNub(to value: SIMD2<Float>, release: Bool = false) {
+        let shift = CGAffineTransform(translationX: CGFloat(value.x) * nubTravel, y: -CGFloat(value.y) * nubTravel)
+        if release {
+            UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.55, initialSpringVelocity: 0,
+                           options: [.allowUserInteraction, .beginFromCurrentState]) { self.nub.transform = shift }
+        } else {
+            nub.transform = shift
+        }
+    }
 
     /// What each finger is on. A finger that starts on the d-pad stays on it.
     private var touchTargets: [UITouch: Set<GameButton>] = [:]
@@ -1218,6 +1292,9 @@ final class SkinView: UIView {
         backgroundColor = .clear
         contentMode = .redraw
         isAccessibilityElement = false
+        nub.skin = self
+        nub.isHidden = true
+        addSubview(nub)
         // The power and charge lights follow the battery.
         BatteryStatus.startMonitoring()
         for name in [UIDevice.batteryStateDidChangeNotification, UIDevice.batteryLevelDidChangeNotification] {
@@ -1252,7 +1329,11 @@ final class SkinView: UIView {
             }
             if circleTouch == nil, hitRect(layout.circlePad, slack: 14).contains(point) {
                 circleTouch = touch
-                input?.setAnalog(layout.circlePadValue(at: point), source: .touch)
+                let value = layout.circlePadValue(at: point)
+                input?.setAnalog(value, source: .touch)
+                moveNub(to: value)
+                haptics.impactOccurred()
+                haptics.prepare()
                 continue
             }
             if hitRect(layout.dpad, slack: 16).contains(point) {
@@ -1274,7 +1355,9 @@ final class SkinView: UIView {
                 moveStylus(to: touch.location(in: self))
             } else if touch === circleTouch {
                 // The pad follows the thumb anywhere, held at its rim.
-                input?.setAnalog(layout.circlePadValue(at: touch.location(in: self)), source: .touch)
+                let value = layout.circlePadValue(at: touch.location(in: self))
+                input?.setAnalog(value, source: .touch)
+                moveNub(to: value)
             } else {
                 update(touch)
             }
@@ -1293,6 +1376,7 @@ final class SkinView: UIView {
             if touch === circleTouch {
                 circleTouch = nil
                 input?.setAnalog(.zero, source: .touch)
+                moveNub(to: .zero, release: true)
             }
         }
         publish(newPress: false)
@@ -1428,7 +1512,7 @@ final class SkinView: UIView {
             }
         }
         overScreen(ctx, layout.dpad) { drawDPad(ctx) }
-        overScreen(ctx, layout.circlePad) { drawCirclePad(ctx, layout.circlePad) }
+        overScreen(ctx, layout.circlePad) { drawCirclePad(ctx, layout.circlePad, part: .well) }
         if style.kind == .classic && !layout.a.union(layout.b).insetBy(dx: -10, dy: -10).intersects(layout.screen) {
             faded(ctx, layout.controlOpacity) { drawButtonWell(ctx) }
         }
@@ -2080,9 +2164,10 @@ final class SkinView: UIView {
 
     /// The cross: bevelled edges, shaded faces, a dimple in the middle.
     /// A round recess with a domed, finely ridged cap in it, drawn at rest.
-    func drawCirclePad(_ ctx: CGContext, _ rect: CGRect) {
+    func drawCirclePad(_ ctx: CGContext, _ rect: CGRect, part: CirclePadPart = .both) {
         guard !rect.isEmpty else { return }
-        if hasShellDetail { drawWell(ctx, UIBezierPath(ovalIn: rect)) }
+        if hasShellDetail && part != .cap { drawWell(ctx, UIBezierPath(ovalIn: rect)) }
+        guard part != .well else { return }
         let cap = rect.insetBy(dx: rect.width * 0.12, dy: rect.height * 0.12)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.45).cgColor)
