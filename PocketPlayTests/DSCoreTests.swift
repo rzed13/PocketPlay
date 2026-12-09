@@ -373,7 +373,9 @@ final class DSLayoutTests: XCTestCase {
                     }
                     XCTAssertGreaterThanOrEqual(l.upperScreen.width, size.width * 0.5, "\(name): screens large")
                 }
-                XCTAssertTrue(l.home.isEmpty, "\(name): Home is in the pause menu")
+                // Home on the skin too, near Menu.
+                XCTAssertFalse(l.home.isEmpty, "\(name): a Home key")
+                named.append(("home", l.home))
                 XCTAssertEqual(l.touchScreen, l.lowerScreen, name)
                 XCTAssertEqual(l.screen, l.upperScreen.union(l.lowerScreen), name)
                 named += l.keyLabels.map { ($0.text, $0.frame) }
@@ -416,8 +418,10 @@ final class DSLayoutTests: XCTestCase {
                     XCTAssertEqual(l.r.minX, l.lowerScreen.minX, accuracy: 0.5, name)
                 }
                 XCTAssertTrue(l.panel.contains(l.upperScreen) && l.panel.contains(l.lowerScreen), name)
-                XCTAssertEqual(l.keyLabels.map(\.text), ["MENU", "START", "SELECT"], name)
-                for (label, key) in zip(l.keyLabels, [l.menu, l.start, l.select]) {
+                let rowNames = l.keyLabels.filter { $0.text != "HOME" }
+                XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], name)
+                XCTAssertEqual(l.keyLabels.filter { $0.text == "HOME" }.count, 1, "\(name): Home named")
+                for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
                     XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, "\(name): \(label.text) beside its key")
                     XCTAssertTrue(label.frame.minX >= key.maxX || label.frame.maxX <= key.minX, name)
                 }
@@ -427,8 +431,8 @@ final class DSLayoutTests: XCTestCase {
                 if size.width < size.height {
                     XCTAssertGreaterThan(l.menu.minY, max(l.dpad.maxY, l.b.maxY) - 1, "\(name): the row along the bottom")
                 } else {
-                    XCTAssertTrue(l.menu.minX > l.dpad.maxX && l.keyLabels[2].frame.maxX < l.y.minX, "\(name): the row between the d-pad and keys")
-                    XCTAssertEqual((l.menu.minX + l.keyLabels[2].frame.maxX) / 2, size.width / 2, accuracy: 8,
+                    XCTAssertTrue(l.menu.minX > l.dpad.maxX && rowNames[2].frame.maxX < l.y.minX, "\(name): the row between the d-pad and keys")
+                    XCTAssertEqual((l.menu.minX + rowNames[2].frame.maxX) / 2, size.width / 2, accuracy: 8,
                                    "\(name): the row centred")
                 }
             } else if size.width < size.height {
@@ -463,7 +467,7 @@ final class DSLayoutTests: XCTestCase {
                 let skinned = SkinLayout(size: size, insets: insets, platform: platform)
                 XCTAssertEqual(l.upperScreen, skinned.upperScreen, "\(platform) at \(size)")
                 XCTAssertEqual(l.dpad, skinned.dpad, "\(platform) at \(size)")
-                XCTAssertTrue(l.home.isEmpty, "\(platform) at \(size)")
+                XCTAssertEqual(l.home, skinned.home, "\(platform) at \(size)")
             }
         }
     }
@@ -583,8 +587,10 @@ final class DSLayoutTests: XCTestCase {
             near(l.start, c.start, "Start"); near(l.select, c.select, "Select"); near(l.menu, c.menu, "Menu")
             near(l.lowerScreen, c.lower, "touch screen")
             if let upper = c.upper { near(l.upperScreen, upper, "top screen") }
-            XCTAssertEqual(l.keyLabels.map(\.text), ["MENU", "START", "SELECT"], c.name)
-            for (label, key) in zip(l.keyLabels, [l.menu, l.start, l.select]) {
+            let rowNames = l.keyLabels.filter { $0.text != "HOME" }
+            XCTAssertEqual(rowNames.map(\.text), ["MENU", "START", "SELECT"], c.name)
+            XCTAssertFalse(l.home.isEmpty, "\(c.name): a Home key")
+            for (label, key) in zip(rowNames, [l.menu, l.start, l.select]) {
                 XCTAssertGreaterThan(label.frame.minX, key.maxX, "\(c.name): \(label.text) to the right of its key")
                 XCTAssertEqual(label.frame.midY, key.midY, accuracy: 0.5, c.name)
             }
@@ -677,7 +683,9 @@ final class DSLayoutTests: XCTestCase {
             near(key.midY, y, 4, "\(name) down")
         }
         near(p.menu.midX, 32.7, 1, "Menu")
-        near(p.start.midX, 174.7, 5, "Start")
+        // Home joins the row, between Menu and Start, so Start moves along a little.
+        XCTAssertTrue(p.menu.midX < p.home.midX && p.home.midX < p.start.midX, "Menu, Home, Start")
+        near(p.home.midY, p.menu.midY, 0.5, "Home in the row")
         near(p.select.midX, 360, 1, "Select")
         near(p.menu.midY, 811.7, 4, "the row")
         near(p.menu.width, 18, 0.5, "the row's keys")
@@ -694,10 +702,11 @@ final class DSLayoutTests: XCTestCase {
 
         let q = SkinLayout(size: CGSize(width: 852, height: 393), insets: UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59),
                            platform: .nds)
-        near(q.upperScreen.minY, 0, 0.5, "screens from the top")
+        // Just below the top, so the screens' frames are drawn whole.
+        near(q.upperScreen.minY, 7, 0.5, "screens from the top")
         near(q.lowerScreen.minX - q.upperScreen.maxX, 26.7, 0.5, "between the screens")
         near((q.upperScreen.minX + q.lowerScreen.maxX) / 2, 426, 0.5, "screens centred")
-        XCTAssertGreaterThanOrEqual(q.upperScreen.height, 225, "245 in the reference")
+        XCTAssertGreaterThanOrEqual(q.upperScreen.height, 220, "245 in the reference")
         near(q.l.maxX, q.upperScreen.maxX, 0.5, "L under the top screen's inner corner")
         near(q.l.width, 150, 0.5, "L")
         near(q.l.height, 37.7, 0.5, "L")

@@ -32,11 +32,91 @@ extension SkinLayout {
                 layoutCompactDSPortrait(size: size, insets: insets, threeDS: threeDS)
             }
         }
-        screen = upperScreen.union(lowerScreen)
-        // Back to the library is in the pause menu; these skins have no Home key.
-        home = .zero
-        homeLabel = .zero
         menuLabel = .zero
+        homeLabel = .zero
+        placeDSHome(insets: insets)
+        screen = upperScreen.union(lowerScreen)
+    }
+
+    /// Home (back to the library): a key like Menu's, named the same way, as near Menu as
+    /// there's room for: beside its name, then above or below it; failing those, the row
+    /// Menu shares with Start and Select is spread out to take four keys.
+    private mutating func placeDSHome(insets: UIEdgeInsets) {
+        home = .zero
+        guard !menu.isEmpty, let menuName = keyLabels.first(where: { $0.text == "MENU" }) else { return }
+        let key = menu.width, size = menuName.size
+        let floor = displaySize.height - max(insets.bottom, 4) - 2
+        let blocked = ([upperBezel, lowerBezel, wordmark, ledRow, hinge] + speakers + controlsBesideScreens)
+            .filter { !$0.isEmpty }.map { $0.insetBy(dx: -4, dy: -4) }
+        func fits(_ k: CGRect, _ name: KeyLabel) -> Bool {
+            let both = k.union(name.frame)
+            return both.minX >= max(insets.left, 4) && both.maxX <= displaySize.width - max(insets.right, 4)
+                && both.minY >= insets.top + 2 && both.maxY <= floor
+                && Self.insideCorners(both, size: displaySize, radius: displayCorner, margin: 4) == both
+                && !blocked.contains { $0.intersects(both) }
+        }
+        let step = key + 10
+        let candidates = [
+            CGPoint(x: menuName.frame.maxX + 14 + key / 2, y: menu.midY),
+            CGPoint(x: menu.midX, y: menu.midY - step),
+            CGPoint(x: menu.midX, y: menu.midY + step),
+        ]
+        for c in candidates {
+            let k = Self.square(center: c, side: key)
+            let name = Self.label("HOME", beside: k, size: size)
+            if fits(k, name) {
+                home = k
+                keyLabels.append(name)
+                return
+            }
+        }
+        // Spread the row: Menu, Home, Start, Select (those level with Menu), evenly apart.
+        var row: [(text: String, key: CGRect, before: Bool)] = [("MENU", menu, false), ("HOME", menu, false)]
+        for (text, k) in [("START", start), ("SELECT", select)] where abs(k.midY - menu.midY) < 1 {
+            let before = keyLabels.first { $0.text == text }.map { $0.frame.maxX <= k.minX } ?? false
+            row.append((text, k, before))
+        }
+        let widths = row.map { key + 6 + Self.dsLabelWidth($0.text, size: size) }
+        let left = menu.minX
+        let right = row.count > 2
+            ? max(row.last!.key.maxX, keyLabels.first { $0.text == row.last!.text }?.frame.maxX ?? 0)
+            : displaySize.width - max(insets.right, 8) - 8
+        let gap = (right - left - widths.reduce(0, +)) / CGFloat(max(row.count - 1, 1))
+        if gap >= 8 {
+            var cursor = left
+            var placed: [String: CGRect] = [:], names: [KeyLabel] = []
+            for (item, width) in zip(row, widths) {
+                let keyX = item.before ? cursor + width - key : cursor
+                let k = CGRect(x: keyX, y: menu.minY, width: key, height: key)
+                placed[item.text] = k
+                names.append(Self.label(item.text, beside: k, before: item.before, size: size))
+                cursor += width + gap
+            }
+            // Clear of everything but the row itself.
+            let rowTexts = Set(row.map(\.text))
+            var fixed: [CGRect] = [upperBezel, lowerBezel, wordmark, ledRow, hinge, l, r, dpad, circlePad, a, b, x, y]
+            fixed += speakers
+            for k in [start, select] where !row.contains(where: { $0.key == k }) { fixed.append(k) }
+            for name in keyLabels where !rowTexts.contains(name.text) { fixed.append(name.frame) }
+            let others: [CGRect] = fixed.filter { !$0.isEmpty }.map { $0.insetBy(dx: -4, dy: -4) }
+            let all = Array(placed.values) + names.map(\.frame)
+            if !all.contains(where: { k in others.contains { $0.intersects(k) } }) {
+                keyLabels.removeAll { rowTexts.contains($0.text) }
+                keyLabels += names
+                menu = placed["MENU"] ?? menu
+                home = placed["HOME"] ?? .zero
+                start = placed["START"] ?? start
+                select = placed["SELECT"] ?? select
+                return
+            }
+        }
+        // Upright clamshell: beside Menu's name, the touch screen giving way a little.
+        guard dsLook == .clamshell, mode != .landscape else { return }
+        let k = Self.square(center: candidates[0], side: key)
+        let name = Self.label("HOME", beside: k, size: size)
+        home = k
+        keyLabels.append(name)
+        keepClearOfTouchScreen(gap: 5)
     }
 
     /// Room under a small round key for its printed name.
@@ -296,7 +376,7 @@ extension SkinLayout {
 
     /// The controls round the touch screen, with their names.
     var controlsBesideScreens: [CGRect] {
-        ([l, r, dpad, circlePad, a, b, x, y, start, select, menu] + keyLabels.map(\.frame)).filter { !$0.isEmpty }
+        ([l, r, dpad, circlePad, a, b, x, y, start, select, menu, home] + keyLabels.map(\.frame)).filter { !$0.isEmpty }
     }
 
     /// Upright: the touch screen shrinks, about its centre, until its glass is `gap` clear of
@@ -441,10 +521,13 @@ extension SkinLayout {
         // with L and R hanging under their inner corners.
         let gap = 26.7 * u, tabHeight = 37.7 * u, tabWidth = 150 * u
         let controls = [dpad, circlePad, a, b, x, y].filter { !$0.isEmpty } + keyLabels.map(\.frame) + [menu, start, select]
+        // The screens' frames start a little below the top edge, so they're drawn whole.
+        let frame = 3 * u
+        let screenTop = top + frame + 4 * u
         func place(_ s: CGFloat) {
             let total = s * topAspect + gap + s * 4 / 3
-            upperScreen = CGRect(x: (w - total) / 2, y: top, width: s * topAspect, height: s)
-            lowerScreen = CGRect(x: upperScreen.maxX + gap, y: top, width: s * 4 / 3, height: s)
+            upperScreen = CGRect(x: (w - total) / 2, y: screenTop, width: s * topAspect, height: s)
+            lowerScreen = CGRect(x: upperScreen.maxX + gap, y: screenTop, width: s * 4 / 3, height: s)
             l = CGRect(x: upperScreen.maxX - tabWidth, y: upperScreen.maxY, width: tabWidth, height: tabHeight)
             r = CGRect(x: lowerScreen.minX, y: lowerScreen.maxY, width: tabWidth, height: tabHeight)
         }
@@ -452,12 +535,12 @@ extension SkinLayout {
             let taken = [upperScreen, lowerScreen].map { $0.insetBy(dx: 0, dy: -4) } + [l, r]
             return !taken.contains { area in controls.contains { $0.intersects(area) } }
                 && camera.map { c in ![upperScreen, lowerScreen].contains { $0.intersects(c.insetBy(dx: -4, dy: -4)) } } ?? true
-                && [upperScreen, lowerScreen].allSatisfy { Self.insideCorners($0, size: size, radius: corner) == $0 }
+                && [upperScreen, lowerScreen].map { $0.insetBy(dx: -frame, dy: -frame) }
+                    .allSatisfy { Self.insideCorners($0, size: size, radius: corner) == $0 }
         }
         var s = min(245 * u, ((right - left) - gap) / (topAspect + 4.0 / 3.0)).rounded(.down)
         place(s)
         while !clear(), s > 60 { s -= 1; place(s) }
-        let frame = 3 * u
         upperBezel = upperScreen.insetBy(dx: -frame, dy: -frame)
         lowerBezel = lowerScreen.insetBy(dx: -frame, dy: -frame)
         panel = CGRect(x: upperScreen.minX - 24.3 * u, y: 0, width: lowerScreen.maxX + 25.7 * u - (upperScreen.minX - 24.3 * u),

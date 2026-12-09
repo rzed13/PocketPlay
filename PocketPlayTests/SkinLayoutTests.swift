@@ -53,8 +53,10 @@ final class SkinLayoutTests: XCTestCase {
         for (size, insets) in [(openLandscapeSize, openLandscapeInsets), (phoneLandscapeSize, phoneLandscapeInsets)] {
             let l = SkinLayout(size: size, insets: insets, platform: .gba)
             let corner = SkinLayout.displayCornerRadius(size: size, insets: insets)
-            XCTAssertEqual(l.l.minY, l.r.minY, "L and R level at \(size)")
-            XCTAssertGreaterThanOrEqual(l.l.minY, corner, "L/R below the rounded corner at \(size)")
+            // On the open foldable they're level; on a phone each sits just above its own controls
+            // (PhoneLayoutTests.testGBAShouldersSitJustAboveTheControls).
+            if size == openLandscapeSize { XCTAssertEqual(l.l.minY, l.r.minY, "L and R level at \(size)") }
+            XCTAssertGreaterThanOrEqual(min(l.l.minY, l.r.minY), corner, "L/R below the rounded corner at \(size)")
             if size == openLandscapeSize {
                 // Open foldable: down by the controls, below the game screen.
                 XCTAssertGreaterThanOrEqual(l.l.minY, l.screen.maxY, "L/R below the game screen at \(size)")
@@ -154,7 +156,10 @@ final class SkinLayoutTests: XCTestCase {
                 XCTAssertEqual(leftGroup(l).midY, keys.midY, accuracy: 2, "\(platform) d-pad level with A/B at \(size) fs=\(fullScreen)")
                 XCTAssertLessThanOrEqual(l.dpad.maxY, size.height - max(insets.bottom, 8), "\(platform) d-pad inside the safe area at \(size)")
                 if platform == .gba {
-                    XCTAssertEqual(l.l.minY, l.r.minY, "L/R level at \(size) fs=\(fullScreen)")
+                    // Level on the foldables; on a phone each sits just above its own controls.
+                    if !SkinLayout.isRegularPhone(size: size) {
+                        XCTAssertEqual(l.l.minY, l.r.minY, "L/R level at \(size) fs=\(fullScreen)")
+                    }
                     XCTAssertLessThan(l.l.maxY, l.dpad.minY, "L above the d-pad at \(size) fs=\(fullScreen)")
                     XCTAssertLessThan(l.r.maxY, min(l.a.minY, l.b.minY), "R above A/B at \(size) fs=\(fullScreen)")
                 }
@@ -236,10 +241,13 @@ final class PadLayoutTests: XCTestCase {
             XCTAssertGreaterThan(l.a.midX, l.x.midX, name)
             XCTAssertLessThan(l.y.midX, l.x.midX, name)
             // Same size as the d-pad, level with it, and as far from its edge.
+            // (Upright on a phone the keys follow the reference layout instead: PhoneLayoutTests.)
             let keys = [l.a, l.b, l.x, l.y].reduce(CGRect.null) { $0.union($1) }
-            XCTAssertEqual(keys.width, l.dpad.width, accuracy: 1, name)
             XCTAssertEqual(keys.midY, l.dpad.midY, accuracy: 1, name)
-            XCTAssertEqual(size.width - keys.maxX, l.dpad.minX, accuracy: 1, name)
+            if !l.phonePortrait {
+                XCTAssertEqual(keys.width, l.dpad.width, accuracy: 1, name)
+                XCTAssertEqual(size.width - keys.maxX, l.dpad.minX, accuracy: 1, name)
+            }
             // No key touches another control, and everything is on the display.
             let named: [(String, CGRect)] = [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("x", l.x), ("y", l.y),
                                              ("l", l.l), ("r", l.r), ("select", l.select), ("start", l.start),
@@ -271,6 +279,8 @@ final class PadLayoutTests: XCTestCase {
     func testPadLobesAndSpacingAreEven() {
         for (name, size, insets, full) in shapes where !full {
             let l = SkinLayout(size: size, insets: insets, platform: .snes)
+            // Upright on a phone the pad has the reference panel, without lobes.
+            if l.phonePortrait { continue }
             let (left, right) = l.padLobeCentres
             XCTAssertGreaterThan(l.padLobeRadius, l.dpad.width * 0.5, "\(name): a rim round the d-pad")
             for obstacle in l.padLobeObstacles {
@@ -371,5 +381,135 @@ final class PhoneLayoutTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// GBA on a phone on its side and full screen: L just above the d-pad and R just above
+    /// A and B, the same small gap for both (upright they're tabs on the panel: below), clear of the screen, the cut-out and
+    /// the home indicator. The foldables keep their own placement.
+    func testGBAShouldersSitJustAboveTheControls() {
+        for phone in Self.phones {
+            let landscapeSize = CGSize(width: phone.size.height, height: phone.size.width)
+            for (orientation, size, insets, full) in [("landscape", landscapeSize, phone.landscape, false),
+                                                      ("full screen", landscapeSize, phone.landscape, true)] {
+                let l = SkinLayout(size: size, insets: insets, platform: .gba, fullScreen: full)
+                let name = "\(phone.name) \(orientation)"
+                let lGap = l.dpad.minY - l.l.maxY, rGap = min(l.a.minY, l.b.minY) - l.r.maxY
+                XCTAssertTrue((8...12).contains(lGap), "\(name): L \(lGap) pt above the d-pad")
+                XCTAssertTrue((8...12).contains(rGap), "\(name): R \(rGap) pt above A and B")
+                XCTAssertEqual(lGap, rGap, accuracy: 0.5, "\(name): the same gap for both")
+                for shoulder in [l.l, l.r] {
+                    XCTAssertGreaterThanOrEqual(shoulder.minY, insets.top, "\(name): below the cut-out")
+                    XCTAssertLessThanOrEqual(shoulder.maxY, size.height - insets.bottom, "\(name): above the home indicator")
+                    XCTAssertGreaterThanOrEqual(shoulder.minX, 0); XCTAssertLessThanOrEqual(shoulder.maxX, size.width)
+                    if !full { XCTAssertFalse(shoulder.intersects(l.bezel), "\(name): clear of the screen") }
+                    for other in [l.dpad, l.a, l.b, l.ab, l.menu, l.home, l.select, l.start] where !other.isEmpty {
+                        XCTAssertFalse(shoulder.intersects(other), "\(name): shoulder over another control")
+                    }
+                }
+            }
+        }
+        // The folded foldable upright keeps L and R up under the screen.
+        let folded = SkinLayout(size: CGSize(width: 466, height: 678), insets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
+                                platform: .gba)
+        XCTAssertEqual(folded.l.minY, folded.r.minY, "foldable: L and R still level under the screen")
+        XCTAssertGreaterThan(folded.dpad.minY - folded.l.maxY, 12, "foldable: not moved down")
+    }
+
+    // MARK: Phone portrait (single screen)
+
+    /// A 393 x 852 phone upright: the game, panel, tabs and keys where the reference layout has them.
+    func testPhonePortraitMatchesTheReferenceFractions() {
+        let size = CGSize(width: 393, height: 852), insets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        let W = size.width, H = size.height, tol: CGFloat = 3
+        func near(_ a: CGFloat, _ b: CGFloat, _ what: String, _ p: GamePlatform) {
+            XCTAssertEqual(a, b, accuracy: tol, "\(p): \(what)")
+        }
+        for platform in [GamePlatform.gb, .gbc, .gba, .snes] {
+            let l = SkinLayout(size: size, insets: insets, platform: platform)
+            XCTAssertTrue(l.phonePortrait, "\(platform) uses the phone layout")
+            near(l.screen.minX, 0, "screen edge to edge", platform)
+            near(l.screen.width, W, "screen full width", platform)
+            if platform == .gba {
+                near(l.screen.minY, 0.149 * H, "screen top", platform)
+                near(l.screen.maxY, 0.456 * H, "screen bottom", platform)
+            } else {
+                XCTAssertGreaterThanOrEqual(l.screen.minY, insets.top, "\(platform): below the Dynamic Island")
+            }
+            XCTAssertLessThan(l.screen.maxY, l.panelTop, "\(platform): screen above the panel")
+            near(l.panelTop, 0.6075 * H, "panel edge", platform)
+            near(l.notch.maxY, 0.625 * H, "notch floor", platform)
+            near(l.notch.minX, 0.336 * W, "notch left", platform)
+            near(l.notch.maxX, 0.664 * W, "notch right", platform)
+            near(l.wordmark.midY, 0.611 * H, "wordmark", platform)
+            near(l.dpad.midX, 0.246 * W, "d-pad x", platform); near(l.dpad.midY, 0.7835 * H, "d-pad y", platform)
+            near(l.dpad.width, 0.406 * W, "d-pad size", platform)
+            if platform == .snes {
+                let keys = [l.a, l.b, l.x, l.y]
+                let box = CGRect(x: 0.55 * W, y: 0.70 * H, width: 0.41 * W, height: 0.17 * H).insetBy(dx: -tol, dy: -tol)
+                for k in keys {
+                    XCTAssertTrue(box.contains(k), "SNES key \(k) in the A/B area")
+                    near(k.width, 0.15 * W, "key size", platform)
+                }
+                for i in 0..<4 { for j in (i + 1)..<4 {
+                    XCTAssertGreaterThanOrEqual(hypot(keys[i].midX - keys[j].midX, keys[i].midY - keys[j].midY), keys[i].width + 4, "SNES keys touch")
+                } }
+            } else {
+                near(l.a.midX, 0.867 * W, "A x", platform); near(l.a.midY, 0.7515 * H, "A y", platform)
+                near(l.b.midX, 0.650 * W, "B x", platform); near(l.b.midY, 0.8175 * H, "B y", platform)
+                near(l.a.width, 0.18 * W, "A size", platform)
+            }
+            if platform.hasShoulders {
+                near(l.l.minX, 0, "L left", platform); near(l.l.maxX, 0.336 * W, "L right", platform)
+                near(l.l.minY, 0.6075 * H, "L top", platform); near(l.l.maxY, 0.6525 * H, "L bottom", platform)
+                near(l.r.minX, 0.663 * W, "R left", platform); near(l.r.maxX, W, "R right", platform)
+                near(l.r.minY, l.l.minY, "R level with L", platform)
+            } else {
+                XCTAssertTrue(l.l.isEmpty && l.r.isEmpty, "\(platform) has no tabs")
+            }
+            near(l.menu.midX, 0.078 * W, "Menu x", platform)
+            near(l.select.midX, 0.416 * W, "Select x", platform)
+            near(l.start.midX, 0.590 * W, "Start x", platform)
+            for k in [l.menu, l.select, l.start] {
+                near(k.midY, 0.9275 * H, "bottom row", platform)
+                near(k.width, 0.06 * W, "small key", platform)
+            }
+            XCTAssertTrue(l.home.isEmpty, "Home stays in the pause menu")
+        }
+    }
+
+    /// Every regular phone upright, every single-screen console: nothing overlaps, it all
+    /// stays clear of the cut-out and above the home indicator, the screen clear of the panel.
+    func testPhonePortraitFitsEveryPhone() {
+        for phone in Self.phones {
+            for platform in [GamePlatform.gb, .gbc, .gba, .snes] {
+                let l = SkinLayout(size: phone.size, insets: phone.portrait, platform: platform)
+                let name = "\(phone.name) \(platform)"
+                XCTAssertTrue(l.phonePortrait, name)
+                XCTAssertGreaterThanOrEqual(l.screen.minY, phone.portrait.top, "\(name): screen below the cut-out")
+                XCTAssertLessThanOrEqual(l.screen.maxY, l.wordmark.minY, "\(name): screen above the wordmark")
+                let keys = [l.dpad, l.a, l.b, l.x, l.y, l.l, l.r, l.menu, l.select, l.start].filter { !$0.isEmpty }
+                let round = [l.a, l.b, l.x, l.y].filter { !$0.isEmpty }
+                for (i, k) in round.enumerated() {
+                    for other in round[(i + 1)...] {
+                        XCTAssertGreaterThanOrEqual(hypot(k.midX - other.midX, k.midY - other.midY), k.width + 4, "\(name): face keys touch")
+                    }
+                }
+                for (i, k) in keys.enumerated() {
+                    XCTAssertFalse(k.intersects(l.screen), "\(name): control over the game")
+                    XCTAssertLessThanOrEqual(k.maxY, phone.size.height - phone.portrait.bottom, "\(name): above the home indicator")
+                    XCTAssertGreaterThanOrEqual(k.minX, 0); XCTAssertLessThanOrEqual(k.maxX, phone.size.width)
+                    for other in keys[(i + 1)...] where !(round.contains(k) && round.contains(other)) {
+                        XCTAssertFalse(k.intersects(other), "\(name): \(k) overlaps \(other)")
+                    }
+                }
+                // Labels under the bottom row stay on the display.
+                XCTAssertLessThanOrEqual(l.menuLabel.maxY, phone.size.height - 2, "\(name): labels on the display")
+            }
+            // The DS and 3DS keep their own skins.
+            XCTAssertFalse(SkinLayout(size: phone.size, insets: phone.portrait, platform: .nds).phonePortrait)
+        }
+        // The folded foldable upright keeps its own layout.
+        XCTAssertFalse(SkinLayout(size: CGSize(width: 466, height: 678), insets: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
+                                  platform: .gba).phonePortrait)
     }
 }

@@ -73,7 +73,7 @@ extension SkinLayout {
     var layoutID: String {
         let kind: String
         switch mode {
-        case .portrait: kind = "portrait"
+        case .portrait: kind = phonePortrait ? "phonePortrait" : "portrait"
         case .widePortrait: kind = "widePortrait"
         case .landscape: kind = overlay ? "fullScreen" : "landscape"
         }

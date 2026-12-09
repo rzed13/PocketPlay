@@ -205,6 +205,14 @@ struct SkinLayout {
     /// The screen and its frame follow the display's rounded top-right corner
     /// (the folded foldable's outer edge, where the corner is big).
     var followsTopRightCorner = false
+    /// A phone held upright, single screen: the game edge to edge on black at the top and
+    /// a controller panel across the bottom, its top edge cut by a notch holding the
+    /// wordmark, with L and R (if any) as tabs either side of it.
+    var phonePortrait = false
+    /// Phone portrait: where the panel's edge runs beside the notch, and the notch itself
+    /// (its floor is the panel's top between the tabs).
+    var panelTop: CGFloat = 0
+    var notch: CGRect = .zero
 
     /// Corner radius of the foldable's inner display, measured in its simulator
     /// (59 pt). A fixed value, so the app doesn't rely on private screen APIs.
@@ -310,10 +318,14 @@ struct SkinLayout {
         } else {
             // Wider than any phone held upright: an unfolded foldable or a tablet.
             mode = size.width >= 560 ? .widePortrait : .portrait
-            layoutPortrait(size: size, insets: insets, aspect: aspect, platform: platform)
+            if Self.isRegularPhone(size: size) && !hasTouchScreen {
+                layoutPhonePortrait(size: size, insets: insets, aspect: aspect, platform: platform)
+            } else {
+                layoutPortrait(size: size, insets: insets, aspect: aspect, platform: platform)
+            }
         }
         if platform.hasCirclePad { placeCirclePad() }
-        if hasFaceDiamond && !fullScreen { sizePadLobes() }
+        if hasFaceDiamond && !fullScreen && !phonePortrait { sizePadLobes() }
     }
 
     /// The pad's moulded lobes, one round the d-pad and one round the keys, both the same
@@ -359,6 +371,111 @@ struct SkinLayout {
     static func pill(center: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
         CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
     }
+
+    // MARK: Phone portrait
+
+    /// Where things sit on a phone held upright, as fractions of its width (W) and height (H).
+    enum PhonePortrait {
+        static let screenTop: CGFloat = 0.149        // H
+        static let screenBottom: CGFloat = 0.456     // H (the 3:2 picture at full width)
+        static let tabTop: CGFloat = 0.6075          // H: the panel's edge beside the notch, and L/R's top
+        static let tabBottom: CGFloat = 0.6525       // H
+        static let panelTop: CGFloat = 0.625         // H: the notch's floor
+        static let tabWidth: CGFloat = 0.336         // W: each tab, and so the notch spans 0.336–0.664
+        static let wordmarkY: CGFloat = 0.611        // H, centre
+        static let dpadCentre = CGPoint(x: 0.246, y: 0.7835)
+        static let dpadSide: CGFloat = 0.406         // W
+        static let bCentre = CGPoint(x: 0.650, y: 0.8175)
+        static let aCentre = CGPoint(x: 0.867, y: 0.7515)
+        static let key: CGFloat = 0.18               // W
+        static let diamondBox = CGRect(x: 0.55, y: 0.70, width: 0.41, height: 0.17)
+        static let diamondKey: CGFloat = 0.15        // W
+        static let smallKey: CGFloat = 0.06          // W
+        static let rowY: CGFloat = 0.9275            // H, key centres
+        static let labelY: CGFloat = 0.956           // H, label centres
+        static let menuX: CGFloat = 0.078, selectX: CGFloat = 0.416, startX: CGFloat = 0.590   // W
+    }
+
+    private mutating func layoutPhonePortrait(size: CGSize, insets: UIEdgeInsets, aspect: CGFloat, platform: GamePlatform) {
+        typealias P = PhonePortrait
+        let w = size.width, h = size.height
+        phonePortrait = true
+        blackBezel = true
+        roundStartSelect = true
+        func at(_ fx: CGFloat, _ fy: CGFloat) -> CGPoint { CGPoint(x: fx * w, y: fy * h) }
+
+        // The panel, its notch and the tabs.
+        panelTop = (P.tabTop * h).rounded()
+        let notchFloor = (P.panelTop * h).rounded()
+        let tab = (P.tabWidth * w).rounded()
+        notch = CGRect(x: tab, y: panelTop, width: w - 2 * tab, height: notchFloor - panelTop)
+        if hasShoulders {
+            let tabHeight = ((P.tabBottom - P.tabTop) * h).rounded()
+            l = CGRect(x: 0, y: panelTop, width: tab, height: tabHeight)
+            r = CGRect(x: w - tab, y: panelTop, width: tab, height: tabHeight)
+        }
+        wordmark = CGRect(x: notch.minX, y: P.wordmarkY * h - 9, width: notch.width, height: 18)
+
+        // The game: full width, its top at 0.149 H; a tall picture moves up (not into the
+        // Dynamic Island or notch) and then narrows to stay clear of the panel.
+        let safeTop = insets.top + 4
+        let screenBottomLimit = min(panelTop, wordmark.minY) - 8
+        var screenWidth = w, screenHeight = w / aspect
+        var top = P.screenTop * h
+        if top + screenHeight > screenBottomLimit { top = max(safeTop, screenBottomLimit - screenHeight) }
+        if top + screenHeight > screenBottomLimit {
+            screenHeight = screenBottomLimit - top
+            screenWidth = screenHeight * aspect
+        }
+        // A shorter picture is centred in the 3:2 picture's band.
+        let band = (P.screenTop * h)...(P.screenBottom * h)
+        if top == band.lowerBound && top + screenHeight < band.upperBound {
+            top += ((band.upperBound - band.lowerBound) - screenHeight) / 2
+        }
+        screen = CGRect(x: (w - screenWidth) / 2, y: top, width: screenWidth, height: screenHeight).integral
+        bezel = screen
+
+        // The d-pad, and A and B (or the four keys of the pad in a diamond).
+        let dpadSide = (P.dpadSide * w).rounded()
+        dpad = Self.square(center: at(P.dpadCentre.x, P.dpadCentre.y), side: dpadSide)
+        if hasFaceDiamond {
+            let box = CGRect(x: P.diamondBox.minX * w, y: P.diamondBox.minY * h,
+                             width: P.diamondBox.width * w, height: P.diamondBox.height * h)
+            let key = (P.diamondKey * w).rounded()
+            let dx = (box.width - key) / 2
+            // Apart enough that no two keys touch, even on a short phone.
+            let dy = max((box.height - key) / 2, ((key + 6) * (key + 6) - dx * dx).squareRoot())
+            let c = CGPoint(x: box.midX, y: dpad.midY)
+            a = Self.square(center: CGPoint(x: c.x + dx, y: c.y), side: key)
+            y = Self.square(center: CGPoint(x: c.x - dx, y: c.y), side: key)
+            x = Self.square(center: CGPoint(x: c.x, y: c.y - dy), side: key)
+            b = Self.square(center: CGPoint(x: c.x, y: c.y + dy), side: key)
+        } else {
+            let key = (P.key * w).rounded()
+            a = Self.square(center: at(P.aCentre.x, P.aCentre.y), side: key)
+            b = Self.square(center: at(P.bCentre.x, P.bCentre.y), side: key)
+        }
+
+        // Menu, Select and Start: small round keys along the bottom, named underneath,
+        // above the home indicator. Home stays in the pause menu.
+        let small = max((P.smallKey * w).rounded(), 22)
+        let labelHeight: CGFloat = 14
+        var rowY = P.rowY * h
+        var labelY = P.labelY * h
+        let floor = h - max(insets.bottom - 6, 2)
+        if labelY + labelHeight / 2 > floor { let lift = labelY + labelHeight / 2 - floor; rowY -= lift; labelY -= lift }
+        menu = Self.square(center: CGPoint(x: P.menuX * w, y: rowY), side: small)
+        select = Self.square(center: CGPoint(x: P.selectX * w, y: rowY), side: small)
+        start = Self.square(center: CGPoint(x: P.startX * w, y: rowY), side: small)
+        menuLabel = CGRect(x: menu.midX - 30, y: labelY - labelHeight / 2, width: 60, height: labelHeight)
+        home = .zero
+        homeLabel = .zero
+        speaker = .zero
+        led = .zero
+    }
+
+    /// Phone portrait: Select and Start's names, centred at the same height as Menu's.
+    var phonePortraitLabelY: CGFloat { menuLabel.minY }
 
     // MARK: Portrait
 
@@ -431,6 +548,21 @@ struct SkinLayout {
         let area = CGRect(x: 0, y: wordmark.maxY + 4, width: w,
                           height: h - max(insets.bottom, 10) - (wordmark.maxY + 4))
         layoutPortraitControls(in: area, platform: platform)
+    }
+
+    /// A phone's display (not a foldable, folded or open): its short side is under 450 pt.
+    static func isRegularPhone(size: CGSize) -> Bool { min(size.width, size.height) < 450 }
+
+    /// The gap between the GBA's L and R and the controls under them on a phone.
+    static let shoulderGap: CGFloat = 10
+
+    /// GBA on a phone: L sits just above the d-pad and R just above A and B, each the
+    /// same small gap from what's under it, so they group with the controls they're used with.
+    private mutating func dropShouldersToControls(top: CGFloat) {
+        guard hasShoulders, roundStartSelect else { return }
+        let gap = Self.shoulderGap
+        l.origin.y = max(top, dpad.minY - gap - l.height)
+        r.origin.y = max(top, min(a.minY, b.minY) - gap - r.height)
     }
 
     private mutating func layoutPortraitControls(in area: CGRect, platform: GamePlatform) {
@@ -507,7 +639,9 @@ struct SkinLayout {
         let shoulderHeight: CGFloat = hasShoulders ? (40 * trim).rounded() : 0
         // GBA on a short (phone) display: plain L and R up top, level, just below the
         // display's rounded corners. On a roomy one they go down by the d-pad and A/B (below).
-        let topShoulders = hasShoulders && !roomy
+        // GBA on a phone: down by the d-pad and A/B too, beside the screen (placed below).
+        let phoneLowShoulders = hasShoulders && roundStartSelect && !roomy && Self.isRegularPhone(size: size)
+        let topShoulders = hasShoulders && !roomy && !phoneLowShoulders
         if topShoulders {
             let y = max(controlTop, corner)
             l = CGRect(x: left, y: y, width: shoulderWidth, height: shoulderHeight)
@@ -544,6 +678,11 @@ struct SkinLayout {
         if lowShoulders {
             l = CGRect(x: left, y: shoulderTop, width: shoulderWidth, height: shoulderHeight)
             r = CGRect(x: w - right - shoulderWidth, y: shoulderTop, width: shoulderWidth, height: shoulderHeight)
+        }
+        if phoneLowShoulders {
+            l = CGRect(x: left, y: 0, width: shoulderWidth, height: shoulderHeight)
+            r = CGRect(x: w - right - shoulderWidth, y: 0, width: shoulderWidth, height: shoulderHeight)
+            dropShouldersToControls(top: homeLabel.maxY + gap)
         }
 
         // Power light top-left (with its lens), clear of the rounded corner.
@@ -833,6 +972,10 @@ struct SkinLayout {
         if hasShoulders {
             l = inside(CGRect(x: left, y: shoulderY, width: shoulder.width, height: shoulder.height))
             r = inside(CGRect(x: right - shoulder.width, y: shoulderY, width: shoulder.width, height: shoulder.height))
+            if Self.isRegularPhone(size: size) {
+                dropShouldersToControls(top: max(insets.top, 6))
+                (l, r) = (inside(l), inside(r))
+            }
         }
 
         // Select and Start at the bottom centre, the menu at the top centre.
@@ -1156,6 +1299,10 @@ final class SkinView: UIView {
             drawDS(ctx)
             return
         }
+        if layout.phonePortrait {
+            drawPhonePortrait(ctx)
+            return
+        }
         drawBody(ctx)
         drawBezel(ctx)
         drawWordmark()
@@ -1207,6 +1354,114 @@ final class SkinView: UIView {
         }
         overScreen(ctx, layout.menu) { drawMenuKey(ctx) }
         overScreen(ctx, layout.home) { drawHomeKey(ctx) }
+    }
+
+    // MARK: Phone portrait
+
+    /// The panel's outline: its top edge beside the notch, dipping down into the notch
+    /// between the tabs, rounded where it turns.
+    var phonePanelPath: UIBezierPath {
+        let w = bounds.width, h = bounds.height
+        let top = layout.panelTop, notch = layout.notch
+        let dip = notch.height, turn = min(dip, 10), floorRound = min(dip, 10)
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 0, y: top))
+        path.addLine(to: CGPoint(x: notch.minX - turn, y: top))
+        path.addQuadCurve(to: CGPoint(x: notch.minX, y: top + turn / 2), controlPoint: CGPoint(x: notch.minX, y: top))
+        path.addLine(to: CGPoint(x: notch.minX, y: notch.maxY - floorRound))
+        path.addQuadCurve(to: CGPoint(x: notch.minX + floorRound, y: notch.maxY), controlPoint: CGPoint(x: notch.minX, y: notch.maxY))
+        path.addLine(to: CGPoint(x: notch.maxX - floorRound, y: notch.maxY))
+        path.addQuadCurve(to: CGPoint(x: notch.maxX, y: notch.maxY - floorRound), controlPoint: CGPoint(x: notch.maxX, y: notch.maxY))
+        path.addLine(to: CGPoint(x: notch.maxX, y: top + turn / 2))
+        path.addQuadCurve(to: CGPoint(x: notch.maxX + turn, y: top), controlPoint: CGPoint(x: notch.maxX, y: top))
+        path.addLine(to: CGPoint(x: w, y: top))
+        path.addLine(to: CGPoint(x: w, y: h))
+        path.addLine(to: CGPoint(x: 0, y: h))
+        path.close()
+        return path
+    }
+
+    /// Black round the game, and the controller panel in the skin's colour below it.
+    private func drawPhonePortrait(_ ctx: CGContext) {
+        ctx.saveGState()
+        let outside = UIBezierPath(rect: bounds)
+        outside.append(UIBezierPath(rect: layout.screen))
+        outside.usesEvenOddFillRule = true
+        outside.addClip()
+        UIColor.black.setFill()
+        UIRectFill(bounds)
+        ctx.restoreGState()
+
+        let panel = phonePanelPath
+        ctx.saveGState()
+        panel.addClip()
+        Self.linear(ctx, colors: [style.bodyTop, style.bodyBottom],
+                    from: CGPoint(x: 0, y: layout.panelTop), to: CGPoint(x: 0, y: bounds.height))
+        if hasShellDetail { drawShell(ctx) }
+        // A soft edge along the top.
+        Self.linear(ctx, colors: [UIColor.white.withAlphaComponent(0.10), UIColor.white.withAlphaComponent(0)],
+                    from: CGPoint(x: 0, y: layout.panelTop), to: CGPoint(x: 0, y: layout.notch.maxY + 14))
+        ctx.restoreGState()
+
+        // The wordmark in the notch, in a light tint of the skin on the black.
+        if !layout.wordmark.isEmpty {
+            let tint = Self.luminance(style.bodyTop) < 0.35 ? Self.shade(style.bodyTop, 2.2) : style.bodyTop
+            drawText("POCKETPLAY", in: layout.wordmark, size: 11, color: tint.withAlphaComponent(0.9), weight: .heavy, kern: 3)
+        }
+
+        // Recesses for the d-pad and the keys.
+        overScreen(ctx, layout.dpad) { drawWell(ctx, Self.crossPath(layout.dpad.insetBy(dx: -5, dy: -5), radius: 9)) }
+        for key in [layout.a, layout.b, layout.x, layout.y] where !key.isEmpty {
+            overScreen(ctx, key) { drawWell(ctx, UIBezierPath(ovalIn: key.insetBy(dx: -4, dy: -4))) }
+        }
+        for key in [layout.menu, layout.select, layout.start] where !key.isEmpty {
+            overScreen(ctx, key) { drawWell(ctx, UIBezierPath(ovalIn: key.insetBy(dx: -3, dy: -3))) }
+        }
+
+        overScreen(ctx, layout.dpad) { drawDPad(ctx) }
+        overScreen(ctx, layout.a) { drawDomeKey(ctx, layout.a, letter: "A", color: style.keyColor(.a), isPressed: false) }
+        overScreen(ctx, layout.b) { drawDomeKey(ctx, layout.b, letter: "B", color: style.keyColor(.b), isPressed: false) }
+        if layout.hasFaceDiamond {
+            overScreen(ctx, layout.x) { drawDomeKey(ctx, layout.x, letter: "X", color: style.keyColor(.x), isPressed: false) }
+            overScreen(ctx, layout.y) { drawDomeKey(ctx, layout.y, letter: "Y", color: style.keyColor(.y), isPressed: false) }
+        }
+        overScreen(ctx, layout.select) { drawStartSelect(ctx, layout.select, label: "SELECT", isPressed: false) }
+        overScreen(ctx, layout.start) { drawStartSelect(ctx, layout.start, label: "START", isPressed: false) }
+        overScreen(ctx, layout.menu) {
+            drawRaised(ctx, UIBezierPath(ovalIn: layout.menu), bounds: layout.menu, color: style.pill, isPressed: false)
+            // A green ring marks it as the app's own key.
+            let ring = UIBezierPath(ovalIn: layout.menu.insetBy(dx: 1.5, dy: 1.5))
+            ring.lineWidth = 2.5
+            UIColor(red: 0.30, green: 0.78, blue: 0.42, alpha: 1).setStroke()
+            ring.stroke()
+            drawText("MENU", in: CGRect(x: layout.menu.midX - 40, y: layout.menu.maxY + 3, width: 80, height: 14),
+                     size: 10, color: style.label, weight: .bold, kern: 1)
+        }
+        if layout.hasShoulders {
+            overScreen(ctx, layout.l) { drawPhoneTab(ctx, layout.l, label: "L", leftSide: true) }
+            overScreen(ctx, layout.r) { drawPhoneTab(ctx, layout.r, label: "R", leftSide: false) }
+        }
+    }
+
+    /// L or R as a tab on the panel's top edge: flat along the top, its inner bottom
+    /// corner sweeping round into the panel.
+    private func drawPhoneTab(_ ctx: CGContext, _ rect: CGRect, label: String, leftSide: Bool) {
+        guard !rect.isEmpty else { return }
+        let sweep = min(rect.height * 0.8, 24)
+        let path = leftSide ? Self.roundedPath(rect, tl: 0, tr: 8, br: sweep, bl: 0)
+                            : Self.roundedPath(rect, tl: 8, tr: 0, br: 0, bl: sweep)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+        style.shoulder.setFill()
+        path.fill()
+        ctx.restoreGState()
+        ctx.saveGState()
+        path.addClip()
+        Self.linear(ctx, colors: [Self.shade(style.shoulder, 1.12), Self.shade(style.shoulder, 0.86)],
+                    from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
+        ctx.restoreGState()
+        drawText(label, in: rect, size: 15, color: UIColor.black.withAlphaComponent(0.5), weight: .heavy,
+                 shadow: (UIColor.white.withAlphaComponent(0.5), CGSize(width: 0, height: 1)))
     }
 
     // MARK: Full-screen landscape

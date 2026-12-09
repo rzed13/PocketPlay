@@ -269,6 +269,7 @@ extension SkinView {
             drawGlossyKey(ctx, rect, letter: letter, color: style.keyColor(button))
         }
         drawRoundKey(ctx, layout.menu, label: "MENU", fill: style.pill, outline: nil, glyph: "≡")
+        if !layout.home.isEmpty { drawRoundKey(ctx, layout.home, label: "HOME", fill: style.pill, outline: nil, glyph: "⌂") }
         drawRoundKey(ctx, layout.select, label: "SELECT", fill: style.pill, outline: nil, glyph: nil)
         drawRoundKey(ctx, layout.start, label: "START", fill: style.pill, outline: nil, glyph: nil)
         for label in layout.keyLabels {
@@ -463,7 +464,7 @@ extension SkinView {
         for (rect, letter) in [(layout.x, "X"), (layout.y, "Y"), (layout.a, "A"), (layout.b, "B")] {
             drawChunkyKey(ctx, rect, letter: letter, p)
         }
-        for rect in [layout.menu, layout.start, layout.select] where !rect.isEmpty {
+        for rect in [layout.menu, layout.home, layout.start, layout.select] where !rect.isEmpty {
             chunky(ctx, UIBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)), rect, p, lineWidth: 1.8)
         }
         let printed = SkinStyle.luma(p.bottom) > 0.74 ? Self.mix(p.bottom, p.outline, 0.7) : UIColor(white: 1, alpha: 0.92)
