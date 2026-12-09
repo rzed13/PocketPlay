@@ -158,6 +158,10 @@ void emu_set_3ds_options(const char *user_dir) {
 
 void emu_set_3ds_resolution(unsigned factor) { n3ds_set_resolution(factor); }
 
+bool emu_3ds_self_test_saves(const char *user_dir, char *report, size_t report_len) {
+    return n3ds_self_test_saves(user_dir, report, report_len);
+}
+
 void emu_touch(EmuCore *emu, int x, int y) {
     if (emu->nds) nds_touch(emu->nds, x, y);
     if (emu->n3ds) n3ds_touch(emu->n3ds, x, y);

@@ -73,6 +73,9 @@ size_t n3ds_read_audio(N3DSCore *core, int16_t *out, size_t max_frames);
 bool n3ds_flush_save(N3DSCore *core);
 bool n3ds_save_state(N3DSCore *core, const char *path);
 bool n3ds_load_state(N3DSCore *core, const char *path);
+/// Runs a save through a game's file steps and PocketPlay's packing, in `user_dir`; a line
+/// per step goes to `report`. For tests. Not while a game runs.
+bool n3ds_self_test_saves(const char *user_dir, char *report, size_t report_len);
 
 #ifdef __cplusplus
 }
