@@ -39,6 +39,11 @@ struct CreditsView: View {
             Section("PocketPlay") {
                 LabeledContent("Developer", value: Self.copyrightHolder)
                 LabeledContent("Version", value: Self.appVersion)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 7) {
+                        UserDefaults.standard.set(!FoldDiagnostics.isOn, forKey: FoldDiagnostics.key)
+                    }
+                    .accessibilityHint("Tap seven times to show screen details over games")
                 Text("Copyright © \(Self.copyrightYear) \(Self.copyrightHolder). PocketPlay is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

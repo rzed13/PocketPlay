@@ -42,4 +42,53 @@ final class FullScreenFillTests: XCTestCase {
         }
         print(report.joined(separator: "\n"))
     }
+
+    func testStretchFillsTheRoomButNotSkinsOrTouchScreens() {
+        for (name, size, insets) in Self.phones {
+            let room = SkinLayout.gameRoom(size: size, insets: insets)
+            for platform in GamePlatform.allCases where !platform.hasTouchScreen {
+                let full = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: true, stretch: true)
+                XCTAssertEqual(full.screen, room, "\(name) \(platform) full screen")
+                XCTAssertTrue(full.stretched)
+                let bare = SkinLayout.controllerOnly(size: size, insets: insets, platform: platform, stretch: true)
+                XCTAssertEqual(bare.screen, room, "\(name) \(platform) controller")
+                XCTAssertTrue(bare.stretched)
+                let skinned = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: false, stretch: true)
+                XCTAssertFalse(skinned.stretched, "\(name) \(platform): skins keep the shape")
+            }
+            for platform in [GamePlatform.nds, .n3ds] {
+                XCTAssertFalse(SkinLayout(size: size, insets: insets, platform: platform, fullScreen: true, stretch: true).stretched)
+                XCTAssertFalse(SkinLayout.controllerOnly(size: size, insets: insets, platform: platform, stretch: true).stretched)
+            }
+        }
+    }
+
+    func testDSScreensSideBySide() {
+        for (name, size, insets) in Self.phones {
+            for platform in [GamePlatform.nds, .n3ds] {
+                let stacked = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: true)
+                let side = SkinLayout(size: size, insets: insets, platform: platform, fullScreen: true, dsScreens: .sideBySide)
+                let label = "\(name) \(platform)"
+                XCTAssertTrue(stacked.lowerScreen.isEmpty, "\(label): stacked by default")
+                XCTAssertFalse(side.lowerScreen.isEmpty, label)
+                // Touch screen on the left, top screen on the right, level and centred.
+                XCTAssertLessThan(side.lowerScreen.maxX, side.upperScreen.minX, label)
+                XCTAssertEqual(side.lowerScreen.minY, side.upperScreen.minY, accuracy: 0.5, label)
+                XCTAssertEqual(side.screen.midX, size.width / 2, accuracy: 1, label)
+                XCTAssertEqual(side.lowerScreen.width / side.lowerScreen.height, 4.0 / 3.0, accuracy: 0.01, label)
+                // Bigger than stacked.
+                let area = { (r: CGRect) in r.width * r.height }
+                XCTAssertGreaterThan(area(side.lowerScreen), area(stacked.touchScreen) * 1.2, label)
+                // The touch screen maps to its own pixels; the d-pad sits at its left edge at most.
+                XCTAssertEqual(side.touchScreen, side.lowerScreen, label)
+                let corner = side.touchScreenPixel(at: CGPoint(x: side.lowerScreen.maxX - 0.5, y: side.lowerScreen.maxY - 0.5))
+                XCTAssertEqual(corner?.x, Int(side.touchPixels.width) - 1, label)
+                XCTAssertEqual(corner?.y, Int(side.touchPixels.height) - 1, label)
+                XCTAssertLessThan(side.dpad.midX, side.lowerScreen.midX, "\(label): d-pad only over the touch screen's edge")
+                let keys = [side.a, side.b, side.x, side.y].reduce(CGRect.null) { $0.union($1) }
+                XCTAssertGreaterThan(keys.midX, side.lowerScreen.maxX, "\(label): A/B/X/Y over the top screen side")
+                XCTAssertEqual(side.screenParts.count, 2, label)
+            }
+        }
+    }
 }

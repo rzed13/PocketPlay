@@ -19,6 +19,9 @@ struct GameView: View {
     @State private var states: SaveStateStore?
     /// Chosen in Settings › Skins; changes show straight away, even on a paused game.
     @AppStorage(FullScreenSetting.key) private var fullScreenLandscape = false
+    @AppStorage(StretchSetting.key) private var stretchToFill = false
+    @AppStorage(FoldDiagnostics.key) private var foldDiagnostics = false
+    @AppStorage(DSScreensSetting.key) private var dsScreens = DSScreensSetting.stacked.rawValue
     @AppStorage(HideTouchControlsSetting.key) private var hideTouchControls = true
     @AppStorage(DuoLidSetting.key) private var pauseWhenDuoClosed = true
     /// With a controller in use, the small Menu key shows for a few seconds after a touch.
@@ -69,11 +72,13 @@ struct GameView: View {
           GeometryReader { geo in
             let insets = safe.safeAreaInsets
             let platform = detectedPlatform ?? game.platform
+            let stretch = library.extras(for: game).settings.stretch ?? stretchToFill
             let defaultLayout = SkinLayout(size: geo.size,
                                            insets: UIEdgeInsets(top: insets.top, left: insets.leading,
                                                                 bottom: insets.bottom, right: insets.trailing),
                                            platform: platform,
-                                           fullScreen: fullScreenLandscape)
+                                           fullScreen: fullScreenLandscape, stretch: stretch,
+                                           dsScreens: DSScreensSetting(rawValue: dsScreens) ?? .stacked)
             let editing = editingLayoutID == defaultLayout.layoutID ? editingLayout : nil
             // A controller in use (and not editing the touch layout): the game fills the display.
             let skinHidden = hideTouchControls && controllers.hasGamepad && editingLayoutID == nil
@@ -82,7 +87,7 @@ struct GameView: View {
                 var bare = SkinLayout.controllerOnly(size: geo.size,
                                                      insets: UIEdgeInsets(top: insets.top, left: insets.leading,
                                                                           bottom: insets.bottom, right: insets.trailing),
-                                                     platform: platform)
+                                                     platform: platform, stretch: stretch)
                 bare.controlOpacity = menuKeyShown ? 1 : 0
                 return bare
             }()
@@ -90,7 +95,8 @@ struct GameView: View {
                 if let session {
                     // The game screen sits under the skin, which leaves a hole for it
                     // and may lay controls over its corners in landscape.
-                    ScreenView(session: session, platform: detectedPlatform ?? game.platform, parts: layout.screenParts)
+                    ScreenView(session: session, platform: detectedPlatform ?? game.platform, parts: layout.screenParts,
+                               stretch: layout.stretched)
                         .frame(width: layout.screen.width, height: layout.screen.height)
                         .offset(x: layout.screen.minX, y: layout.screen.minY)
                         .allowsHitTesting(false)
@@ -175,6 +181,24 @@ struct GameView: View {
             .onChange(of: defaultLayout.layoutID) { _ in
                 // Turned the phone or opened the fold mid-edit: that's a different layout.
                 if editingLayoutID != nil { endEditing(save: false, platform: platform, layoutID: "") }
+            }
+            // Fold, unfold or turn: re-judge the way up from the screen it lands on.
+            .onAppear { FoldOrientation.screenChanged(geo.size, scene: nil) }
+            .onChange(of: geo.size) { size in
+                FoldOrientation.screenChanged(size, scene: nil)
+            }
+            .overlay(alignment: .center) {
+                if foldDiagnostics {
+                    Text(FoldDiagnostics.text(size: geo.size,
+                                              insets: UIEdgeInsets(top: insets.top, left: insets.leading,
+                                                                   bottom: insets.bottom, right: insets.trailing),
+                                              scene: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+                        .allowsHitTesting(false)
+                }
             }
             // Folding the foldable shut sleeps a DS or 3DS game, like the console's lid.
             .onChange(of: DuoLid.sleeps(platform: platform, size: geo.size, insets: UIEdgeInsets(top: insets.top, left: insets.leading,

@@ -33,7 +33,7 @@ extension SkinLayout {
     /// A game controller is connected: no skin, the game as large as fits in the safe area at
     /// its own shape (the DS and 3DS screens stacked upright, side by side on its side, the
     /// touch screen still taking touches), and small Menu and Home keys in a corner.
-    static func controllerOnly(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform) -> SkinLayout {
+    static func controllerOnly(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, stretch: Bool = false) -> SkinLayout {
         var layout = SkinLayout()
         layout.size = size
         layout.controllerOnly = true
@@ -67,6 +67,9 @@ extension SkinLayout {
             layout.upperBezel = layout.upperScreen
             layout.lowerBezel = layout.lowerScreen
             layout.screen = layout.upperScreen.union(layout.lowerScreen)
+        } else if stretch {
+            layout.screen = safe
+            layout.stretched = true
         } else {
             layout.screen = centre(fit(DisplaySettings.aspect(for: platform), in: safe))
         }
