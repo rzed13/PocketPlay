@@ -51,8 +51,6 @@ struct GameSettings: Codable, Equatable {
     var skinColor: String?
     /// 0...1.
     var volume: Double?
-    /// Stretch to Fill for this game (nil: as in Settings).
-    var stretch: Bool?
 
     var isDefault: Bool { self == GameSettings() }
 }

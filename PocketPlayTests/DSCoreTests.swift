@@ -344,8 +344,12 @@ final class DSLayoutTests: XCTestCase {
             XCTAssertTrue(l.bounds.contains(l.screen.insetBy(dx: 0.5, dy: 0.5)), "\(name): screen off the display")
             var named: [(String, CGRect)] = [("dpad", l.dpad), ("a", l.a), ("b", l.b), ("x", l.x), ("y", l.y),
                                              ("l", l.l), ("r", l.r), ("select", l.select), ("start", l.start), ("menu", l.menu)]
-            if full {
-                // Full screen: the picture whole, both screens stacked, see-through keys over it.
+            if full && size.height / size.width < 0.6 {
+                // Full screen on a wide phone: the two screens side by side (FullScreenFillTests).
+                XCTAssertEqual(l.screenParts.count, 2, name)
+                named.append(("home", l.home))
+            } else if full {
+                // Full screen on the foldable: the picture whole, both screens stacked, see-through keys over it.
                 XCTAssertEqual(l.screen.width / l.screen.height, threeDS ? 5.0 / 6.0 : 2.0 / 3.0, accuracy: 0.01, name)
                 XCTAssertTrue(l.screenParts.isEmpty, name)
                 let snes = SkinLayout(size: size, insets: insets, platform: .snes, fullScreen: full)
@@ -525,7 +529,8 @@ final class DSLayoutTests: XCTestCase {
         // The 3DS: the whole top screen, and the 320-pixel-wide touch screen centred under it.
         let threeDS = SkinLayout(size: CGSize(width: 402, height: 874), insets: .zero, platform: .n3ds).screenParts
         XCTAssertEqual(threeDS.map(\.source), [CGRect(x: 0, y: 0, width: 1, height: 0.5), CGRect(x: 0.1, y: 0.5, width: 0.8, height: 0.5)])
-        XCTAssertTrue(SkinLayout(size: CGSize(width: 874, height: 402), insets: .zero, platform: .n3ds, fullScreen: true).screenParts.isEmpty)
+        // Sideways full screen on a phone: the two screens side by side.
+        XCTAssertEqual(SkinLayout(size: CGSize(width: 874, height: 402), insets: .zero, platform: .n3ds, fullScreen: true).screenParts.count, 2)
     }
 
     /// Every iPhone shape, upright and on its side: the compact pad, both screens clear of the

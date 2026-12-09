@@ -24,10 +24,9 @@ final class AudioOutput {
     private var observers: [NSObjectProtocol] = []
 
     var isMuted = false
-    /// Under tests nothing is heard: the simulator plays through the Mac's
-    /// speakers. Unit tests run inside the app (XCTest's configuration is in
-    /// the environment); the walk-throughs launch it with -silentAudio YES.
-    static let silentForTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    /// No sound at all while the unit tests run, or when launched with `-silentAudio YES`
+    /// (for simulator runs and screenshots), so nothing plays out of the Mac's speakers.
+    static let isSilenced: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         || UserDefaults.standard.bool(forKey: "silentAudio")
     /// Keep playing with the app in the background (the soundtrack player).
     /// The app may run in the background for that, so every other sound
@@ -77,7 +76,7 @@ final class AudioOutput {
             guard buffers.count >= 2,
                   let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
                   let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
-            let muted = (self?.isMuted ?? true) || AudioOutput.silentForTests
+            let muted = AudioOutput.isSilenced || (self?.isMuted ?? true)
             ring.read(into: left, right, frames: Int(frameCount), muted: muted)
             return noErr
         }

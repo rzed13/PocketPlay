@@ -41,7 +41,7 @@ final class SoundtrackTests: XCTestCase {
 
     /// The simulator plays through the Mac's speakers: tests must never be heard.
     func testTestsAreSilent() {
-        XCTAssertTrue(AudioOutput.silentForTests)
+        XCTAssertTrue(AudioOutput.isSilenced)
     }
 
     func testCatalogueFindsBothSoundtracks() throws {

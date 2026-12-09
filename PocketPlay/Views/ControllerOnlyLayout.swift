@@ -33,7 +33,7 @@ extension SkinLayout {
     /// A game controller is connected: no skin, the game as large as fits in the safe area at
     /// its own shape (the DS and 3DS screens stacked upright, side by side on its side, the
     /// touch screen still taking touches), and small Menu and Home keys in a corner.
-    static func controllerOnly(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform, stretch: Bool = false) -> SkinLayout {
+    static func controllerOnly(size: CGSize, insets: UIEdgeInsets, platform: GamePlatform) -> SkinLayout {
         var layout = SkinLayout()
         layout.size = size
         layout.controllerOnly = true
@@ -54,8 +54,9 @@ extension SkinLayout {
                 let s = min(safe.height, (safe.width - gap) / (topAspect + lowerAspect))
                 let block = centre(CGRect(x: 0, y: 0, width: s * (topAspect + lowerAspect) + gap, height: s))
                 let x0 = block.minX, y0 = block.minY
-                layout.upperScreen = CGRect(x: x0, y: y0, width: s * topAspect, height: s)
-                layout.lowerScreen = CGRect(x: layout.upperScreen.maxX + gap, y: y0, width: s * lowerAspect, height: s)
+                // The touch screen on the left, as in Full-Screen.
+                layout.lowerScreen = CGRect(x: x0, y: y0, width: s * lowerAspect, height: s)
+                layout.upperScreen = CGRect(x: layout.lowerScreen.maxX + gap, y: y0, width: s * topAspect, height: s)
             } else {
                 let s = min((safe.height - gap) / 2, safe.width / topAspect)
                 let block = centre(CGRect(x: 0, y: 0, width: s * topAspect, height: 2 * s + gap))
@@ -67,9 +68,6 @@ extension SkinLayout {
             layout.upperBezel = layout.upperScreen
             layout.lowerBezel = layout.lowerScreen
             layout.screen = layout.upperScreen.union(layout.lowerScreen)
-        } else if stretch {
-            layout.screen = safe
-            layout.stretched = true
         } else {
             layout.screen = centre(fit(DisplaySettings.aspect(for: platform), in: safe))
         }

@@ -54,12 +54,12 @@ final class FullScreenFitTests: XCTestCase {
     }
 
     /// The largest game (both screens and the gap between them, for the DS and 3DS) that fits `room`.
-    static func expected(_ platform: GamePlatform, room: CGRect, controllerOnly: Bool, sideways: Bool) -> CGRect {
+    static func expected(_ platform: GamePlatform, room: CGRect, controllerOnly: Bool, sideways: Bool, sideBySide: Bool = false) -> CGRect {
         guard platform.hasTouchScreen else { return SkinLayout.fit(DisplaySettings.aspect(for: platform), in: room) }
         let top = SkinLayout.topScreenAspect(threeDS: platform == .n3ds), lower: CGFloat = 4.0 / 3.0
         let gap = SkinLayout.controllerOnlyScreenGap
         let size: CGSize
-        if controllerOnly && sideways {
+        if (controllerOnly || sideBySide) && sideways {
             let s = min(room.height, (room.width - gap) / (top + lower))
             size = CGSize(width: s * (top + lower) + gap, height: s)
         } else if controllerOnly {
@@ -96,7 +96,9 @@ final class FullScreenFitTests: XCTestCase {
         for display in Self.displays where display.size.width > display.size.height {
             for platform in GamePlatform.allCases {
                 let layout = SkinLayout(size: display.size, insets: display.insets, platform: platform, fullScreen: true)
-                check(layout, Self.expected(platform, room: Self.room(display), controllerOnly: false, sideways: true),
+                // Wide phones put the DS and 3DS screens side by side; the foldable keeps them stacked.
+                let wide = display.size.height / display.size.width < 0.6
+                check(layout, Self.expected(platform, room: Self.room(display), controllerOnly: false, sideways: true, sideBySide: wide),
                       display, "\(platform) full screen")
             }
         }

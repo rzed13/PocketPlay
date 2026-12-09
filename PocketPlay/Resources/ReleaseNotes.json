@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.7.3",
+    "notes": [
+      "Duo: if the phone is opened upright and iOS leaves the game sideways, the game now turns itself upright (picture, controls and touches) within about a second. Turn the phone sideways and it follows as usual.",
+      "Phones held sideways in Full-Screen or controller mode: the DS and 3DS screens now always sit side by side, touch screen on the left, both much larger. A touch that starts on a see-through button presses it; anywhere else on the touch screen goes to the game. The Duo keeps them stacked, which is larger on its near-square screens.",
+      "Stretch to Fill and the DS/3DS Screens choice are gone.",
+      "The screen-details panel (Settings › Credits › tap Version seven times) now also shows whether the game has turned itself upright."
+    ]
+  },
+  {
     "version": "0.7.2",
     "notes": [
       "Duo: the closed DS case is turned so its hinge bar, with the power and charge lights, sits on the phone's hinge side.",

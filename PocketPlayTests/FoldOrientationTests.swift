@@ -98,4 +98,27 @@ final class FoldOrientationTests: XCTestCase {
             }
         }
     }
+
+    /// Open, upright, but iOS left the interface sideways: the game turns itself upright.
+    func testOpenUprightButSidewaysInterfaceTurnsTheGame() {
+        typealias F = FoldOrientation
+        XCTAssertEqual(F.counterTurn(posture: .open, interface: .landscapeRight, device: .portrait, holding: false), -90)
+        XCTAssertEqual(F.counterTurn(posture: .open, interface: .landscapeLeft, device: .portrait, holding: false), 90)
+        // Lying flat just after opening: only while held upright.
+        XCTAssertEqual(F.counterTurn(posture: .open, interface: .landscapeLeft, device: .faceUp, holding: true), 90)
+        XCTAssertEqual(F.counterTurn(posture: .open, interface: .landscapeLeft, device: .faceUp, holding: false), 0)
+        // Held sideways, or iOS already upright, or not the open foldable: nothing to do.
+        XCTAssertEqual(F.counterTurn(posture: .open, interface: .landscapeLeft, device: .landscapeRight, holding: true), 0)
+        XCTAssertEqual(F.counterTurn(posture: .open, interface: .portrait, device: .portrait, holding: true), 0)
+        XCTAssertEqual(F.counterTurn(posture: .other, interface: .landscapeLeft, device: .portrait, holding: false), 0)
+        XCTAssertEqual(F.counterTurn(posture: .closed, interface: .landscapeLeft, device: .portrait, holding: false), 0)
+    }
+
+    /// The safe area turns with the game, so the camera side stays clear.
+    func testTurnedInsets() {
+        let i = UIEdgeInsets(top: 1, left: 2, bottom: 3, right: 4)
+        XCTAssertEqual(FoldOrientation.turned(i, by: 0), i)
+        XCTAssertEqual(FoldOrientation.turned(i, by: -90), UIEdgeInsets(top: 2, left: 3, bottom: 4, right: 1))
+        XCTAssertEqual(FoldOrientation.turned(i, by: 90), UIEdgeInsets(top: 4, left: 1, bottom: 2, right: 3))
+    }
 }
