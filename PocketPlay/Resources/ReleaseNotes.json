@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.1",
+    "notes": [
+      "Renaming a game no longer closes the app. With iCloud sync on, every rename crashed while moving the game's folder in iCloud Drive to its new name."
+    ]
+  },
+  {
     "version": "0.10.0",
     "notes": [
       "User guide: a short tour of the app shows the first time you open it, and any time from Settings › User Guide. It covers adding games, your folders in Files, Save Sync, playing, the link cable and the new hardware features.",

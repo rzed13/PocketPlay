@@ -197,13 +197,22 @@ final class ICloudDriveProvider {
             return
         }
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.coordinatedMove(source, to: destination)
+    }
+
+    /// Moves a file or folder with file coordination. The move is announced on the
+    /// same coordinator, inside its block: announced on any other, Foundation raises
+    /// an exception and the app ends (every rename with iCloud sync crashed in 0.10.0).
+    static func coordinatedMove(_ source: URL, to destination: URL) throws {
         var moveError: Error?
         var coordinatorError: NSError?
-        NSFileCoordinator().coordinate(writingItemAt: source, options: .forMoving,
-                                       writingItemAt: destination, options: .forReplacing, error: &coordinatorError) { from, to in
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(writingItemAt: source, options: .forMoving,
+                               writingItemAt: destination, options: .forReplacing, error: &coordinatorError) { from, to in
             do {
-                try fm.moveItem(at: from, to: to)
-                NSFileCoordinator().item(at: from, didMoveTo: to)
+                coordinator.item(at: from, willMoveTo: to)
+                try FileManager.default.moveItem(at: from, to: to)
+                coordinator.item(at: from, didMoveTo: to)
             } catch { moveError = error }
         }
         if let error = coordinatorError ?? moveError { throw error }
