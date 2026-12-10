@@ -29,7 +29,9 @@ final class PlayE2E: XCTestCase {
 
     private func openMenu(_ app: XCUIApplication) {
         // The skin's Menu button (bottom left) is drawn, not an accessibility element.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.078, dy: 0.928)).tap()
+        // E2E_MENU="x,y" for another layout (the Duo's Menu key sits mid-screen).
+        let menu = (env["E2E_MENU"] ?? "0.078,0.928").split(separator: ",").compactMap { Double($0) }
+        app.coordinate(withNormalizedOffset: CGVector(dx: menu[0], dy: menu[1])).tap()
         XCTAssertTrue(app.buttons["Save States"].firstMatch.waitForExistence(timeout: 5), "the pause menu")
     }
 
