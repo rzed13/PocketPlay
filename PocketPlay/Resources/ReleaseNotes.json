@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.9.1",
+    "notes": [
+      "Duo: unfolding behaves as it did in 0.8.0 again; the 0.8.1 change is undone."
+    ]
+  },
+  {
     "version": "0.9.0",
     "notes": [
       "Wireless link cable: two nearby phones running PocketPlay can link GBA, Game Boy and Game Boy Color games to trade and battle. The first time, iOS asks to let PocketPlay find devices on your local network; say yes on both phones.",
