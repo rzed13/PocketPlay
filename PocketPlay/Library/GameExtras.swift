@@ -100,13 +100,13 @@ struct GameExtras: Codable, Equatable {
     }
 
     /// Written only when something is set, so a plain game has no record to sync.
+    /// Once written, clearing everything writes the cleared extras rather than
+    /// deleting the file: sync would take a missing file for one not downloaded
+    /// yet and bring the old one back (an unfavorited game starred again).
     func save(to statesFolder: URL) {
         let fm = FileManager.default
         let url = Self.url(in: statesFolder)
-        if isEmpty {
-            try? fm.removeItem(at: url)
-            return
-        }
+        if isEmpty && !fm.fileExists(atPath: url.path) { return }
         try? fm.createDirectory(at: statesFolder, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

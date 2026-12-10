@@ -54,11 +54,12 @@ extension GameLibrary {
 
     func extras(for game: Game) -> GameExtras {
         let folder = extrasFolder(for: game)
-        let url = GameExtras.url(in: folder)
-        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        if let cached = extrasCache[folder.path], cached.modified == modified { return cached.extras }
-        let extras = GameExtras.load(from: folder)
-        extrasCache[folder.path] = (modified, extras)
+        // Checked by its contents, not its date: sync stamps a fetched file with the
+        // date it was saved elsewhere, which can equal the date of the one it replaced.
+        let data = try? Data(contentsOf: GameExtras.url(in: folder))
+        if let cached = extrasCache[folder.path], cached.data == data { return cached.extras }
+        let extras = data.flatMap { try? JSONDecoder().decode(GameExtras.self, from: $0) } ?? GameExtras()
+        extrasCache[folder.path] = (data, extras)
         return extras
     }
 
