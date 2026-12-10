@@ -14,7 +14,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.9.1"
+    MARKETING_VERSION: "0.9.2"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: W5K99FT74J
     CODE_SIGN_STYLE: Automatic
@@ -53,10 +53,8 @@ targets:
         includes: ["Snes_Spc.cpp", "Spc_Cpu.cpp", "Spc_Dsp.cpp", "Spc_Filter.cpp"]
         compilerFlags: ["-w", "-DBLARGG_LITTLE_ENDIAN=1"]
     dependencies:
-      # The Continue Playing home-screen widget is off until its app ID and the App Group
-      # are registered (Xcode signed in to the team's Apple ID). To turn it back on: restore
-      # this dependency and the App Group entitlement in PocketPlay/Resources/PocketPlay.entitlements.
-      # - target: PocketPlayWidget
+      # The Continue Playing home-screen widget.
+      - target: PocketPlayWidget
       - framework: Vendor/mGBA.xcframework
         embed: false
       - framework: Vendor/SameBoy.xcframework
