@@ -199,7 +199,15 @@ final class LibraryFeaturesTests: XCTestCase {
 
         library.setFavorite(game, false)
         library.updateExtras(of: game) { $0.settings = GameSettings() }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "nothing set, nothing to sync")
+        XCTAssertFalse(library.isFavorite(game))
+        // Cleared, not deleted: sync sends it as the newest version.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(GameExtras.load(from: library.extrasFolder(for: game)), GameExtras())
+
+        let plain = try addGame(library, title: "PLAIN")
+        library.updateExtras(of: plain) { $0.settings = GameSettings() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: GameExtras.url(in: library.extrasFolder(for: plain)).path),
+                       "nothing ever set, nothing to sync")
     }
 
     func testScreenEffectOfTheGameOnScreen() {
@@ -375,5 +383,28 @@ final class LibraryFeaturesSyncTests: XCTestCase {
         XCTAssertFalse(phone.library.isFavorite(mine))
         XCTAssertTrue(phone.library.extras(for: mine).patches.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: phone.library.patchURL(patch, of: mine).path))
+    }
+
+    /// A game that is only a favorite (nothing else set), unstarred: it stays unstarred
+    /// through syncs on this device, and the other device follows.
+    func testUnfavoritingAFavoriteOnlyGameSticksThroughSync() async throws {
+        let phone = TestDevice("Phone", in: folder), tablet = TestDevice("Tablet", in: folder)
+        let mine = try phone.addGame("Quest.gb", title: "QUEST")
+        let theirs = try tablet.addGame("Quest.gb", title: "QUEST")
+        phone.library.setFavorite(mine, true)
+        try await phone.sync(cloud)
+        try await tablet.sync(cloud)
+        XCTAssertTrue(tablet.library.isFavorite(theirs))
+
+        phone.library.setFavorite(mine, false)
+        XCTAssertFalse(phone.library.isFavorite(mine))
+        try await phone.sync(cloud)
+        XCTAssertFalse(phone.library.isFavorite(mine), "sync brought the favorite back")
+        try await phone.sync(cloud)
+        XCTAssertFalse(phone.library.isFavorite(mine))
+        try await tablet.sync(cloud)
+        XCTAssertFalse(tablet.library.isFavorite(theirs), "the other device follows")
+        try await phone.sync(cloud)
+        XCTAssertFalse(phone.library.isFavorite(mine))
     }
 }

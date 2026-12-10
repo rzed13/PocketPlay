@@ -41,8 +41,8 @@ final class GameLibrary: ObservableObject {
     /// Decoded covers kept in memory, so the library never blinks while
     /// images are re-read from disk when it redraws.
     private var artworkCache: [UUID: UIImage] = [:]
-    /// Each game's extras as last read, with its file's date (see GameLibrary+Extras).
-    var extrasCache: [String: (modified: Date?, extras: GameExtras)] = [:]
+    /// Each game's extras as last read, with its file's contents (see GameLibrary+Extras).
+    var extrasCache: [String: (data: Data?, extras: GameExtras)] = [:]
     private var artworkAttempted = Set<UUID>()
 
     enum ImportError: LocalizedError {

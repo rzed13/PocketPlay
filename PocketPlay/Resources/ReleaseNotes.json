@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.9.3",
+    "notes": [
+      "Favorites: taking a game out of Favorites now sticks. With Save Sync on, a game that was only a favorite came straight back after the next sync; now the change is sent to your other devices too."
+    ]
+  },
+  {
     "version": "0.9.2",
     "notes": [
       "Continue Playing widget for the Home Screen, in small and medium sizes: the last game you played (the medium size also shows the three before it). Tap a game to jump straight back in. To add it, touch and hold the Home Screen, tap +, and choose PocketPlay."
