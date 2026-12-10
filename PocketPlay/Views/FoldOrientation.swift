@@ -140,37 +140,11 @@ extension FoldOrientation {
             default: mask = .portrait
             }
             // Asked once; nothing is locked, so later turns still follow the phone.
-            // iOS turns the screen a moment after the request, with its own rotation
-            // animation; the game is already drawn the right way up, so that animation
-            // would show it swinging away and back. Animations stay off until it lands.
-            holdAnimations()
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in
-                DispatchQueue.main.async { releaseAnimations() }
+            UIView.performWithoutAnimation {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
             }
-        } else if animationHold != nil, memory.turn(for: interface) == 0 {
-            // The restored way up has landed: animations back on after this layout.
-            DispatchQueue.main.async { releaseAnimations() }
         }
         return memory.turn(for: interface)
-    }
-
-    /// Longest the animations stay off if iOS never reports the turn.
-    static let animationHoldLimit: TimeInterval = 1.0
-    private(set) static var animationHold: DispatchWorkItem?
-
-    static func holdAnimations(limit: TimeInterval = animationHoldLimit) {
-        UIView.setAnimationsEnabled(false)
-        animationHold?.cancel()
-        let release = DispatchWorkItem { releaseAnimations() }
-        animationHold = release
-        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: release)
-    }
-
-    static func releaseAnimations() {
-        guard let hold = animationHold else { return }
-        hold.cancel()
-        animationHold = nil
-        UIView.setAnimationsEnabled(true)
     }
 
     static func deviceTurned(scene: UIWindowScene?) -> Double {
