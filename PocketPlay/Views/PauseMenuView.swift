@@ -24,18 +24,26 @@ struct PauseMenuView: View {
     let onRestart: () -> Void
     let onHome: () -> Void
     let onResume: () -> Void
+    /// Tilt or gyro games: makes the way the phone is held now count as level.
+    let onSetLevel: (() -> Void)?
+    /// DS games: offers the floating Blow button.
+    let offersBlow: Bool
 
     @State private var speed: Int
     @State private var muted: Bool
     @State private var slow: Bool
     @AppStorage(HapticsSetting.key) private var haptics = true
     @AppStorage(RewindButton.shownKey) private var rewindButton = true
+    @AppStorage(HardwareSettings.blowButtonKey) private var blowButton = false
 
     init(title: String, accent: Color, landscape: Bool, session: EmulatorSession, canQuickLoad: Bool,
          onQuickSave: @escaping () -> Void, onQuickLoad: @escaping () -> Void, onScreenshot: @escaping () -> Void,
          onSaveStates: @escaping () -> Void, onEditLayout: @escaping () -> Void, onRestart: @escaping () -> Void,
          onHome: @escaping () -> Void, onResume: @escaping () -> Void,
-         onCheats: (() -> Void)? = nil, recording: Bool = false, onRecord: (() -> Void)? = nil) {
+         onCheats: (() -> Void)? = nil, recording: Bool = false, onRecord: (() -> Void)? = nil,
+         onSetLevel: (() -> Void)? = nil, offersBlow: Bool = false) {
+        self.onSetLevel = onSetLevel
+        self.offersBlow = offersBlow
         self.onCheats = onCheats
         self.recording = recording
         self.onRecord = onRecord
@@ -132,6 +140,16 @@ struct PauseMenuView: View {
                 }
                 if let onCheats {
                     tile("Cheats", symbol: "wand.and.stars", action: onCheats)
+                }
+                if let onSetLevel {
+                    tile("Set Level", symbol: "level.fill", action: onSetLevel)
+                        .accessibilityHint("The way you hold the phone now counts as level for tilting")
+                }
+                if offersBlow {
+                    tile(blowButton ? "Blow Button On" : "Blow Button Off", symbol: "wind", isOn: blowButton) {
+                        blowButton.toggle()
+                    }
+                    .accessibilityHint("Shows a button to hold for blowing into the microphone")
                 }
                 tile("Edit Layout", symbol: "rectangle.and.hand.point.up.left", action: onEditLayout)
                     .accessibilityHint("Move and resize the on-screen controls")

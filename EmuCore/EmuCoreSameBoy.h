@@ -32,5 +32,11 @@ uint8_t *sb_save_state_to_memory(SBCore *sb, size_t *size);
 bool sb_load_state_from_memory(SBCore *sb, const uint8_t *data, size_t size);
 void sb_set_cheats(SBCore *sb, const char *const *cheats, size_t count, bool *accepted);
 const char *sb_version(void);
+/// EmuSensor bits for the cartridge: MBC7 tilt, MBC5 rumble.
+uint32_t sb_sensors(const SBCore *sb);
+/// Gravity across the screen in g (right and up positive).
+void sb_set_motion(SBCore *sb, float x, float y);
+/// The rumble motor's strongest level since the last call, 0 to 1.
+float sb_take_rumble(SBCore *sb);
 
 #endif

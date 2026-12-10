@@ -42,6 +42,9 @@ struct SBCore {
     int16_t audio[SB_AUDIO_FRAMES * 2];
     size_t audio_read;    // ring positions, in stereo frames
     size_t audio_count;
+
+    uint8_t cart_type;    // header byte 0x147
+    float rumble;         // strongest rumble since sb_take_rumble
 };
 
 static void set_error(char *error, size_t len, const char *message) {
@@ -148,6 +151,11 @@ static void load_boot_rom(GB_gameboy_t *gb, GB_boot_rom_t type) {
     }
 }
 
+static void rumble_changed(GB_gameboy_t *gb, double amplitude) {
+    SBCore *sb = GB_get_user_data(gb);
+    if (amplitude > sb->rumble) sb->rumble = (float) amplitude;
+}
+
 // MARK: Lifecycle
 
 SBCore *sb_create(const char *rom_path, const char *save_path, const char *boot_rom_dir,
@@ -185,6 +193,7 @@ SBCore *sb_create(const char *rom_path, const char *save_path, const char *boot_
     // Colour games run on a Game Boy Color; the rest on the original
     // Game Boy, which is what mGBA picks for them too.
     bool color = (rom[0x143] & 0x80) != 0;
+    sb->cart_type = rom[0x147];
     GB_init(gb, color ? GB_MODEL_CGB_E : GB_MODEL_DMG_B);
     GB_set_user_data(gb, sb);
     GB_set_boot_rom_load_callback(gb, load_boot_rom);
@@ -197,6 +206,8 @@ SBCore *sb_create(const char *rom_path, const char *save_path, const char *boot_
     GB_apu_set_sample_callback(gb, audio_sample);
     GB_set_highpass_filter_mode(gb, GB_HIGHPASS_ACCURATE);
     GB_set_rtc_mode(gb, GB_RTC_MODE_SYNC_TO_HOST);
+    GB_set_rumble_mode(gb, GB_RUMBLE_CARTRIDGE_ONLY);
+    GB_set_rumble_callback(gb, rumble_changed);
 
     GB_load_rom_from_buffer(gb, rom, rom_size);
     free(rom);
@@ -392,4 +403,24 @@ void sb_set_cheats(SBCore *sb, const char *const *cheats, size_t count, bool *ac
 
 const char *sb_version(void) {
     return POCKETPLAY_SAMEBOY_VERSION;
+}
+
+// MARK: Cartridge hardware
+
+uint32_t sb_sensors(const SBCore *sb) {
+    uint32_t sensors = 0;
+    if (sb->cart_type == 0x22) sensors |= 1 << 0;                       // MBC7: tilt
+    if (sb->cart_type >= 0x1C && sb->cart_type <= 0x1E) sensors |= 1 << 2; // MBC5 + rumble
+    return sensors;
+}
+
+void sb_set_motion(SBCore *sb, float x, float y) {
+    // SameBoy reads these in g; its x runs the other way to the screen's.
+    GB_set_accelerometer_values(sb->gb, -x, y);
+}
+
+float sb_take_rumble(SBCore *sb) {
+    float level = sb->rumble;
+    sb->rumble = 0;
+    return level;
 }

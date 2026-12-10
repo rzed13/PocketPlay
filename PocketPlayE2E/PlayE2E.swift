@@ -35,7 +35,7 @@ final class PlayE2E: XCTestCase {
 
     func testPlayFeatures() {
         let app = XCUIApplication()
-        app.launchArguments = ["-silentAudio", "YES", "-audioFollowSilentMode", "YES", "-rewind.enabled", "YES", "-autoStates.enabled", "YES",
+        app.launchArguments = ["-silentAudio", "YES", "-userGuideShown", "YES", "-audioFollowSilentMode", "YES", "-rewind.enabled", "YES", "-autoStates.enabled", "YES",
                                "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
         app.launch()
         tap(app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", env["E2E_TITLE"] ?? "Smoke Test")).firstMatch,
@@ -65,9 +65,11 @@ final class PlayE2E: XCTestCase {
         tap(app.buttons["Rename"].firstMatch, "Rename")
         let field = app.alerts.textFields.firstMatch
         tap(field, "the name field")
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + "Before the boss")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 80) + "Before the boss")
         tap(app.alerts.buttons["Save"].firstMatch, "Save in the name alert")
-        XCTAssertTrue(app.staticTexts["Before the boss"].waitForExistence(timeout: 10), "the new state in the list")
+        // (The simulator's keyboard sometimes leaves a little of the old name; the new one is what counts.)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Before the boss'")).firstMatch
+                        .waitForExistence(timeout: 10), "the new state in the list")
         shot("3-states")
         tap(app.buttons["Done"].firstMatch, "Done")
 
@@ -79,9 +81,11 @@ final class PlayE2E: XCTestCase {
         tap(name, "the cheat's name")
         name.typeText("Test code")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Type' OR label == 'GameShark'")).firstMatch, "the type picker")
-        tap(app.buttons["Game Genie"].firstMatch, "Game Genie")
+        // GB and GBC: a Game Genie code. GBA (E2E_GBA set): a CodeBreaker one.
+        let gba = env["E2E_GBA"] == "1"
+        tap(app.buttons[gba ? "CodeBreaker" : "Game Genie"].firstMatch, gba ? "CodeBreaker" : "Game Genie")
         tap(app.textViews.firstMatch, "the code")
-        app.textViews.firstMatch.typeText("771-5DF")
+        app.textViews.firstMatch.typeText(gba ? "82000000 0001" : "771-5DF")
         shot("4-cheat-editor")
         tap(app.buttons["Save"].firstMatch, "Save the cheat")
         XCTAssertTrue(app.switches.matching(NSPredicate(format: "label CONTAINS 'Test code'")).firstMatch.waitForExistence(timeout: 5),

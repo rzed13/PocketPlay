@@ -149,6 +149,31 @@ bool emu_load_state_from_memory(EmuCore *core, const uint8_t *data, size_t size)
 /// 3DS games have no cheats here.
 void emu_set_cheats(EmuCore *core, const char *const *cheats, size_t count, bool *accepted);
 
+// MARK: Cartridge hardware
+
+/// Extra hardware in a game's cartridge (or, for the DS, its add-on slot).
+typedef enum {
+    EmuSensorTilt   = 1 << 0,   // GBA tilt sensor, Game Boy MBC7 accelerometer
+    EmuSensorGyro   = 1 << 1,   // GBA gyro sensor (turning the console)
+    EmuSensorRumble = 1 << 2,   // GBA and Game Boy rumble carts, DS Rumble Pak
+    EmuSensorMic    = 1 << 3,   // the DS microphone
+} EmuSensor;
+
+/// The hardware this game uses, as EmuSensor bits. Known once the game is loaded.
+uint32_t emu_sensors(const EmuCore *core);
+/// The phone's motion for the game's sensors. `x` and `y` are gravity across
+/// the game screen in g (right and up positive, 0 when held level); `turn` is
+/// the turning rate about the screen in radians a second (anticlockwise positive).
+void emu_set_motion(EmuCore *core, float x, float y, float turn);
+/// How much the game ran its rumble motor since the last call, 0 to 1.
+float emu_take_rumble(EmuCore *core);
+/// DS: sound for the microphone, mono 16-bit at about 48 kHz.
+void emu_feed_mic(EmuCore *core, const int16_t *samples, size_t count);
+/// DS: blowing into the microphone (noise in place of any real sound) while true.
+void emu_set_mic_blow(EmuCore *core, bool blowing);
+/// DS: plug a Rumble Pak into the add-on slot of the next game opened.
+void emu_set_ds_rumble_pak(bool plugged);
+
 #ifdef __cplusplus
 }
 #endif

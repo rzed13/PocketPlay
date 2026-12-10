@@ -32,6 +32,10 @@ struct GameInfoView: View {
                     LabeledContent("File", value: game.romFileName)
                     Toggle("Favorite", isOn: Binding(get: { library.isFavorite(game) },
                                                      set: { library.setFavorite(game, $0) }))
+                } footer: {
+                    if game.platform == .n3ds {
+                        Text(UserGuide.n3dsNote)
+                    }
                 }
 
                 Section {

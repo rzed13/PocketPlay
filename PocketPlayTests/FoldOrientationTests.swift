@@ -78,7 +78,7 @@ final class FoldOrientationTests: XCTestCase {
         }
     }
 
-    // Dennis's sequence: open upright, playing; fold top-down (the cover screen now read
+    // The reported sequence: open upright, playing; fold top-down (the cover screen now read
     // sideways); unfold still held that way. iOS carries the sideways reading over; the
     // game comes back upright as before the fold, and later real turns follow the phone.
     let openUp = FoldOrientation.Posture.open, shut = FoldOrientation.Posture.closed

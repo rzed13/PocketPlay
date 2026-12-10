@@ -26,7 +26,7 @@ final class NearbyLinkE2E: XCTestCase {
             return false
         }
         let app = XCUIApplication()
-        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
+        app.launchArguments = ["-silentAudio", "YES", "-userGuideShown", "YES", "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
         app.launch()
         let game = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", title)).firstMatch
         XCTAssertTrue(game.waitForExistence(timeout: 20))

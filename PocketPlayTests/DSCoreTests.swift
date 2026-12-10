@@ -58,7 +58,7 @@ final class DSCoreTests: XCTestCase {
     /// The ARM7 copies the extra-keys register (which has the pen-down bit) to main RAM.
     /// The ARM9 shows the top screen from VRAM: blue, red while A is held, green while
     /// the pen is down.
-    private func makeROM(name: String = "test.nds") throws -> URL {
+    private func makeROM(name: String = "test.nds", rumble: Bool = false) throws -> URL {
         var arm9 = ARMProgram()
         arm9.emit(0xEE11_0F10)                 // mrc p15, 0, r0, c1, c0, 0
         arm9.emit(0xE3C0_0004)                 // bic r0, r0, #4: data cache off
@@ -67,6 +67,11 @@ final class DSCoreTests: XCTestCase {
         arm9.ldr(0, 0x0400_0240); arm9.emit(0xE3A0_1080); arm9.emit(0xE5C0_1000) // VRAMCNT_A: bank A to the LCD
         arm9.ldr(0, 0x0400_0000); arm9.ldr(1, 0x0002_0000); arm9.emit(0xE580_1000) // DISPCNT: show VRAM A
         let main = arm9.here
+        if rumble {
+            arm9.ldr(7, 0x0800_0000)
+            arm9.emit(0xE288_8001)             // add r8, r8, #1
+            arm9.emit(0xE1C7_80B0)             // strh r8, [r7]: a new value for the Rumble Pak's motor
+        }
         arm9.ldr(3, 0x0400_0130); arm9.emit(0xE1D3_40B0)   // ldrh r4, KEYINPUT
         arm9.ldr(1, 0x7C00_7C00)                           // blue
         arm9.emit(0xE314_0001); arm9.ldr(1, 0x001F_001F, cond: 0) // A held: red
@@ -194,6 +199,35 @@ final class DSCoreTests: XCTestCase {
         try Data(repeating: 7, count: 1000).write(to: junk)
         XCTAssertFalse(emu_load_state(emu, junk.path))
         emu_run_frame(emu)
+    }
+
+    func testRumblePakBuzzesAndMicrophoneTakesSound() throws {
+        // Rumble on: a Rumble Pak sits in the add-on slot and the game's writes buzz it.
+        emu_set_ds_rumble_pak(true)
+        let emu = try create(rom: try makeROM(rumble: true), save: folder.appendingPathComponent("r.sav"))
+        let sensors = GameSensors(rawValue: emu_sensors(emu))
+        XCTAssertTrue(sensors.contains(.rumble))
+        XCTAssertTrue(sensors.contains(.mic))
+        XCTAssertFalse(sensors.usesMotion)
+        for _ in 0..<3 { emu_run_frame(emu) }
+        XCTAssertEqual(emu_take_rumble(emu), 1)
+        // Sound and blowing go in without trouble, more than the ring holds included.
+        let tone = (0..<20_000).map { Int16(truncatingIfNeeded: ($0 % 100) * 300 - 15_000) }
+        tone.withUnsafeBufferPointer { emu_feed_mic(emu, $0.baseAddress, $0.count) }
+        emu_set_mic_blow(emu, true)
+        for _ in 0..<3 { emu_run_frame(emu) }
+        emu_set_mic_blow(emu, false)
+        emu_run_frame(emu)
+        emu_destroy(emu)
+
+        // Rumble off: no Rumble Pak, so nothing buzzes.
+        emu_set_ds_rumble_pak(false)
+        defer { emu_set_ds_rumble_pak(true) }
+        let plain = try create(rom: try makeROM(name: "p.nds", rumble: true), save: folder.appendingPathComponent("p.sav"))
+        XCTAssertFalse(GameSensors(rawValue: emu_sensors(plain)).contains(.rumble))
+        for _ in 0..<3 { emu_run_frame(plain) }
+        XCTAssertEqual(emu_take_rumble(plain), 0)
+        emu_destroy(plain)
     }
 
     func testOnlyOneDSGameAtATime() throws {

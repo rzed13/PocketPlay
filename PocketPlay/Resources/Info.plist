@@ -23,6 +23,8 @@
 	<!-- Only standard HTTPS is used (box art downloads), so no export compliance paperwork. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>DS games that ask you to speak or blow hear your microphone, only while a DS game is playing and only if you turn it on in Settings › Hardware.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>The link cable finds nearby phones running PocketPlay so two games can trade and battle. DS online play reaches the server you choose in Online Multiplayer, which may be on your own network.</string>
 	<!-- The two-phone link cable (MultipeerConnectivity, service type pp-link). -->

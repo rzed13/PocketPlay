@@ -33,7 +33,7 @@ final class LibraryE2E: XCTestCase {
     func testLibraryFeatures() {
         let app = XCUIApplication()
         // A fresh install (the script reinstalls it): arguments would pin the page and sort settings.
-        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "none"]
+        app.launchArguments = ["-silentAudio", "YES", "-userGuideShown", "YES", "-saveSyncService", "none"]
         app.launch()
         XCTAssertTrue(tile(app, "Alpha").waitForExistence(timeout: 20), "the test games")
         // Page dots: All and one per console.

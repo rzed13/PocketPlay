@@ -8,6 +8,7 @@
 
 #include "EmuCoreNDS.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
@@ -66,6 +67,12 @@ struct NDSCore {
     unsigned sampleRate = 48000;
     std::unique_ptr<Net> net;
     std::string title;
+    // Microphone sound waiting for the game (a ring), fed and taken on the emulation thread.
+    int16_t mic[8192] = {};
+    size_t micRead = 0, micCount = 0;
+    bool micBlow = false;
+    uint32_t noise = 0x12345678;
+    unsigned rumbleBuzzes = 0;
 };
 
 static NDSCore *active = nullptr;
@@ -305,7 +312,25 @@ void Camera_CaptureFrame(int, u32 *frame, int width, int height, bool, void *) {
 
 void Mic_Start(void *) {}
 void Mic_Stop(void *) {}
-int Mic_ReadInput(s16 *data, int maxlength, void *) { memset(data, 0, size_t(maxlength) * sizeof(s16)); return maxlength; }
+// Blowing: loud noise. Otherwise whatever the phone's microphone gave, else silence.
+int Mic_ReadInput(s16 *data, int maxlength, void *userdata) {
+    auto *core = static_cast<NDSCore *>(userdata);
+    if (!core || maxlength <= 0) return 0;
+    if (core->micBlow) {
+        for (int i = 0; i < maxlength; i++) {
+            core->noise ^= core->noise << 13; core->noise ^= core->noise >> 17; core->noise ^= core->noise << 5;
+            data[i] = s16(int32_t(core->noise & 0xFFFF) - 0x8000) / 2;
+        }
+        return maxlength;
+    }
+    if (core->micCount == 0) { memset(data, 0, size_t(maxlength) * sizeof(s16)); return maxlength; }
+    constexpr size_t size = sizeof(core->mic) / sizeof(core->mic[0]);
+    int n = int(std::min(size_t(maxlength), core->micCount));
+    for (int i = 0; i < n; i++) data[i] = core->mic[(core->micRead + size_t(i)) % size];
+    core->micRead = (core->micRead + size_t(n)) % size;
+    core->micCount -= size_t(n);
+    return n;
+}
 
 // DSi-only sound decoding; PocketPlay runs the DS.
 struct AACDecoder {};
@@ -315,7 +340,9 @@ bool AAC_Configure(AACDecoder *, int, int) { return false; }
 bool AAC_DecodeFrame(AACDecoder *, const void *, int, void *, int) { return false; }
 
 bool Addon_KeyDown(KeyType, void *) { return false; }
-void Addon_RumbleStart(u32, void *) {}
+void Addon_RumbleStart(u32, void *userdata) {
+    if (auto *core = static_cast<NDSCore *>(userdata)) core->rumbleBuzzes++;
+}
 void Addon_RumbleStop(void *) {}
 float Addon_MotionQuery(MotionQueryType type, void *) {
     return type == MotionAccelerationZ ? 9.80665f : 0.0f;
@@ -410,6 +437,7 @@ NDSCore *nds_create(const char *rom_path, const char *save_path, const NDSOption
     }
 
     core->nds->SetNDSCart(std::move(cart));
+    if (options && options->rumble_pak) core->nds->SetGBACart(GBACart::LoadAddon(GBAAddon_RumblePak, core.get()));
     core->nds->Reset();
     // There's no console BIOS to boot through, so the game is started directly.
     core->nds->SetupDirectBoot(rom_path);
@@ -455,6 +483,23 @@ void nds_touch(NDSCore *core, int x, int y) {
 
 void nds_release_touch(NDSCore *core) { core->nds->ReleaseScreen(); }
 void nds_set_lid_closed(NDSCore *core, bool closed) { core->nds->SetLidClosed(closed); }
+
+void nds_mic_feed(NDSCore *core, const int16_t *samples, size_t count) {
+    constexpr size_t size = sizeof(core->mic) / sizeof(core->mic[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (core->micCount == size) { core->micRead = (core->micRead + 1) % size; core->micCount--; } // drop the oldest
+        core->mic[(core->micRead + core->micCount) % size] = samples[i];
+        core->micCount++;
+    }
+}
+
+void nds_mic_blow(NDSCore *core, bool blowing) { core->micBlow = blowing; }
+
+unsigned nds_take_rumble(NDSCore *core) {
+    unsigned buzzes = core->rumbleBuzzes;
+    core->rumbleBuzzes = 0;
+    return buzzes;
+}
 
 void nds_run_frame(NDSCore *core) {
     core->nds->RunFrame();

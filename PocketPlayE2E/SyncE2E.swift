@@ -17,7 +17,7 @@ final class SyncE2E: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "sharedFolder",
+        app.launchArguments = ["-silentAudio", "YES", "-userGuideShown", "YES", "-saveSyncService", "sharedFolder",
                                "-sync.sharedFolderPath", env["E2E_CLOUD"] ?? "",
                                "-sync.deviceName", env["E2E_DEVICE"] ?? "Simulator",
                                "-gameSync.enabled", env["E2E_GAMES"] ?? "YES",

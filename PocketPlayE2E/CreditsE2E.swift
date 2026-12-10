@@ -9,7 +9,7 @@ final class CreditsE2E: XCTestCase {
     func testVersionSevenTapsTogglesScreenDetails() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "none"]
+        app.launchArguments = ["-silentAudio", "YES", "-userGuideShown", "YES", "-saveSyncService", "none"]
         app.launch()
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 20))

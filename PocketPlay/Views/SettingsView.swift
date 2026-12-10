@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage(HapticsSetting.key) private var haptics = true
     @AppStorage(ResumeSetting.key) private var resume = true
     @AppStorage(DuoLidSetting.key) private var pauseWhenDuoClosed = true
+    @ObservedObject private var battery = BatterySaverMonitor.shared
 
     var body: some View {
         NavigationStack {
@@ -44,6 +45,15 @@ struct SettingsView: View {
                     }
                     NavigationLink("Display") { DisplaySettingsView() }
                     NavigationLink("Audio") { AudioSettingsView() }
+                    NavigationLink {
+                        HardwareSettingsView()
+                    } label: {
+                        if battery.isActive {
+                            LabeledContent("Hardware", value: "Battery Saver On")
+                        } else {
+                            Text("Hardware")
+                        }
+                    }
                     NavigationLink("Cores") { CoresView() }
                     NavigationLink("Online Multiplayer") { OnlineMultiplayerView() }
                     NavigationLink {
@@ -51,6 +61,7 @@ struct SettingsView: View {
                     } label: {
                         LabeledContent("Save Sync", value: sync.service.title)
                     }
+                    NavigationLink("User Guide") { UserGuideView() }
                     NavigationLink("What's New") { WhatsNewView(releases: ReleaseNotes.all) }
                     NavigationLink("Credits") { CreditsView() }
                 }

@@ -104,22 +104,36 @@ private struct NoteLabelStyle: LabelStyle {
 }
 
 extension View {
-    /// The library: after an update, shows what changed once (never over a game).
+    /// The library: the user guide on first launch, else after an update what changed, once (never over a game).
     func whatsNewAfterUpdate() -> some View { modifier(WhatsNewAfterUpdate()) }
 }
 
 private struct WhatsNewAfterUpdate: ViewModifier {
     @State private var releases: [ReleaseNotes] = []
+    /// The user guide, shown once in place of What's New (which stays in Settings).
+    @State private var guide = false
 
     func body(content: Content) -> some View {
         content
             .task {
-                guard !FoldOrientation.gameShowing, releases.isEmpty else { return }
-                releases = WhatsNewTracker.pending()
+                guard !FoldOrientation.gameShowing, releases.isEmpty, !guide else { return }
+                let pending = WhatsNewTracker.pending()
+                if UserGuide.shouldShow() {
+                    UserGuide.markShown()
+                    guide = true
+                } else {
+                    releases = pending
+                }
             }
-            .sheet(isPresented: Binding(get: { !releases.isEmpty && !FoldOrientation.gameShowing },
-                                        set: { if !$0 { releases = [] } })) {
-                NavigationStack { WhatsNewView(releases: releases, showsContinue: true) }
+            .sheet(isPresented: Binding(get: { (guide || !releases.isEmpty) && !FoldOrientation.gameShowing },
+                                        set: { if !$0 { releases = []; guide = false } })) {
+                NavigationStack {
+                    if guide {
+                        UserGuideView(standalone: true)
+                    } else {
+                        WhatsNewView(releases: releases, showsContinue: true)
+                    }
+                }
             }
     }
 }

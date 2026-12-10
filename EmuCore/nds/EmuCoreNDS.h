@@ -46,6 +46,8 @@ typedef struct {
     /// Wi-Fi on: the emulated access point reaches the internet through the
     /// device's own connection.
     bool wifi;
+    /// A Rumble Pak in the add-on slot.
+    bool rumble_pak;
 } NDSOptions;
 
 /// Loads a game (.nds) and its save (`save_path`, created when the game first saves).
@@ -63,6 +65,12 @@ void nds_set_keys(NDSCore *core, uint32_t keys);
 void nds_touch(NDSCore *core, int x, int y);
 void nds_release_touch(NDSCore *core);
 void nds_set_lid_closed(NDSCore *core, bool closed);
+/// Microphone sound, mono 16-bit at about 48 kHz; taken by the game as it runs.
+void nds_mic_feed(NDSCore *core, const int16_t *samples, size_t count);
+/// Blowing into the microphone: noise in place of the fed sound while true.
+void nds_mic_blow(NDSCore *core, bool blowing);
+/// How many times the Rumble Pak buzzed since the last call.
+unsigned nds_take_rumble(NDSCore *core);
 void nds_run_frame(NDSCore *core);
 void nds_reset(NDSCore *core);
 void nds_set_speed(NDSCore *core, unsigned multiplier);

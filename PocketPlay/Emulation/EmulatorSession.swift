@@ -34,6 +34,9 @@ final class EmulatorSession: ObservableObject {
         didSet {
             // 8x is gone (0.5.0): anything faster than the fastest step is that step.
             if speed > Self.speeds.last! { speed = Self.speeds.last!; return }
+            // Battery Saver (Low Power Mode): no faster than 2x.
+            let fastest = BatterySaver.maxSpeed(active: BatterySaver.isActiveNow)
+            if speed > fastest { speed = fastest; return }
             if speed < 1 { speed = 1; return }
             let multiplier = speed
             // Change the audio rate between frames, then the frame count, so
@@ -58,10 +61,12 @@ final class EmulatorSession: ObservableObject {
         }
     }
 
-    /// The speed after this one: 1 → 2 → 4 → 1.
-    static func nextSpeed(after speed: Int) -> Int {
-        let index = speeds.firstIndex(of: speed) ?? 0
-        return speeds[(index + 1) % speeds.count]
+    /// The speed after this one: 1 → 2 → 4 → 1 (1 → 2 → 1 while Battery Saver holds it to 2x).
+    static func nextSpeed(after speed: Int,
+                          fastest: Int = BatterySaver.maxSpeed(active: BatterySaver.isActiveNow)) -> Int {
+        let steps = speeds.filter { $0 <= fastest }
+        let index = steps.firstIndex(of: speed) ?? (steps.count - 1)
+        return steps[(index + 1) % steps.count]
     }
 
     /// The recent past, for rewind (Settings › Gameplay › Rewind); nil when off
@@ -89,6 +94,15 @@ final class EmulatorSession: ObservableObject {
 
     /// Receives each finished frame on the main thread.
     var onFrame: ((VideoFrame) -> Void)?
+    /// Tilt, rumble and microphone for the game's extra hardware (GameView sets it).
+    var hardware: GameHardware? {
+        didSet {
+            runState.lock()
+            let playing = running && !paused
+            runState.unlock()
+            hardware?.setActive(playing)
+        }
+    }
 
     /// The core. Use it only on the emulation thread (LinkCable runs a second, unstarted session's core there).
     let core: OpaquePointer
@@ -129,10 +143,14 @@ final class EmulatorSession: ObservableObject {
         self.game = game
         let messageLength = 256
         var message = [CChar](repeating: 0, count: messageLength)
-        if game.platform == .nds { DSOnline.applyToNextGame() }
+        if game.platform == .nds {
+            DSOnline.applyToNextGame()
+            emu_set_ds_rumble_pak(HardwareSettings.isOn(HardwareSettings.rumbleKey))
+        }
         if game.platform == .n3ds {
             emu_set_3ds_options(Self.n3dsDataFolder.path)
-            emu_set_3ds_resolution(UInt32(DisplaySettings.resolution()))
+            emu_set_3ds_resolution(UInt32(BatterySaver.resolution(requested: DisplaySettings.resolution(),
+                                                                  active: BatterySaver.isActiveNow)))
         }
         guard let core = emu_create_with_core(requested.kind, romURL.path, saveURL.path,
                                               EmulationCore.bootROMFolder?.path,
@@ -173,6 +191,7 @@ final class EmulatorSession: ObservableObject {
     /// anything still holding the session (a view on its way out, a callback) would
     /// otherwise keep the console "already running". Safe to call more than once.
     func close() {
+        hardware?.stop()
         stop()
         let destroy: Bool = closeLock.locked {
             defer { closed = true }
@@ -255,6 +274,7 @@ final class EmulatorSession: ObservableObject {
         runState.broadcast()
         runState.unlock()
         input.clear()
+        hardware?.setActive(!value)
         DispatchQueue.main.async { self.isPaused = value }
     }
 
@@ -316,6 +336,7 @@ final class EmulatorSession: ObservableObject {
             } else {
                 emu_release_touch(core)
             }
+            hardware?.frame(core)
             statKeys |= keys
             statFrames += multiplier
             let withSound = multiplier <= Self.fastestWithSound && !slow

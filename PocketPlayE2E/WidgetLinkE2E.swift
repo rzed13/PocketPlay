@@ -10,7 +10,7 @@ final class WidgetLinkE2E: XCTestCase {
     func testPlayLinkStartsTheGame() throws {
         let id = try XCTUnwrap(ProcessInfo.processInfo.environment["WIDGET_GAME_ID"])
         let app = XCUIApplication()
-        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
+        app.launchArguments = ["-silentAudio", "YES", "-userGuideShown", "YES", "-saveSyncService", "none", "-controllers.hideTouchControls", "NO"]
         app.launch()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Link Blue")).firstMatch.waitForExistence(timeout: 20))
         XCUIDevice.shared.system.open(URL(string: "pocketplay://play/\(id)")!)

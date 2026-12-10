@@ -55,7 +55,7 @@ The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
 | `EmuCore/n3ds/` | Our Azahar frontend: frames, sound, buttons, circle pad, touch, saves and states |
 | `ds-wfc-servers.json` | The DS online servers offered in Settings; the app fetches it from this repository once a day (it has the same list built in) |
 
-## What works in this first version
+## What it does
 
 - Import games from the Files app or "Open in…", with a grid library you can filter, rename and delete from
 - Game Boy, Game Boy Color and Game Boy Advance through mGBA, with its built-in BIOS replacement (no BIOS file needed)
@@ -65,12 +65,18 @@ The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
 - Battery saves, written by the core next to each game
 - Touch controls laid out for portrait and landscape, with haptics; L/R for GBA, SNES, DS and 3DS games
 - MFi, Xbox and PlayStation controllers and hardware keyboards (touch controls hide when a controller is connected)
-- Fast forward (3x), mute, restart
+- Fast forward (2x and 4x), slow motion, rewind, mute, restart, cheats, screenshots and clip recording
+- Edit Layout: move and resize the on-screen buttons for each console and orientation
 - Box art found from each game's checksum, header or title
-- 8 save-state slots with thumbnails, plus an automatic resume slot when you leave a game or the app goes to the background
+- As many named save states as you like, with thumbnails, quick save and quick load, plus an automatic resume slot when you leave a game or the app goes to the background
 - Games, saves and states are kept privately under each game's SHA-1 (as Delta does), so a file's name never decides which game it belongs to. The Files app shows them under readable names in PocketPlay › ROMs, Saves and States (hard links, no extra space); deleting there deletes nothing. Games dropped into ROMs and saves dropped anywhere in Saves (a copied cloud folder too) are imported, and a save is never put over a different one without asking
 - Sync through iCloud Drive or Google Drive, in versioned records: each game, its battery save and each state. A file missing on a device is fetched, never deleted from the cloud; a device that never synced a game fetches its save or asks, never sends over it; a blank save counts as none; a game's newest save is fetched before it starts. A game changed on two devices waits for you to choose. The cloud keeps each record's last 5 versions
 - Game sync (off until turned on in Settings › Save Sync): the player's own game files go to their own devices through the same account, matched by SHA-1, on Wi-Fi unless mobile data is allowed. Deleting a game or a state deletes it on every device; Games in the Cloud › Recently Deleted brings it back for 30 days. There's no catalog of games and nothing is shared between people
+- Link cable for Game Boy, Game Boy Color and GBA games: two games on one phone, or two nearby phones linked wirelessly (MultipeerConnectivity, no internet needed)
+- Soundtrack player for game music files (.gbs, .gsf/.minigsf and .spc)
+- Cartridge hardware through the phone: tilt and gyro sensors (CoreMotion), rumble cartridges and the DS Rumble Pak (Core Haptics, or a controller's haptics), and the DS microphone (off until turned on; a hold-to-blow button otherwise)
+- Battery Saver: in Low Power Mode, 3DS games open at their own resolution and fast forward stops at 2x
+- A short user guide on first launch, and in Settings › User Guide
 - DS online play through community-run servers (Wiimmfi, WiiLink WFC, AltWFC or an address you enter)
 - Acknowledgements screen with the mGBA credit, MPL 2.0 text and a link to the exact source version
 

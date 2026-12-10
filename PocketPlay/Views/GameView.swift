@@ -30,6 +30,7 @@ struct GameView: View {
     @State private var menuKeyTouches = 0
     @AppStorage(SkinColor.storageKey) private var skinColor = SkinColor.classic.rawValue
     @AppStorage(RewindButton.shownKey) private var rewindButtonShown = true
+    @AppStorage(HardwareSettings.blowButtonKey) private var blowButtonShown = false
     /// A slot waiting for the "made with another core version" confirmation.
     @State private var versionWarningSlot: Int?
     /// A quick save made with the other core, which this one can't load.
@@ -136,6 +137,11 @@ struct GameView: View {
                                 .offset(x: layout.screen.minX + 8, y: layout.screen.minY + 8)
                         }
                     }
+                    if blowButtonShown && editing == nil && !showingMenu, let hardware = session.hardware,
+                       hardware.sensors.contains(.mic) {
+                        BlowButton(hardware: hardware)
+                            .offset(x: layout.screen.maxX - 64, y: layout.screen.minY + 8)
+                    }
                     if editing != nil {
                         TouchLayoutEditor(defaultLayout: defaultLayout,
                                           custom: Binding(get: { editingLayout ?? CustomTouchLayout() },
@@ -166,7 +172,13 @@ struct GameView: View {
                                       onResume: closeMenu,
                                       onCheats: platform == .n3ds ? nil : { showingCheats = true },
                                       recording: recorder != nil,
-                                      onRecord: toggleRecording)
+                                      onRecord: toggleRecording,
+                                      onSetLevel: session.hardware?.sensors.usesMotion == true ? {
+                                          session.hardware?.setLevel()
+                                          showToast("Level set")
+                                          closeMenu()
+                                      } : nil,
+                                      offersBlow: session.hardware?.sensors.contains(.mic) == true)
                             .frame(width: size.width, height: size.height)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                             .zIndex(1)
@@ -390,6 +402,7 @@ struct GameView: View {
             library.markPlayed(game)
             running.adopt(.init(game: game, session: session, states: states, platform: platform ?? game.platform))
             session.start()
+            session.hardware = GameHardware(session: session, platform: platform ?? game.platform)
             CheatStore.apply(CheatStore(statesFolder: states.folder).load(), to: session)
             // The resume slot is always written on exit; this setting only decides whether to load it.
             // A resume point from another core (or core version) may not load cleanly:

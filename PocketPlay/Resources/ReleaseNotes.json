@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.10.0",
+    "notes": [
+      "User guide: a short tour of the app shows the first time you open it, and any time from Settings › User Guide. It covers adding games, your folders in Files, Save Sync, playing, the link cable and the new hardware features.",
+      "Tilt games: GBA and Game Boy games made for tilt or turning cartridges now read your phone's motion. Pause menu › Set Level makes the way you're holding it count as level. Settings › Hardware › Use Phone Motion turns it off.",
+      "Rumble: GBA and Game Boy rumble games, and DS games that use the Rumble Pak, now buzz your phone, or your controller if it can. Settings › Hardware › Rumble turns it off.",
+      "DS microphone: DS games that ask you to speak or blow can hear your phone's microphone. It's off until you turn it on in Settings › Hardware, and listens only while a DS game is playing. Or turn on the pause menu's Blow Button and hold it to blow.",
+      "Battery Saver: while Low Power Mode is on, 3DS games open at their own resolution and fast forward goes up to 2x. Settings › Hardware shows when it's working.",
+      "3DS games now show a note in Game Settings: they must be unencrypted copies, and some may run below full speed."
+    ]
+  },
+  {
     "version": "0.9.2",
     "notes": [
       "Continue Playing widget for the Home Screen, in small and medium sizes: the last game you played (the medium size also shows the three before it). Tap a game to jump straight back in. To add it, touch and hold the Home Screen, tap +, and choose PocketPlay."

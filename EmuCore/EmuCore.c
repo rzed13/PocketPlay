@@ -27,6 +27,8 @@
 #include <mgba/core/version.h>
 #include <mgba-util/vfs.h>
 #include <mgba/core/log.h>
+#include <mgba/internal/gba/gba.h>
+#include <mgba/internal/gb/gb.h>
 #include <stdarg.h>
 
 /* mGBA prints every BIOS call, DMA and register write by default: thousands of lines a
@@ -65,7 +67,25 @@ struct EmuCore {
     unsigned height;
     double sample_rate;
     char *save_path;   // battery save file, for emu_flush_save
+    // mGBA's tilt, gyro and rumble hooks (cartridge hardware), fed by emu_set_motion.
+    struct mRotationSource rotation;
+    struct mRumble rumble;
+    int32_t tilt_x, tilt_y, gyro_z;
+    int rumble_on;          // the motor's state
+    unsigned rumble_hits;   // times it was switched on since emu_take_rumble
 };
+
+// MARK: Cartridge hardware (mGBA)
+
+#define EMU_OF(field, pointer) ((EmuCore *) ((char *) (pointer) - offsetof(EmuCore, field)))
+static int32_t read_tilt_x(struct mRotationSource *source) { return EMU_OF(rotation, source)->tilt_x; }
+static int32_t read_tilt_y(struct mRotationSource *source) { return EMU_OF(rotation, source)->tilt_y; }
+static int32_t read_gyro_z(struct mRotationSource *source) { return EMU_OF(rotation, source)->gyro_z; }
+static void set_rumble(struct mRumble *rumble, int enable) {
+    EmuCore *emu = EMU_OF(rumble, rumble);
+    if (enable && !emu->rumble_on) emu->rumble_hits++;
+    emu->rumble_on = enable;
+}
 
 static void set_error(char *error, size_t len, const char *message) {
     if (error && len > 0) {
@@ -139,6 +159,9 @@ static bool is_nds(const char *path) {
 static char *ds_firmware_path = NULL;
 static uint32_t ds_dns_server = 0;
 static bool ds_wifi = false;
+static bool ds_rumble_pak = true;
+
+void emu_set_ds_rumble_pak(bool plugged) { ds_rumble_pak = plugged; }
 
 void emu_set_ds_options(const char *firmware_path, uint32_t dns_server, bool wifi) {
     free(ds_firmware_path);
@@ -254,7 +277,7 @@ EmuCore *emu_create_with_core(EmuCoreKind kind,
         return emu;
     }
     if (platform == EmuPlatformNDS) {
-        NDSOptions options = { ds_firmware_path, ds_dns_server, ds_wifi };
+        NDSOptions options = { ds_firmware_path, ds_dns_server, ds_wifi, ds_rumble_pak };
         NDSCore *nds = nds_create(rom_path, save_path, &options, audio_sample_rate, error, error_len);
         if (!nds) {
             return NULL;
@@ -355,6 +378,13 @@ EmuCore *emu_create(const char *rom_path, const char *save_path,
     // big decorative border around the picture; show just the game screen.
     mCoreConfigSetDefaultIntValue(&core->config, "sgb.borders", 0);
     mCoreLoadConfig(core);
+
+    emu->rotation.readTiltX = read_tilt_x;
+    emu->rotation.readTiltY = read_tilt_y;
+    emu->rotation.readGyroZ = read_gyro_z;
+    emu->rumble.setRumble = set_rumble;
+    core->setPeripheral(core, mPERIPH_ROTATION, &emu->rotation);
+    core->setPeripheral(core, mPERIPH_RUMBLE, &emu->rumble);
 
     core->setVideoBuffer(core, video, MAX_WIDTH);
     core->setAudioBufferSize(core, AUDIO_BUFFER_SAMPLES);
@@ -712,4 +742,58 @@ bool emu_load_state(EmuCore *emu, const char *path) {
     bool ok = mCoreLoadStateNamed(emu->core, vf, SAVESTATE_RTC);
     vf->close(vf);
     return ok;
+}
+
+// MARK: Cartridge hardware
+
+uint32_t emu_sensors(const EmuCore *emu) {
+    if (emu->snes || emu->n3ds) return 0;
+    if (emu->nds) return EmuSensorMic | (ds_rumble_pak ? EmuSensorRumble : 0);
+    if (emu->sb) return sb_sensors(emu->sb);
+    uint32_t sensors = 0;
+    if (emu->core->platform(emu->core) == mPLATFORM_GBA) {
+        const struct GBA *gba = emu->core->board;
+        uint32_t devices = gba->memory.hw.devices;
+        if (devices & HW_TILT) sensors |= EmuSensorTilt;
+        if (devices & HW_GYRO) sensors |= EmuSensorGyro;
+        if (devices & HW_RUMBLE) sensors |= EmuSensorRumble;
+    } else {
+        const struct GB *gb = emu->core->board;
+        if (gb->memory.mbcType == GB_MBC7) sensors |= EmuSensorTilt;
+        if (gb->memory.mbcType == GB_MBC5_RUMBLE) sensors |= EmuSensorRumble;
+    }
+    return sensors;
+}
+
+static int32_t clamp_sensor(double value) {
+    return value > 2.0e9 ? 2000000000 : value < -2.0e9 ? -2000000000 : (int32_t) value;
+}
+
+void emu_set_motion(EmuCore *emu, float x, float y, float turn) {
+    if (emu->sb) { sb_set_motion(emu->sb, x, y); return; }
+    if (!emu->core) return;
+    // mGBA's scale (as its own front ends use it): about 450 sensor steps per g
+    // on the GBA's tilt sensor; the Game Boy's MBC7 reads in finer steps, so
+    // about 112 steps per g there, as on the real cartridge.
+    double perG = emu->core->platform(emu->core) == mPLATFORM_GBA ? 1.9e9 : 2.35e8;
+    emu->tilt_x = clamp_sensor(x * perG);
+    emu->tilt_y = clamp_sensor(-y * perG);
+    emu->gyro_z = clamp_sensor(-turn * 5.5e8);
+}
+
+float emu_take_rumble(EmuCore *emu) {
+    if (emu->nds) return nds_take_rumble(emu->nds) ? 1 : 0;
+    if (emu->sb) return sb_take_rumble(emu->sb);
+    if (!emu->core) return 0;
+    float level = (emu->rumble_on || emu->rumble_hits) ? 1 : 0;
+    emu->rumble_hits = 0;
+    return level;
+}
+
+void emu_feed_mic(EmuCore *emu, const int16_t *samples, size_t count) {
+    if (emu->nds) nds_mic_feed(emu->nds, samples, count);
+}
+
+void emu_set_mic_blow(EmuCore *emu, bool blowing) {
+    if (emu->nds) nds_mic_blow(emu->nds, blowing);
 }

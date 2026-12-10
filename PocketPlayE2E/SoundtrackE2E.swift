@@ -15,7 +15,7 @@ final class SoundtrackE2E: XCTestCase {
     func testPlayASoundtrack() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-silentAudio", "YES", "-saveSyncService", "none"]
+        app.launchArguments = ["-silentAudio", "YES", "-userGuideShown", "YES", "-saveSyncService", "none"]
         app.launch()
         let music = app.buttons["Soundtracks"].firstMatch
         XCTAssertTrue(music.waitForExistence(timeout: 20))
