@@ -73,7 +73,6 @@ The bundle IDs (`com.pocketplayw5k99ft74j.*`) and the signing team are set in
 - Sync through iCloud Drive or Google Drive, in versioned records: each game, its battery save and each state. A file missing on a device is fetched, never deleted from the cloud; a device that never synced a game fetches its save or asks, never sends over it; a blank save counts as none; a game's newest save is fetched before it starts. A game changed on two devices waits for you to choose. The cloud keeps each record's last 5 versions
 - Game sync (off until turned on in Settings › Save Sync): the player's own game files go to their own devices through the same account, matched by SHA-1, on Wi-Fi unless mobile data is allowed. Deleting a game or a state deletes it on every device; Games in the Cloud › Recently Deleted brings it back for 30 days. There's no catalog of games and nothing is shared between people
 - Link cable for Game Boy, Game Boy Color and GBA games: two games on one phone, or two nearby phones linked wirelessly (MultipeerConnectivity, no internet needed)
-- Soundtrack player for game music files (.gbs, .gsf/.minigsf and .spc)
 - Cartridge hardware through the phone: tilt and gyro sensors (CoreMotion), rumble cartridges and the DS Rumble Pak (Core Haptics, or a controller's haptics), and the DS microphone (off until turned on; a hold-to-blow button otherwise)
 - Battery Saver: in Low Power Mode, 3DS games open at their own resolution and fast forward stops at 2x
 - A short user guide on first launch, and in Settings › User Guide

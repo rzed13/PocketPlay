@@ -43,4 +43,3 @@ AuthKey_*.p8
 Vendor/melonDS/
 Vendor/melonDS.xcframework/
 *.nds
-Vendor/snes_spc/

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 rzed13
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# One-time setup: fetches the pinned mGBA, SameBoy, bsnes, melonDS, Azahar and snes_spc sources and
+# One-time setup: fetches the pinned mGBA, SameBoy, bsnes, melonDS and Azahar sources and
 # checks for build tools.
 set -euo pipefail
 
@@ -14,10 +14,6 @@ SAMEBOY_TAG="v1.0.5"
 BSNES_COMMIT="4412031b8afb4f6b5d983ba1b72822dd9cdd3962"
 MELONDS_TAG="1.1"    # Keep in sync with CreditsView.swift
 AZAHAR_TAG="2127.1"
-# snes_spc, blargg's SNES sound emulator (LGPL-2.1-or-later), from its maintained home in
-# Game_Music_Emu. Keep in sync with CreditsView.swift and THIRD_PARTY_NOTICES.md.
-GME_TAG="0.6.6"
-GME_SHA256="26cc300d0259b694fa228502a51e5cda9c9897d6a82389fb93ce7a261511708d"
 AZAHAR_SHA256="09e50e7a9e4ed843cb3425cc484b65209d61e5ffd22d68577ce07707580adca5"
 
 for tool in cmake xcodegen git; do
@@ -30,24 +26,6 @@ done
 if [ ! -d "$ROOT/Vendor/mgba/.git" ]; then
     echo "==> Fetching mGBA $MGBA_TAG"
     git clone --depth 1 --branch "$MGBA_TAG" https://github.com/mgba-emu/mgba.git "$ROOT/Vendor/mgba"
-fi
-
-# snes_spc (the SPC music player): only its own files, unmodified, and the
-# licence. The rest of Game_Music_Emu isn't needed.
-if [ ! -f "$ROOT/Vendor/snes_spc/Snes_Spc.cpp" ]; then
-    echo "==> Fetching snes_spc (Game_Music_Emu $GME_TAG)"
-    tmp="$(mktemp -d)"
-    curl -fL --retry 3 -o "$tmp/gme.tar.gz" \
-        "https://codeload.github.com/libgme/game-music-emu/tar.gz/refs/tags/$GME_TAG"
-    echo "$GME_SHA256  $tmp/gme.tar.gz" | shasum -a 256 -c -
-    mkdir -p "$ROOT/Vendor/snes_spc"
-    top="game-music-emu-$GME_TAG"
-    tar -xzf "$tmp/gme.tar.gz" -C "$ROOT/Vendor/snes_spc" --strip-components 2 \
-        "$top/gme/Snes_Spc.cpp" "$top/gme/Snes_Spc.h" "$top/gme/Spc_Cpu.cpp" "$top/gme/Spc_Cpu.h" \
-        "$top/gme/Spc_Dsp.cpp" "$top/gme/Spc_Dsp.h" "$top/gme/Spc_Filter.cpp" "$top/gme/Spc_Filter.h" \
-        "$top/gme/blargg_common.h" "$top/gme/blargg_config.h" "$top/gme/blargg_endian.h" "$top/gme/blargg_source.h"
-    tar -xzf "$tmp/gme.tar.gz" -C "$ROOT/Vendor/snes_spc" --strip-components 1 "$top/license.txt" "$top/readme.txt"
-    rm -rf "$tmp"
 fi
 
 # SameBoy: only Core/ and BootROMs/ (Expat licence) are kept. Its iOS/ and

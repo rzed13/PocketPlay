@@ -28,10 +28,6 @@ final class AudioOutput {
     /// (for simulator runs and screenshots), so nothing plays out of the Mac's speakers.
     static let isSilenced: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         || UserDefaults.standard.bool(forKey: "silentAudio")
-    /// Keep playing with the app in the background (the soundtrack player).
-    /// The app may run in the background for that, so every other sound
-    /// stops when it leaves the screen, as before.
-    var playsInBackground = false
     /// This game's volume (its own settings), 0...1.
     var volume: Float = 1 { didSet { sourceNode?.volume = volume } }
 
@@ -103,7 +99,7 @@ final class AudioOutput {
         })
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
                                             queue: .main) { [weak self] _ in
-            guard let self, !self.playsInBackground else { return }
+            guard let self else { return }
             self.engine.pause()
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,

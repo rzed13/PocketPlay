@@ -127,17 +127,6 @@ struct CreditsView: View {
                     .font(.subheadline)
             }
             .id(Entry.melonDS)
-            Section("SNES Music") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("snes_spc (Game_Music_Emu 0.6.6)").font(.headline)
-                    Text("Copyright © 2004-2007 Shay Green. Licensed under the GNU Lesser General Public License v2.1 or later. Plays .spc files in the soundtrack player, unmodified.")
-                        .font(.subheadline)
-                }
-                Link("Source code for this version", destination: URL(string: "https://github.com/libgme/game-music-emu/tree/0.6.6")!)
-                NavigationLink("GNU LGPL 2.1") {
-                    LicenseTextView(title: "snes_spc", file: "snes_spc-LICENSE")
-                }
-            }
             Section("3DS Core") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Azahar \(EmulationCore.azahar.version)").font(.headline)
