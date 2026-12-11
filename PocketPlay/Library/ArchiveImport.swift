@@ -13,23 +13,53 @@ struct ImportSummary: Equatable {
     var duplicates: [String] = []
     /// Not a game PocketPlay plays, with why.
     var skipped: [String] = []
+    /// Titles of games that got a save from the import.
+    var savesAdded: [String] = []
+    /// Titles of games that already had this very save.
+    var savesUnchanged: [String] = []
+    /// Titles of games that already had a different save: the player chooses which to keep.
+    var savesToChoose: [String] = []
+    /// Saves that match no game yet: the library asks which game each is for.
+    var savesUnmatched: [String] = []
 
-    var isEmpty: Bool { imported.isEmpty && duplicates.isEmpty && skipped.isEmpty }
+    var hasSaves: Bool { !(savesAdded.isEmpty && savesUnchanged.isEmpty && savesToChoose.isEmpty && savesUnmatched.isEmpty) }
+    var isEmpty: Bool { imported.isEmpty && duplicates.isEmpty && skipped.isEmpty && !hasSaves }
 
     mutating func add(_ other: ImportSummary) {
         imported += other.imported
         duplicates += other.duplicates
         skipped += other.skipped
+        savesAdded += other.savesAdded
+        savesUnchanged += other.savesUnchanged
+        savesToChoose += other.savesToChoose
+        savesUnmatched += other.savesUnmatched
     }
 
+    /// Saves that wait on the player (a choice, or which game they're for).
+    var needsAnswer: Bool { !savesToChoose.isEmpty || !savesUnmatched.isEmpty }
+
     var title: String {
-        imported.isEmpty ? "No New Games" : imported.count == 1 ? "1 Game Imported" : "\(imported.count) Games Imported"
+        if !imported.isEmpty { return imported.count == 1 ? "1 Game Imported" : "\(imported.count) Games Imported" }
+        if !savesAdded.isEmpty { return savesAdded.count == 1 ? "1 Save Imported" : "\(savesAdded.count) Saves Imported" }
+        if needsAnswer { return "Saves Need Your Choice" }
+        if !savesUnchanged.isEmpty { return "Saves Already Up to Date" }
+        return "No New Games"
     }
 
     var message: String {
         var lines: [String] = []
         if !imported.isEmpty { lines.append("Added: " + Self.list(imported)) }
         if !duplicates.isEmpty { lines.append("Already in your library: " + Self.list(duplicates)) }
+        if !savesAdded.isEmpty { lines.append("Saves added for: " + Self.list(savesAdded)) }
+        if !savesUnchanged.isEmpty { lines.append("Already had this save: " + Self.list(savesUnchanged)) }
+        if !savesToChoose.isEmpty {
+            lines.append("These games already have a different save: " + Self.list(savesToChoose)
+                         + ".\nBack in the library you choose which to keep. A save that gets replaced is copied to Sync Backups first.")
+        }
+        if !savesUnmatched.isEmpty {
+            lines.append("No game in your library matches: " + Self.list(savesUnmatched)
+                         + ".\nBack in the library you're asked which game each is for. Add the game first if it isn't there.")
+        }
         if !skipped.isEmpty { lines.append("Skipped:\n" + skipped.prefix(8).joined(separator: "\n")
                                            + (skipped.count > 8 ? "\n…and \(skipped.count - 8) more" : "")) }
         return lines.joined(separator: "\n\n")
@@ -63,7 +93,7 @@ enum GameFileFinder {
             extractZip(url, scratch: scratch, skip: skip, add: add)
         } else if ext == "7z" {
             extract7z(url, scratch: scratch, skip: skip, add: add)
-        } else if GamePlatform(fileExtension: ext) != nil || ext == "sav" {
+        } else if GamePlatform(fileExtension: ext) != nil || DeltaSave.isSaveFile(url.lastPathComponent) {
             add(url, url.lastPathComponent)
         } else {
             skip("\(url.lastPathComponent): not a game file")
@@ -71,7 +101,7 @@ enum GameFileFinder {
     }
 
     private static func playable(_ name: String) -> Bool {
-        GamePlatform(fileExtension: (name as NSString).pathExtension) != nil
+        GamePlatform(fileExtension: (name as NSString).pathExtension) != nil || DeltaSave.isSaveFile(name)
     }
 
     private static func extractZip(_ url: URL, scratch: URL, skip: (String) -> Void, add: (URL, String) -> Void) {

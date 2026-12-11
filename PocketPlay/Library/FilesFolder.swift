@@ -257,8 +257,10 @@ extension GameLibrary {
     /// Takes a dropped save for a game: used if the game has none (or only a
     /// blank one), skipped if it's the same, otherwise kept aside for the player
     /// to choose. A copied cloud folder's states fill empty slots.
-    func importSave(_ url: URL, into game: Game, move: Bool) throws {
-        guard let sha1 = game.sha1 else { return }
+    @discardableResult
+    func importSave(_ url: URL, into game: Game, move: Bool) throws -> SaveImportOutcome {
+        guard let sha1 = game.sha1 else { return .unavailable }
+        var outcome = SaveImportOutcome.same
         let fm = FileManager.default
         let processed = backupsFolder
             .appendingPathComponent(SyncEngine.stampFormatter.string(from: Date()) + " Imported", isDirectory: true)
@@ -266,7 +268,7 @@ extension GameLibrary {
         let current = saveURL(for: game)
         let hasSave = fm.fileExists(atPath: current.path) && !FileHash.isBlank(current)
         if !hasSave {
-            guard !OpenGames.shared.contains(sha1) else { return }
+            guard !OpenGames.shared.contains(sha1) else { return .unavailable }
             if fm.fileExists(atPath: current.path) {
                 try fm.createDirectory(at: processed, withIntermediateDirectories: true)
                 try fm.copyItem(at: current, to: unusedURL(in: processed, named: "Blank - " + baseName(game) + ".sav"))
@@ -275,6 +277,7 @@ extension GameLibrary {
             guard try FileHash.sha256(of: current) == FileHash.sha256(of: url) else {
                 throw SyncError.server("The save couldn't be copied.")
             }
+            outcome = .added
         } else if try FileHash.sha256(of: current) != FileHash.sha256(of: url) {
             try fm.createDirectory(at: importsFolder, withIntermediateDirectories: true)
             try replaceFile(at: importsFolder.appendingPathComponent(sha1 + ".sav"), with: url)
@@ -282,13 +285,14 @@ extension GameLibrary {
             pendingSaveImports.append(SaveImport(gameID: sha1, title: game.title, droppedName: url.lastPathComponent,
                                                  droppedAt: Date()))
             SaveImport.save(pendingSaveImports, to: importsFolder)
+            outcome = .needsChoice
         }
         // A copy of a cloud folder ("<Game>/<Game>.sav" with States/ beside it) brings its states.
         let parent = url.deletingLastPathComponent()
         let isGameFolder = parent.standardizedFileURL.path != savesFolder.standardizedFileURL.path
             && !parent.lastPathComponent.hasPrefix("Saves")
         if isGameFolder { importStates(from: parent.appendingPathComponent("States", isDirectory: true), into: game) }
-        guard move else { return }
+        guard move else { return outcome }
         try fm.createDirectory(at: processed, withIntermediateDirectories: true)
         let moving = isGameFolder ? parent : url
         try fm.moveItem(at: moving, to: unusedURL(in: processed, named: moving.lastPathComponent))
@@ -298,6 +302,7 @@ extension GameLibrary {
             .allSatisfy({ $0.hasPrefix(".") }) == true {
             try? fm.removeItem(at: holder)
         }
+        return outcome
     }
 
     /// States from a cloud folder copy ("resume.ss", "slot-3.ss"…) go into the game's empty slots.

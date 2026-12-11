@@ -15,7 +15,7 @@ You need a Mac with Xcode, plus Homebrew for three tools:
 
 ```sh
 brew install cmake xcodegen rgbds
-cd ~/Documents/PocketPlay
+cd ~/Documents/PocketPlay/PocketPlay
 ./scripts/setup.sh           # downloads mGBA 0.10.5, SameBoy 1.0.5, bsnes, melonDS and Azahar into Vendor/
 ./scripts/build-mgba.sh      # builds Vendor/mGBA.xcframework (a few minutes)
 ./scripts/build-sameboy.sh   # builds Vendor/SameBoy.xcframework and its boot ROMs

@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.3",
+    "notes": [
+      "Import from Delta: Settings › Import from Delta brings in your in-game saves. Export a save from Delta (touch and hold a game › Manage Save File › Export Save File), or pick your Delta Sync folder, and each save goes to its game. A game that already has a save asks you first, and a replaced save is backed up. Delta's save states can't be used outside Delta, so they don't come over."
+    ]
+  },
+  {
     "version": "0.10.2",
     "notes": [
       "The soundtrack player is gone: the ♫ button, playing .gbs, .gsf and .spc music, and its lock-screen controls. Any music files you added stay in Files › PocketPlay › Music, untouched."

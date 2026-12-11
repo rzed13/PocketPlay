@@ -341,6 +341,73 @@ final class LibraryFeaturesTests: XCTestCase {
         let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: library.incomingFolder.path)) ?? []
         XCTAssertTrue(leftovers.isEmpty, "\(leftovers)")
     }
+
+    // MARK: Importing from Delta
+
+    func testDeltaSyncNamesAreRecognised() {
+        let hash = "0123456789abcdef0123456789abcdef01234567"
+        XCTAssertEqual(DeltaSave.gameHash(inName: "GameSave-\(hash.uppercased())"), hash)
+        XCTAssertEqual(DeltaSave.gameHash(inName: "GameSave-\(hash).sav"), hash)
+        XCTAssertNil(DeltaSave.gameHash(inName: "GameSave-1234"))
+        XCTAssertNil(DeltaSave.gameHash(inName: "Game-\(hash)"))
+        XCTAssertTrue(DeltaSave.isSaveFile("Pokemon.srm"))
+        XCTAssertTrue(DeltaSave.isSaveFile("GameSave-\(hash)"))
+        XCTAssertFalse(DeltaSave.isSaveFile("notes.txt"))
+    }
+
+    func testDeltaSavesGoToTheirGamesAndNeverReplaceWithoutAsking() throws {
+        let library = makeLibrary()
+        let game = try addGame(library, title: "QUEST")
+        let sha1 = try XCTUnwrap(game.sha1)
+        let picked = folder.appendingPathComponent("Delta", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        let first = Data(repeating: 0x11, count: 8192)
+        try first.write(to: picked.appendingPathComponent("GameSave-\(sha1.uppercased())"))
+        try Data(repeating: 0x22, count: 8192).write(to: picked.appendingPathComponent("GameSave-" + String(repeating: "a", count: 40)))
+        try Data().write(to: picked.appendingPathComponent("Empty.sav"))
+
+        // By fingerprint: the save is added; one for a game that isn't here waits to be assigned.
+        var summary = library.importItems([picked])
+        XCTAssertEqual(summary.savesAdded, ["QUEST"])
+        XCTAssertEqual(summary.savesUnmatched.count, 1)
+        XCTAssertEqual(summary.skipped.count, 1, "the empty save")
+        XCTAssertEqual(summary.title, "1 Save Imported")
+        XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), first)
+        XCTAssertEqual(library.unmatchedSaves.count, 1)
+
+        // The same again changes nothing.
+        summary = library.importItems([picked.appendingPathComponent("GameSave-\(sha1.uppercased())")])
+        XCTAssertEqual(summary.savesUnchanged, ["QUEST"])
+        XCTAssertEqual(summary.title, "Saves Already Up to Date")
+
+        // A different save for a game that has one is kept aside, and the game's save stays.
+        let other = Data(repeating: 0x33, count: 8192)
+        let second = folder.appendingPathComponent("Other", isDirectory: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        try other.write(to: second.appendingPathComponent("QUEST.sav"))
+        summary = library.importItems([second])
+        XCTAssertEqual(summary.savesToChoose, ["QUEST"])
+        XCTAssertTrue(summary.needsAnswer)
+        XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), first)
+        XCTAssertEqual(library.pendingSaveImports.count, 1)
+
+        // Choosing the imported one backs the old one up.
+        XCTAssertTrue(library.resolveImport(library.pendingSaveImports[0], useImported: true))
+        XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), other)
+        let backups = (try? FileManager.default.subpathsOfDirectory(atPath: library.backupsFolder.path)) ?? []
+        XCTAssertTrue(backups.contains { $0.hasSuffix("Replaced - QUEST.sav") }, "\(backups)")
+    }
+
+    func testSavesInAZipAndSrmFilesAreFound() throws {
+        let library = makeLibrary()
+        let game = try addGame(library, title: "QUEST")
+        let save = Data(repeating: 0x44, count: 4096)
+        let url = folder.appendingPathComponent("export.zip")
+        try zip([("Delta/QUEST.srm", save), ("readme.txt", Data("hi".utf8))]).write(to: url)
+        let summary = library.importItems([url])
+        XCTAssertEqual(summary.savesAdded, ["QUEST"])
+        XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), save)
+    }
 }
 
 /// Favorites, settings and patches sync between devices.

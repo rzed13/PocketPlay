@@ -29,6 +29,7 @@ struct SettingsView: View {
                     Toggle("Resume Where You Left Off", isOn: $resume)
                     NavigationLink("Gameplay") { GameplaySettingsView() }
                     NavigationLink("Library") { LibrarySettingsView() }
+                    NavigationLink("Import from Delta") { DeltaImportView() }
                     if DuoLidSetting.applies {
                         Toggle("Pause DS Games When Closed", isOn: $pauseWhenDuoClosed)
                     }

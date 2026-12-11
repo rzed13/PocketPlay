@@ -26,8 +26,8 @@ extension GameLibrary {
             }
             GameFileFinder.walk(url, scratch: scratch, skip: { summary.skipped.append($0) }) { file, name in
                 do {
-                    if file.pathExtension.lowercased() == "sav" {
-                        try importSave(file, move: false)
+                    if DeltaSave.isSaveFile(name) {
+                        importPickedSave(file, name: name, into: &summary)
                         return
                     }
                     let count = games.count
@@ -46,6 +46,37 @@ extension GameLibrary {
         refreshFilesFolder()
         fetchMissingArtwork()
         return summary
+    }
+
+    /// A save the player picked (a Delta export, a Delta Sync file, a .sav or .srm): given to the
+    /// game it belongs to, found by Delta Sync's SHA-1 name or else by name. With none found it goes
+    /// to the Files app's Saves folder, where the library asks which game it is for. A game's
+    /// own save is never replaced without the player choosing (see `importSave`).
+    func importPickedSave(_ file: URL, name: String, into summary: inout ImportSummary) {
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 else {
+            summary.skipped.append("\(name): the save is empty")
+            return
+        }
+        let game = DeltaSave.gameHash(inName: name).flatMap { game(sha1: $0) } ?? matchingGame(for: file)
+        do {
+            if let game {
+                switch try importSave(file, into: game, move: false) {
+                case .added: summary.savesAdded.append(game.title)
+                case .same: summary.savesUnchanged.append(game.title)
+                case .needsChoice: summary.savesToChoose.append(game.title)
+                case .unavailable: summary.skipped.append("\(game.title): close the game, then import its save again")
+                }
+            } else {
+                let stem = DeltaSave.gameHash(inName: name).map { "Delta Save \($0.prefix(8))" }
+                    ?? (name as NSString).deletingPathExtension
+                try FileManager.default.createDirectory(at: savesFolder, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: file, to: unusedURL(in: savesFolder, named: Self.safeName(stem) + ".sav"))
+                summary.savesUnmatched.append(name)
+            }
+        } catch {
+            summary.skipped.append("\(name): \(error.localizedDescription)")
+        }
     }
 
     // MARK: Extras
