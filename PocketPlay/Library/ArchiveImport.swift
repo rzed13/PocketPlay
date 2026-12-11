@@ -95,6 +95,10 @@ enum GameFileFinder {
             extract7z(url, scratch: scratch, skip: skip, add: add)
         } else if GamePlatform(fileExtension: ext) != nil || DeltaSave.isSaveFile(url.lastPathComponent) {
             add(url, url.lastPathComponent)
+        } else if ext == "svs" {
+            skip("\(url.lastPathComponent): a Delta save state, which only works in Delta. Export the game's own save instead")
+        } else if ext == "icloud" {
+            skip("\(url.lastPathComponent): not downloaded from iCloud yet. Open it in Files to download it, then try again")
         } else {
             skip("\(url.lastPathComponent): not a game file")
         }

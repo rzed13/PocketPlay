@@ -398,6 +398,57 @@ final class LibraryFeaturesTests: XCTestCase {
         XCTAssertTrue(backups.contains { $0.hasSuffix("Replaced - QUEST.sav") }, "\(backups)")
     }
 
+    func testDesmumeDsvFooterIsStripped() throws {
+        let library = makeLibrary()
+        let game = try addGame(library, title: "QUEST")
+        let raw = Data((0..<8192).map { UInt8($0 % 251) })
+        let footer = Data("|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:".utf8)
+            + Data(repeating: 0, count: 24) + Data("|-DESMUME SAVE-|".utf8)
+        XCTAssertEqual(footer.count, 122)
+        XCTAssertEqual(DeltaSave.rawSave(from: raw + footer), raw)
+        XCTAssertEqual(DeltaSave.rawSave(from: raw), raw, "no footer: unchanged")
+        let url = folder.appendingPathComponent("QUEST.dsv")
+        try (raw + footer).write(to: url)
+        let summary = library.importItems([url])
+        XCTAssertEqual(summary.savesAdded, ["QUEST"])
+        XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), raw)
+        // Opened from another app (the library's own open-in path) takes the same route.
+        let again = folder.appendingPathComponent("Other/QUEST.dsv")
+        try FileManager.default.createDirectory(at: again.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (raw + footer).write(to: again)
+        XCTAssertTrue(library.importFiles([again]).isEmpty)
+    }
+
+    func testDeltaListShowsGamesPicksTheNewestAndImportsTheTicked() async throws {
+        let library = makeLibrary()
+        let game = try addGame(library, title: "QUEST")
+        let sha1 = try XCTUnwrap(game.sha1)
+        let picked = folder.appendingPathComponent("Sync", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        let old = picked.appendingPathComponent("GameSave-\(sha1)"), new = picked.appendingPathComponent("QUEST.sav")
+        try Data(repeating: 1, count: 2048).write(to: old)
+        try Data(repeating: 2, count: 2048).write(to: new)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -86_400)], ofItemAtPath: old.path)
+        let stranger = picked.appendingPathComponent("GameSave-" + String(repeating: "b", count: 40))
+        try Data(repeating: 3, count: 2048).write(to: stranger)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -172_800)], ofItemAtPath: stranger.path)
+        try Data("state".utf8).write(to: picked.appendingPathComponent("Quest.svs"))
+        let model = DeltaImportModel()
+        model.scan([picked], library: library)
+        for _ in 0..<100 where model.scanning || model.candidates.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(model.candidates.count, 3)
+        XCTAssertTrue(model.skipped.contains { $0.contains("save state") })
+        XCTAssertEqual(model.readyCount, 1, "two saves for one game: the newer; the unknown hash waits for a game")
+        let unknown = try XCTUnwrap(model.candidates.first { $0.gameID == nil })
+        XCTAssertFalse(unknown.selected)
+        model.setGame(sha1, for: unknown.id)
+        XCTAssertEqual(model.readyCount, 1, "still one save for the game: the newest")
+        model.importSelected(into: library)
+        XCTAssertEqual(model.summary?.savesAdded, ["QUEST"])
+        XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), Data(repeating: 2, count: 2048))
+        XCTAssertTrue(model.candidates.isEmpty)
+    }
+
     func testSavesInAZipAndSrmFilesAreFound() throws {
         let library = makeLibrary()
         let game = try addGame(library, title: "QUEST")

@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 /// Settings › Import from Delta: brings in-game saves exported from, or synced by, the Delta emulator.
 struct DeltaImportView: View {
     @EnvironmentObject private var library: GameLibrary
+    @StateObject private var model = DeltaImportModel()
     @State private var picking = false
-    @State private var summary: ImportSummary?
 
     var body: some View {
         Form {
@@ -20,7 +20,30 @@ struct DeltaImportView: View {
                     Label("Choose Saves…", systemImage: "square.and.arrow.down")
                 }
             } footer: {
-                Text("Pick save files, a folder of them, or a .zip. Each save goes to its game: by the game's fingerprint where Delta Sync named it that way, otherwise by file name.")
+                Text("Pick save files (.sav, .srm, .dsv), a folder of them, or a .zip. You see each save with its game's name before anything is imported. Saves are matched by the game's fingerprint (Delta Sync names), then by file name; any left over you match yourself.")
+            }
+            if model.scanning {
+                Section { HStack { ProgressView(); Text("Reading saves…").padding(.leading, 8) } }
+            }
+            if !model.candidates.isEmpty {
+                Section {
+                    ForEach(model.candidates) { candidate in
+                        row(candidate)
+                    }
+                    Button {
+                        model.importSelected(into: library)
+                    } label: {
+                        Text(model.readyCount == 1 ? "Import 1 Save" : "Import \(model.readyCount) Saves").bold()
+                    }
+                    .disabled(model.readyCount == 0 || model.importing)
+                } header: {
+                    Text("Found \(model.candidates.count) \(model.candidates.count == 1 ? "Save" : "Saves")")
+                } footer: {
+                    Text("Tick the saves to import. A save whose game couldn't be found needs you to pick the game.")
+                }
+            }
+            if !model.skipped.isEmpty && !model.candidates.isEmpty {
+                Section("Skipped") { ForEach(model.skipped, id: \.self) { Text($0).font(.footnote) } }
             }
             Section("How") {
                 step("1", "Add your games to PocketPlay first (the + in the library). A save needs its game here.")
@@ -37,23 +60,70 @@ struct DeltaImportView: View {
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let urls): summary = library.importItems(urls)
-            case .failure(let error): summary = ImportSummary(skipped: [error.localizedDescription])
+            case .success(let urls): model.scan(urls, library: library)
+            case .failure(let error): model.summary = ImportSummary(skipped: [error.localizedDescription])
             }
         }
-        .alert(summary.map { $0.isEmpty ? "Nothing to Import" : $0.title } ?? "", isPresented: Binding(get: { summary != nil },
-                                                                     set: { if !$0 { summary = nil } })) {
-            Button("OK") { summary = nil }
+        .onDisappear { model.discard() }
+        .alert(model.summary.map { $0.isEmpty ? "Nothing to Import" : $0.title } ?? "",
+               isPresented: Binding(get: { model.summary != nil }, set: { if !$0 { model.summary = nil } })) {
+            Button("OK") { model.summary = nil }
         } message: {
             Text(message)
         }
     }
 
     private var message: String {
-        guard let summary else { return "" }
+        guard let summary = model.summary else { return "" }
         if summary.isEmpty { return "No save files were found in what you picked." }
         // Settings covers the library, which is where the questions are asked.
         return summary.message + (summary.needsAnswer ? "\n\nTap Done to go back to the library." : "")
+    }
+
+    private var games: [Game] {
+        library.games.filter { $0.sha1 != nil }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private func row(_ candidate: DeltaCandidate) -> some View {
+        let game = candidate.gameID.flatMap { library.game(sha1: $0) }
+        return HStack(alignment: .center, spacing: 12) {
+            Button {
+                model.setSelected(!candidate.selected, for: candidate.id)
+            } label: {
+                Image(systemName: candidate.selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(game == nil ? Color.secondary : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .disabled(game == nil)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(game?.title ?? candidate.name).font(.body).lineLimit(2)
+                Text(detail(candidate, game: game)).font(.caption).foregroundStyle(.secondary)
+                if let note = candidate.note { Text(note).font(.caption).foregroundStyle(.orange) }
+                if game != nil, library.hasSave(game!) {
+                    Text("This game already has a save. You'll choose which to keep.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Picker("Game", selection: Binding(get: { candidate.gameID ?? "" },
+                                                  set: { model.setGame($0.isEmpty ? nil : $0, for: candidate.id) })) {
+                    Text("No Game").tag("")
+                    ForEach(games) { game in Text("\(game.title) (\(game.platform.displayName))").tag(game.sha1 ?? "") }
+                }
+            } label: {
+                Text(game == nil ? "Pick Game" : "Change").font(.subheadline)
+            }
+        }
+    }
+
+    private func detail(_ candidate: DeltaCandidate, game: Game?) -> String {
+        var parts: [String] = []
+        if let game { parts.append(game.platform.displayName) }
+        parts.append(ByteCountFormatter.string(fromByteCount: Int64(candidate.size), countStyle: .file))
+        if let date = candidate.modified { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
+        if game != nil, candidate.name != game?.title { parts.append(candidate.name) }
+        return parts.joined(separator: " · ")
     }
 
     private func step(_ number: String, _ text: String) -> some View {

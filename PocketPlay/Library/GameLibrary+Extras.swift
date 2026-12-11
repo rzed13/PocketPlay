@@ -53,26 +53,57 @@ extension GameLibrary {
     /// to the Files app's Saves folder, where the library asks which game it is for. A game's
     /// own save is never replaced without the player choosing (see `importSave`).
     func importPickedSave(_ file: URL, name: String, into summary: inout ImportSummary) {
+        // A DeSmuME .dsv: the raw save is inside it, under the same name as a .sav.
+        if (name as NSString).pathExtension.lowercased() == "dsv" {
+            let fm = FileManager.default
+            let folder = incomingFolder.appendingPathComponent("Dsv-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: folder) }
+            let stem = (name as NSString).deletingPathExtension
+            let raw = folder.appendingPathComponent(Self.safeName(stem) + ".sav")
+            do {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try DeltaSave.rawSave(from: Data(contentsOf: file)).write(to: raw)
+            } catch {
+                summary.skipped.append("\(name): \(error.localizedDescription)")
+                return
+            }
+            importPickedSave(raw, name: stem + ".sav", into: &summary)
+            return
+        }
         let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0 else {
             summary.skipped.append("\(name): the save is empty")
             return
         }
-        let game = DeltaSave.gameHash(inName: name).flatMap { game(sha1: $0) } ?? matchingGame(for: file)
+        let game = deltaMatch(file, name: name)
         do {
             if let game {
-                switch try importSave(file, into: game, move: false) {
-                case .added: summary.savesAdded.append(game.title)
-                case .same: summary.savesUnchanged.append(game.title)
-                case .needsChoice: summary.savesToChoose.append(game.title)
-                case .unavailable: summary.skipped.append("\(game.title): close the game, then import its save again")
-                }
+                give(file, name: name, to: game, into: &summary)
             } else {
                 let stem = DeltaSave.gameHash(inName: name).map { "Delta Save \($0.prefix(8))" }
                     ?? (name as NSString).deletingPathExtension
                 try FileManager.default.createDirectory(at: savesFolder, withIntermediateDirectories: true)
                 try FileManager.default.copyItem(at: file, to: unusedURL(in: savesFolder, named: Self.safeName(stem) + ".sav"))
                 summary.savesUnmatched.append(name)
+            }
+        } catch {
+            summary.skipped.append("\(name): \(error.localizedDescription)")
+        }
+    }
+
+    /// The game a save file belongs to: Delta Sync's SHA-1 in its name, else its name.
+    func deltaMatch(_ file: URL, name: String) -> Game? {
+        DeltaSave.gameHash(inName: name).flatMap { game(sha1: $0) } ?? matchingGame(for: file)
+    }
+
+    /// Gives a game a save and records what happened (see `importSave` for when it asks first).
+    func give(_ file: URL, name: String, to game: Game, into summary: inout ImportSummary) {
+        do {
+            switch try importSave(file, into: game, move: false) {
+            case .added: summary.savesAdded.append(game.title)
+            case .same: summary.savesUnchanged.append(game.title)
+            case .needsChoice: summary.savesToChoose.append(game.title)
+            case .unavailable: summary.skipped.append("\(game.title): close the game, then import its save again")
             }
         } catch {
             summary.skipped.append("\(name): \(error.localizedDescription)")

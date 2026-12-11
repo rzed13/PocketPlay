@@ -23,9 +23,21 @@ enum DeltaSave {
         return String(name[hash]).lowercased()
     }
 
-    /// Whether a file is a battery save: .sav and .srm, or a Delta Sync name.
+    /// Whether a file is a battery save: .sav, .srm and DeSmuME's .dsv, or a Delta Sync name.
     static func isSaveFile(_ name: String) -> Bool {
-        GameLibrary.saveExtensions.contains((name as NSString).pathExtension.lowercased()) || gameHash(inName: name) != nil
+        let ext = (name as NSString).pathExtension.lowercased()
+        return GameLibrary.saveExtensions.contains(ext) || ext == "dsv" || gameHash(inName: name) != nil
+    }
+
+    private static let dsvMarker = Data("|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:".utf8)
+    private static let dsvEnd = Data("|-DESMUME SAVE-|".utf8)
+
+    /// A DS save as DeSmuME (.dsv) writes it is the raw save followed by a footer; the raw save is
+    /// what PocketPlay keeps. A file without the footer is returned as it is.
+    static func rawSave(from data: Data) -> Data {
+        guard data.suffix(dsvEnd.count) == dsvEnd,
+              let marker = data.range(of: dsvMarker, options: .backwards) else { return data }
+        return data.prefix(marker.lowerBound)
     }
 }
 

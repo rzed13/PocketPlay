@@ -175,8 +175,10 @@ final class GameLibrary: ObservableObject {
                 continue
             }
             do {
-                if url.pathExtension.lowercased() == "sav" {
-                    try importSave(url, move: false)
+                if DeltaSave.isSaveFile(url.lastPathComponent) {
+                    var summary = ImportSummary()
+                    importPickedSave(url, name: url.lastPathComponent, into: &summary)
+                    problems += summary.skipped
                 } else {
                     try importGame(url, move: false)
                 }

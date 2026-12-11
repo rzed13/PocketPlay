@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.10.4",
+    "notes": [
+      "Import from Delta now shows what it found before importing: each save with its game's name (not a hash), its console, size and date. Tick the ones you want, and pick the game yourself for any it couldn't match. If two saves are for the same game, only the newer one is ticked.",
+      "DS saves in .dsv files (from DeSmuME and Delta) import now. Saves picked with the library's + button go to their game instead of being skipped as \"not a game file\".",
+      "Delta save states (.svs) are now named as such in the skipped list, instead of just \"not a game file\"."
+    ]
+  },
+  {
     "version": "0.10.3",
     "notes": [
       "Import from Delta: Settings › Import from Delta brings in your in-game saves. Export a save from Delta (touch and hold a game › Manage Save File › Export Save File), or pick your Delta Sync folder, and each save goes to its game. A game that already has a save asks you first, and a replaced save is backed up. Delta's save states can't be used outside Delta, so they don't come over."
