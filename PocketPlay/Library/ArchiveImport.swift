@@ -15,6 +15,8 @@ struct ImportSummary: Equatable {
     var skipped: [String] = []
     /// Titles of games that got a save from the import.
     var savesAdded: [String] = []
+    /// Titles of games whose resume point was set aside so they start from the imported save.
+    var resumeCleared: [String] = []
     /// Titles of games that already had this very save.
     var savesUnchanged: [String] = []
     /// Titles of games that already had a different save: the player chooses which to keep.
@@ -30,6 +32,7 @@ struct ImportSummary: Equatable {
         duplicates += other.duplicates
         skipped += other.skipped
         savesAdded += other.savesAdded
+        resumeCleared += other.resumeCleared
         savesUnchanged += other.savesUnchanged
         savesToChoose += other.savesToChoose
         savesUnmatched += other.savesUnmatched
@@ -51,6 +54,10 @@ struct ImportSummary: Equatable {
         if !imported.isEmpty { lines.append("Added: " + Self.list(imported)) }
         if !duplicates.isEmpty { lines.append("Already in your library: " + Self.list(duplicates)) }
         if !savesAdded.isEmpty { lines.append("Saves added for: " + Self.list(savesAdded)) }
+        if !resumeCleared.isEmpty {
+            lines.append("Resume point set aside for: " + Self.list(resumeCleared)
+                         + ".\nThese games now start from the imported save, not where you left off. The old resume point is copied to Sync Backups.")
+        }
         if !savesUnchanged.isEmpty { lines.append("Already had this save: " + Self.list(savesUnchanged)) }
         if !savesToChoose.isEmpty {
             lines.append("These games already have a different save: " + Self.list(savesToChoose)

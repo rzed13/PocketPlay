@@ -38,7 +38,7 @@ struct DeltaImportView: View {
                     ForEach(library.pendingSaveImports) { pending in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(pending.title).font(.headline)
-                            Text("Already has a save. Keep it, or use \(pending.droppedName)? The one you don't use is copied to Sync Backups.")
+                            Text("Already has a save. Keep it, or use \(pending.droppedName)? The one you don't use is copied to Sync Backups. Using the imported save also sets the game's resume point aside, so it starts from that save.")
                                 .font(.footnote).foregroundStyle(.secondary)
                             HStack {
                                 Button("Keep Current Save") { choose(pending, useImported: false) }
@@ -119,6 +119,12 @@ struct DeltaImportView: View {
         library.games.filter { $0.sha1 != nil }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    /// Games a save of this size could belong to come first.
+    private func games(for candidate: DeltaCandidate) -> [Game] {
+        let likely = Set(DeltaSave.platforms(forSize: candidate.size))
+        return games.filter { likely.contains($0.platform) } + games.filter { !likely.contains($0.platform) }
+    }
+
     private func row(_ candidate: DeltaCandidate) -> some View {
         let game = candidate.gameID.flatMap { library.game(sha1: $0) }
         return HStack(alignment: .center, spacing: 12) {
@@ -132,7 +138,7 @@ struct DeltaImportView: View {
             .buttonStyle(.plain)
             .disabled(game == nil)
             VStack(alignment: .leading, spacing: 2) {
-                Text(game?.title ?? candidate.name).font(.body).lineLimit(2)
+                Text(game?.title ?? (candidate.isHashName ? "Unknown game" : candidate.name)).font(.body).lineLimit(2)
                 Text(detail(candidate, game: game)).font(.caption).foregroundStyle(.secondary)
                 if let note = candidate.note { Text(note).font(.caption).foregroundStyle(.orange) }
                 if game != nil, library.hasSave(game!) {
@@ -144,7 +150,7 @@ struct DeltaImportView: View {
                 Picker("Game", selection: Binding(get: { candidate.gameID ?? "" },
                                                   set: { model.setGame($0.isEmpty ? nil : $0, for: candidate.id) })) {
                     Text("No Game").tag("")
-                    ForEach(games) { game in Text("\(game.title) (\(game.platform.displayName))").tag(game.sha1 ?? "") }
+                    ForEach(games(for: candidate)) { game in Text("\(game.title) (\(game.platform.displayName))").tag(game.sha1 ?? "") }
                 }
             } label: {
                 Text(game == nil ? "Pick Game" : "Change").font(.subheadline)
@@ -157,7 +163,9 @@ struct DeltaImportView: View {
         if let game { parts.append(game.platform.displayName) }
         parts.append(ByteCountFormatter.string(fromByteCount: Int64(candidate.size), countStyle: .file))
         if let date = candidate.modified { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
+        if game == nil, candidate.size >= 262_144 { parts.append("looks like a DS save") }
         if game != nil, candidate.name != game?.title { parts.append(candidate.name) }
+        if game == nil, candidate.isHashName { parts.append(candidate.name) }
         return parts.joined(separator: " · ")
     }
 

@@ -348,6 +348,9 @@ final class LibraryFeaturesTests: XCTestCase {
         let hash = "0123456789abcdef0123456789abcdef01234567"
         XCTAssertEqual(DeltaSave.gameHash(inName: "GameSave-\(hash.uppercased())"), hash)
         XCTAssertEqual(DeltaSave.gameHash(inName: "GameSave-\(hash).sav"), hash)
+        XCTAssertEqual(DeltaSave.gameHash(inName: "\(hash).dsv"), hash, "a DS export named by its id")
+        XCTAssertTrue(DeltaSave.isSaveFile("\(hash).dsv"))
+        XCTAssertFalse(DeltaSave.isSaveFile(hash), "a bare hash with no extension is not claimed")
         XCTAssertNil(DeltaSave.gameHash(inName: "GameSave-1234"))
         XCTAssertNil(DeltaSave.gameHash(inName: "Game-\(hash)"))
         XCTAssertTrue(DeltaSave.isSaveFile("Pokemon.srm"))
@@ -475,6 +478,65 @@ final class LibraryFeaturesTests: XCTestCase {
         for _ in 0..<100 where model.scanning || model.result == nil { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(model.candidates.isEmpty)
         XCTAssertEqual(model.result?.skipped.count, 1)
+    }
+
+    func testImportingASaveSetsTheResumePointAsideAndKeepsOtherStates() throws {
+        let library = makeLibrary()
+        let game = try addGame(library, title: "QUEST")
+        let states = library.statesFolder(for: game)
+        try FileManager.default.createDirectory(at: states, withIntermediateDirectories: true)
+        try Data("old memory".utf8).write(to: states.appendingPathComponent("slot-0.ss"))
+        try Data("mine".utf8).write(to: states.appendingPathComponent("slot-3.ss"))
+        let url = folder.appendingPathComponent("QUEST.sav")
+        try Data(repeating: 9, count: 2048).write(to: url)
+        let summary = library.importItems([url])
+        XCTAssertEqual(summary.savesAdded, ["QUEST"])
+        XCTAssertEqual(summary.resumeCleared, ["QUEST"])
+        XCTAssertTrue(summary.message.contains("Resume point set aside"))
+        XCTAssertFalse(library.stateSlots(game).contains(0), "no resume point: a cold start loads the save")
+        XCTAssertTrue(library.stateSlots(game).contains(3), "the player's own states stay")
+        let backups = (try? FileManager.default.subpathsOfDirectory(atPath: library.backupsFolder.path)) ?? []
+        XCTAssertTrue(backups.contains { $0.hasSuffix("Resume Point/slot-0.ss") }, "\(backups)")
+        XCTAssertTrue(library.deletions.all.keys.contains { $0.kind == .state && $0.slot == 0 }, "sync won't bring it back")
+
+        // Choosing the imported save over an existing one does the same.
+        try Data("newer memory".utf8).write(to: states.appendingPathComponent("slot-0.ss"))
+        let other = folder.appendingPathComponent("Other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data(repeating: 8, count: 2048).write(to: other.appendingPathComponent("QUEST.sav"))
+        XCTAssertEqual(library.importItems([other]).savesToChoose, ["QUEST"])
+        XCTAssertTrue(library.stateSlots(game).contains(0), "nothing changes until the player chooses")
+        XCTAssertTrue(library.resolveImport(library.pendingSaveImports[0], useImported: true))
+        XCTAssertFalse(library.stateSlots(game).contains(0))
+    }
+
+    func testAnUnknownDeltaIdIsRememberedOnceTheGameIsPicked() async throws {
+        let defaults = UserDefaults.standard
+        let hash = "ce81046eda7d232513069519cb2085349896dec7"
+        defaults.removeObject(forKey: "deltaImport.knownGames")
+        defer { defaults.removeObject(forKey: "deltaImport.knownGames") }
+        let library = makeLibrary()
+        let game = try addGame(library, title: "QUEST")
+        let sha1 = try XCTUnwrap(game.sha1)
+        let picked = folder.appendingPathComponent("Exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        let url = picked.appendingPathComponent("\(hash).dsv")
+        try Data(repeating: 5, count: 524_288).write(to: url)
+        let model = DeltaImportModel()
+        model.scan([picked], library: library)
+        for _ in 0..<100 where model.scanning || model.candidates.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        let candidate = try XCTUnwrap(model.candidates.first)
+        XCTAssertNil(candidate.gameID, "Delta's id isn't a game's SHA-1 here")
+        XCTAssertTrue(candidate.isHashName)
+        XCTAssertEqual(DeltaSave.platforms(forSize: candidate.size), [.nds])
+        model.setGame(sha1, for: candidate.id)
+        model.importSelected(into: library)
+        XCTAssertEqual(model.result?.savesAdded, ["QUEST"])
+        // Next time the same id is that game, without asking.
+        let again = DeltaImportModel()
+        again.scan([picked], library: library)
+        for _ in 0..<100 where again.scanning || again.candidates.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(again.candidates.first?.gameID, sha1)
     }
 
     func testSavesInAZipAndSrmFilesAreFound() throws {

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.10.6",
+    "notes": [
+      "A save you import now takes effect. Games used to resume from their old resume point, which still held the old save's memory and wrote over the imported save. Importing a save (or choosing Use Imported Save) now sets that game's resume point aside, with a copy in Sync Backups, so it starts from the imported save. Save states you made are untouched.",
+      "Import from Delta: a save named only by Delta's id (like ce81…dec7.dsv, as a DS export is) now shows as \"Unknown game\" with its size and a hint of the console, and the game picker lists the likely games first. Once you pick the game, PocketPlay remembers that id, so the next import of it matches on its own."
+    ]
+  },
+  {
     "version": "0.10.5",
     "notes": [
       "Import from Delta keeps its result on the page: what was imported to which game, what needs your choice, and what was skipped and why, until you dismiss it. It used to show only a quick alert.",

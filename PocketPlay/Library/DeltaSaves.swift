@@ -12,15 +12,42 @@ import Foundation
 /// (.svs) are not read: they belong to Delta's own cores, and Delta itself says they
 /// can't be reliably imported anywhere else.
 enum DeltaSave {
-    /// "GameSave-<40 hex digits>", with or without an extension.
-    private static let syncedName = try! NSRegularExpression(pattern: #"^GameSave-([0-9a-f]{40})(\.[a-z0-9]{1,8})?$"#,
-                                                             options: [.caseInsensitive])
+    /// "GameSave-<40 hex digits>" (with or without an extension), or "<40 hex digits>.<extension>"
+    /// as a Delta export of a DS save can be named.
+    private static let syncedName = try! NSRegularExpression(
+        pattern: #"^(?:GameSave-([0-9a-f]{40})(?:\.[a-z0-9]{1,8})?|([0-9a-f]{40})\.[a-z0-9]{1,8})$"#, options: [.caseInsensitive])
 
-    /// The SHA-1 of the game a Delta Sync save file belongs to, or nil if the name isn't one.
+    /// The identifier a Delta file name carries (Delta's own id for the game), or nil if the name isn't one.
+    /// It is the SHA-1 of the game file as Delta read it, which isn't always the same as PocketPlay's
+    /// for the same game (a different dump of it), so it's matched with `remembered` as well.
     static func gameHash(inName name: String) -> String? {
         let range = NSRange(name.startIndex..., in: name)
-        guard let match = syncedName.firstMatch(in: name, range: range), let hash = Range(match.range(at: 1), in: name) else { return nil }
-        return String(name[hash]).lowercased()
+        guard let match = syncedName.firstMatch(in: name, range: range) else { return nil }
+        for group in [1, 2] {
+            if let hash = Range(match.range(at: group), in: name) { return String(name[hash]).lowercased() }
+        }
+        return nil
+    }
+
+    private static let rememberedKey = "deltaImport.knownGames"
+
+    /// The game (its SHA-1 here) the player said a Delta identifier is, from an earlier import.
+    static func remembered(_ hash: String, defaults: UserDefaults = .standard) -> String? {
+        (defaults.dictionary(forKey: rememberedKey) as? [String: String])?[hash]
+    }
+
+    static func remember(_ hash: String, as sha1: String, defaults: UserDefaults = .standard) {
+        var known = defaults.dictionary(forKey: rememberedKey) as? [String: String] ?? [:]
+        known[hash] = sha1
+        defaults.set(known, forKey: rememberedKey)
+    }
+
+    /// Consoles whose saves can be this size, to help pick the game for a save with no name.
+    static func platforms(forSize size: Int) -> [GamePlatform] {
+        if size < 4096 { return [.gb, .gbc, .gba, .snes, .nds] }
+        if size < 16_384 { return [.gb, .gbc, .gba, .nds] }
+        if size <= 131_072 { return [.gb, .gbc, .gba, .snes, .nds] }
+        return [.nds]
     }
 
     /// Whether a file is a battery save: .sav, .srm and DeSmuME's .dsv, or a Delta Sync name.

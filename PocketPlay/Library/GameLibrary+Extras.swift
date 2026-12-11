@@ -106,14 +106,20 @@ extension GameLibrary {
 
     /// The game a save file belongs to: Delta Sync's SHA-1 in its name, else its name.
     func deltaMatch(_ file: URL, name: String) -> Game? {
-        DeltaSave.gameHash(inName: name).flatMap { game(sha1: $0) } ?? matchingGame(for: file)
+        if let hash = DeltaSave.gameHash(inName: name) {
+            if let game = game(sha1: hash) ?? DeltaSave.remembered(hash).flatMap({ game(sha1: $0) }) { return game }
+        }
+        return matchingGame(for: file)
     }
 
     /// Gives a game a save and records what happened (see `importSave` for when it asks first).
     func give(_ file: URL, name: String, to game: Game, into summary: inout ImportSummary) {
         do {
+            let hadResume = stateSlots(game).contains(SaveStateStore.autoSlot)
             switch try importSave(file, into: game, move: false) {
-            case .added: summary.savesAdded.append(game.title)
+            case .added:
+                summary.savesAdded.append(game.title)
+                if hadResume, !stateSlots(game).contains(SaveStateStore.autoSlot) { summary.resumeCleared.append(game.title) }
             case .same: summary.savesUnchanged.append(game.title)
             case .needsChoice: summary.savesToChoose.append(game.title)
             case .unavailable: summary.skipped.append("\(game.title): close the game, then import its save again")

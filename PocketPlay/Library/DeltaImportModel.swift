@@ -17,6 +17,8 @@ struct DeltaCandidate: Identifiable, Equatable {
     var gameID: String?
     var selected: Bool
     var note: String?
+    /// Named by Delta's id for the game, so the name says nothing.
+    var isHashName: Bool { DeltaSave.gameHash(inName: name) != nil }
 }
 
 /// Settings › Import from Delta: reads what was picked into a list the player can check,
@@ -143,6 +145,8 @@ final class DeltaImportModel: ObservableObject {
         for candidate in candidates where candidate.selected {
             guard let sha1 = candidate.gameID, let game = library.game(sha1: sha1) else { continue }
             library.give(candidate.file, name: candidate.name, to: game, into: &result)
+            // Delta's id for this game is now known: the next import knows it too.
+            if let hash = DeltaSave.gameHash(inName: candidate.name), hash != sha1 { DeltaSave.remember(hash, as: sha1) }
             library.removeLeftoverCopies(of: candidate.file)
         }
         library.refreshFilesFolder()
