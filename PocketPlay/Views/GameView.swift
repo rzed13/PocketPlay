@@ -349,11 +349,13 @@ struct GameView: View {
         createSession()
     }
 
-    /// The controller's Fast Forward input: normal speed ↔ double speed.
+    /// The controller's Fast Forward input: normal → 2x → 4x → normal, as the pause menu's does
+    /// (2x at most while Battery Saver is holding speed down).
     private func toggleFastForward() {
         guard let session else { return }
-        session.speed = session.speed > 1 ? 1 : 2
-        showToast(session.speed > 1 ? "Fast Forward 2x" : "Normal Speed")
+        session.speed = EmulatorSession.nextSpeed(after: session.speed)
+        if session.slowMotion && session.speed > 1 { session.slowMotion = false }
+        showToast(session.speed > 1 ? "Fast Forward \(session.speed)x" : "Normal Speed")
     }
 
     private func attach(_ current: RunningGame.Current) {
