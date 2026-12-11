@@ -27,7 +27,8 @@ final class DeltaImportModel: ObservableObject {
     @Published private(set) var skipped: [String] = []
     @Published private(set) var scanning = false
     @Published private(set) var importing = false
-    @Published var summary: ImportSummary?
+    /// What the last import did, kept on screen until the next one (or leaving the page).
+    @Published var result: ImportSummary?
     private var scratch: URL?
 
     var readyCount: Int { candidates.filter { $0.selected && $0.gameID != nil }.count }
@@ -35,6 +36,7 @@ final class DeltaImportModel: ObservableObject {
     /// Reads the picked files, folders and archives. Files in iCloud are downloaded first.
     func scan(_ urls: [URL], library: GameLibrary) {
         discard()
+        result = nil
         let folder = library.incomingFolder.appendingPathComponent("Delta-\(UUID().uuidString)", isDirectory: true)
         scratch = folder
         scanning = true
@@ -43,6 +45,8 @@ final class DeltaImportModel: ObservableObject {
             guard let self else { return }
             self.scanning = false
             self.skipped = found.skipped
+            // Nothing to tick: say why, rather than showing nothing.
+            if found.files.isEmpty { self.result = ImportSummary(skipped: found.skipped) }
             self.candidates = Self.checked(found.files.map { file in
                 DeltaCandidate(file: file.url, name: file.name, size: file.size, modified: file.modified, gameID: nil, selected: false)
             }.map { candidate in
@@ -139,11 +143,12 @@ final class DeltaImportModel: ObservableObject {
         for candidate in candidates where candidate.selected {
             guard let sha1 = candidate.gameID, let game = library.game(sha1: sha1) else { continue }
             library.give(candidate.file, name: candidate.name, to: game, into: &result)
+            library.removeLeftoverCopies(of: candidate.file)
         }
         library.refreshFilesFolder()
         importing = false
-        summary = result
         discard()
+        self.result = result
     }
 
     /// Forgets the list and deletes the scratch copies.

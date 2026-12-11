@@ -343,6 +343,14 @@ extension GameLibrary {
             }
             guard (try? replaceFile(at: current, with: imported)) != nil else { return false }
         }
+        // The save that isn't used is kept in Sync Backups, as the one that was replaced is.
+        if !useImported, let game = game(sha1: pending.gameID), fm.fileExists(atPath: imported.path) {
+            let folder = backupsFolder
+                .appendingPathComponent(SyncEngine.stampFormatter.string(from: Date()) + " Imported", isDirectory: true)
+                .appendingPathComponent(Self.safeName(game.title), isDirectory: true)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? fm.copyItem(at: imported, to: unusedURL(in: folder, named: "Not used - " + baseName(game) + ".sav"))
+        }
         try? fm.removeItem(at: imported)
         pendingSaveImports.removeAll { $0.gameID == pending.gameID }
         SaveImport.save(pendingSaveImports, to: importsFolder)

@@ -11,7 +11,7 @@ struct LibraryView: View {
     @EnvironmentObject fileprivate var running: RunningGame
     @EnvironmentObject fileprivate var sync: SaveSyncManager
     @State private var showingImporter = false
-    @State private var showingSettings = false
+    @State fileprivate var showingSettings = false
     @State private var importSummary: ImportSummary?
     @State fileprivate var playing: Game?
     /// A conflicted game tapped to play: asks which copy to keep first.
@@ -308,7 +308,7 @@ struct LibraryView: View {
                 Text(warning.message)
             }
             .confirmationDialog(nextImport.map { "Use the save you added for \($0.title)?" } ?? "",
-                                isPresented: Binding(get: { nextImport != nil && playing == nil },
+                                isPresented: Binding(get: { nextImport != nil && playing == nil && !showingSettings },
                                                      set: { _ in }),
                                 titleVisibility: .visible, presenting: nextImport) { pending in
                 Button("Use \(pending.droppedName)") { library.resolveImport(pending, useImported: true) }
@@ -734,7 +734,7 @@ private struct SaveDialogs: ViewModifier {
             } message: {
                 Text("The game starts from the beginning next time. A copy is kept in Saves > Sync Backups. With sync on, it's deleted on your other devices too, and Save Sync › ROMs › Recently Deleted can bring it back for 30 days.")
             }
-            .sheet(isPresented: Binding(get: { view.nextUnmatched != nil && view.playing == nil && view.nextImport == nil },
+            .sheet(isPresented: Binding(get: { view.nextUnmatched != nil && view.playing == nil && view.nextImport == nil && !view.showingSettings },
                                         set: { if !$0, let url = view.nextUnmatched { view.postponedUnmatched.insert(url) } })) {
                 if let url = view.nextUnmatched {
                     NavigationStack {

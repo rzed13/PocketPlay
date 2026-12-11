@@ -22,6 +22,37 @@ struct DeltaImportView: View {
             } footer: {
                 Text("Pick save files (.sav, .srm, .dsv), a folder of them, or a .zip. You see each save with its game's name before anything is imported. Saves are matched by the game's fingerprint (Delta Sync names), then by file name; any left over you match yourself.")
             }
+            if let result = model.result {
+                Section {
+                    Label(result.isEmpty ? "Nothing to Import" : result.title,
+                          systemImage: result.needsAnswer ? "questionmark.circle.fill" : "checkmark.circle.fill")
+                        .font(.headline)
+                    Text(message).font(.subheadline)
+                    Button("Dismiss") { model.result = nil }
+                } header: {
+                    Text("Last Import")
+                }
+            }
+            if !library.pendingSaveImports.isEmpty {
+                Section {
+                    ForEach(library.pendingSaveImports) { pending in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(pending.title).font(.headline)
+                            Text("Already has a save. Keep it, or use \(pending.droppedName)? The one you don't use is copied to Sync Backups.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            HStack {
+                                Button("Keep Current Save") { choose(pending, useImported: false) }
+                                Spacer()
+                                Button("Use Imported Save") { choose(pending, useImported: true) }.bold()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } header: {
+                    Text("Choose a Save")
+                }
+            }
             if model.scanning {
                 Section { HStack { ProgressView(); Text("Reading saves…").padding(.leading, 8) } }
             }
@@ -61,23 +92,27 @@ struct DeltaImportView: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): model.scan(urls, library: library)
-            case .failure(let error): model.summary = ImportSummary(skipped: [error.localizedDescription])
+            case .failure(let error): model.result = ImportSummary(skipped: [error.localizedDescription])
             }
         }
         .onDisappear { model.discard() }
-        .alert(model.summary.map { $0.isEmpty ? "Nothing to Import" : $0.title } ?? "",
-               isPresented: Binding(get: { model.summary != nil }, set: { if !$0 { model.summary = nil } })) {
-            Button("OK") { model.summary = nil }
+        .alert("\(gameOpen ?? "The game") is open", isPresented: Binding(get: { gameOpen != nil }, set: { if !$0 { gameOpen = nil } })) {
+            Button("OK") { gameOpen = nil }
         } message: {
-            Text(message)
+            Text("Close the game first, then choose its save.")
         }
     }
 
     private var message: String {
-        guard let summary = model.summary else { return "" }
+        guard let summary = model.result else { return "" }
         if summary.isEmpty { return "No save files were found in what you picked." }
-        // Settings covers the library, which is where the questions are asked.
-        return summary.message + (summary.needsAnswer ? "\n\nTap Done to go back to the library." : "")
+        return summary.message
+    }
+
+    @State private var gameOpen: String?
+
+    private func choose(_ pending: SaveImport, useImported: Bool) {
+        if !library.resolveImport(pending, useImported: useImported) { gameOpen = pending.title }
     }
 
     private var games: [Game] {

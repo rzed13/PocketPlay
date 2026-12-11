@@ -91,6 +91,19 @@ extension GameLibrary {
         }
     }
 
+    /// An earlier version copied saves it couldn't match into the Files app's Saves folder
+    /// ("Delta Save <hash>.sav", or the save's own name) to ask about them. Once the player has
+    /// given that very save to a game, the copy is removed so it isn't asked about again.
+    func removeLeftoverCopies(of file: URL) {
+        let fm = FileManager.default
+        guard let hash = try? FileHash.sha256(of: file) else { return }
+        for name in (try? fm.contentsOfDirectory(atPath: savesFolder.path)) ?? [] where name.hasPrefix("Delta Save ") {
+            let copy = savesFolder.appendingPathComponent(name)
+            if (try? FileHash.sha256(of: copy)) == hash { try? fm.removeItem(at: copy) }
+        }
+        unmatchedSaves.removeAll { !fm.fileExists(atPath: $0.path) }
+    }
+
     /// The game a save file belongs to: Delta Sync's SHA-1 in its name, else its name.
     func deltaMatch(_ file: URL, name: String) -> Game? {
         DeltaSave.gameHash(inName: name).flatMap { game(sha1: $0) } ?? matchingGame(for: file)

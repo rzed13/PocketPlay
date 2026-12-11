@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.10.5",
+    "notes": [
+      "Import from Delta keeps its result on the page: what was imported to which game, what needs your choice, and what was skipped and why, until you dismiss it. It used to show only a quick alert.",
+      "The \"which game is this save for?\" and \"use the save you added?\" questions now wait until you close Settings, instead of flashing behind it. A leftover copy of a save you've since given to a game is cleaned up so it isn't asked about again.",
+      "When an imported save is for a game that already has one, you choose right there on the Import from Delta page: Keep Current Save or Use Imported Save. Whichever you don't use is copied to Sync Backups."
+    ]
+  },
+  {
     "version": "0.10.4",
     "notes": [
       "Import from Delta now shows what it found before importing: each save with its game's name (not a hash), its console, size and date. Tick the ones you want, and pick the game yourself for any it couldn't match. If two saves are for the same game, only the newer one is ticked.",

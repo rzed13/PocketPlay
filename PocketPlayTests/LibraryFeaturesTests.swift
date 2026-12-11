@@ -391,6 +391,16 @@ final class LibraryFeaturesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), first)
         XCTAssertEqual(library.pendingSaveImports.count, 1)
 
+        // Keeping the current one backs the unused imported one up, and clears the question.
+        let keeper = library.pendingSaveImports[0]
+        XCTAssertTrue(library.resolveImport(keeper, useImported: false))
+        XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), first)
+        XCTAssertTrue(library.pendingSaveImports.isEmpty)
+        let kept = (try? FileManager.default.subpathsOfDirectory(atPath: library.backupsFolder.path)) ?? []
+        XCTAssertTrue(kept.contains { $0.hasSuffix("Not used - QUEST.sav") }, "\(kept)")
+        summary = library.importItems([second])
+        XCTAssertEqual(summary.savesToChoose, ["QUEST"])
+
         // Choosing the imported one backs the old one up.
         XCTAssertTrue(library.resolveImport(library.pendingSaveImports[0], useImported: true))
         XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), other)
@@ -433,6 +443,10 @@ final class LibraryFeaturesTests: XCTestCase {
         try Data(repeating: 3, count: 2048).write(to: stranger)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -172_800)], ofItemAtPath: stranger.path)
         try Data("state".utf8).write(to: picked.appendingPathComponent("Quest.svs"))
+        // A copy left by 0.10.3 for the unmatched save, which would otherwise be asked about again.
+        try FileManager.default.createDirectory(at: library.savesFolder, withIntermediateDirectories: true)
+        let leftover = library.savesFolder.appendingPathComponent("Delta Save bbbbbbbb.sav")
+        try Data(repeating: 2, count: 2048).write(to: leftover)
         let model = DeltaImportModel()
         model.scan([picked], library: library)
         for _ in 0..<100 where model.scanning || model.candidates.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
@@ -444,9 +458,23 @@ final class LibraryFeaturesTests: XCTestCase {
         model.setGame(sha1, for: unknown.id)
         XCTAssertEqual(model.readyCount, 1, "still one save for the game: the newest")
         model.importSelected(into: library)
-        XCTAssertEqual(model.summary?.savesAdded, ["QUEST"])
+        XCTAssertEqual(model.result?.savesAdded, ["QUEST"])
         XCTAssertEqual(try Data(contentsOf: library.saveURL(for: game)), Data(repeating: 2, count: 2048))
         XCTAssertTrue(model.candidates.isEmpty)
+        XCTAssertEqual(model.result?.title, "1 Save Imported", "the result stays for the page to show")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: leftover.path), "the same save, left over, is cleaned up")
+    }
+
+    func testNothingFoundIsSaidRatherThanShownAsAnEmptyPage() async throws {
+        let library = makeLibrary()
+        let picked = folder.appendingPathComponent("Nothing", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: picked.appendingPathComponent("notes.txt"))
+        let model = DeltaImportModel()
+        model.scan([picked], library: library)
+        for _ in 0..<100 where model.scanning || model.result == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(model.candidates.isEmpty)
+        XCTAssertEqual(model.result?.skipped.count, 1)
     }
 
     func testSavesInAZipAndSrmFilesAreFound() throws {

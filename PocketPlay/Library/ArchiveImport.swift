@@ -54,7 +54,7 @@ struct ImportSummary: Equatable {
         if !savesUnchanged.isEmpty { lines.append("Already had this save: " + Self.list(savesUnchanged)) }
         if !savesToChoose.isEmpty {
             lines.append("These games already have a different save: " + Self.list(savesToChoose)
-                         + ".\nBack in the library you choose which to keep. A save that gets replaced is copied to Sync Backups first.")
+                         + ".\nYou choose which to keep. The one you don't use is copied to Sync Backups.")
         }
         if !savesUnmatched.isEmpty {
             lines.append("No game in your library matches: " + Self.list(savesUnmatched)
