@@ -278,7 +278,7 @@ extension GameLibrary {
                 throw SyncError.server("The save couldn't be copied.")
             }
             outcome = .added
-            clearResumePoint(of: game, backupTo: processed)
+            clearStates(of: game, backupTo: processed)
         } else if try FileHash.sha256(of: current) != FileHash.sha256(of: url) {
             try fm.createDirectory(at: importsFolder, withIntermediateDirectories: true)
             try replaceFile(at: importsFolder.appendingPathComponent(sha1 + ".sav"), with: url)
@@ -327,26 +327,29 @@ extension GameLibrary {
         }
     }
 
-    /// A game resumes from its resume point (see Settings › Resume), which holds the memory of the
-    /// old save: left alone it would play on from there and write that over the save just brought
-    /// in. So a new save sets the resume point aside (a copy goes to Sync Backups) and the game
-    /// starts fresh from the save. Returns whether there was one.
+    /// A save brought in from elsewhere starts the game afresh: its resume point holds the memory of
+    /// the old save (left alone, the game would play on from there and write that over the new save),
+    /// and its save states belong to the old one too. So all of the game's states, the resume point
+    /// included, are set aside: a copy of each goes to Sync Backups (not erased), and sync is told to
+    /// delete them everywhere so the cloud's copies can't come back. Cheats, settings and patches
+    /// stay. Returns how many states there were.
     @discardableResult
-    func clearResumePoint(of game: Game, backupTo folder: URL) -> Bool {
+    func clearStates(of game: Game, backupTo folder: URL) -> Int {
         let fm = FileManager.default
         let states = statesFolderURL(for: game)
-        let prefix = "slot-\(SaveStateStore.autoSlot)."
-        let names = ((try? fm.contentsOfDirectory(atPath: states.path)) ?? []).filter { $0.hasPrefix(prefix) }
-        guard !names.isEmpty, let sha1 = game.sha1 else { return false }
-        let backup = folder.appendingPathComponent("Resume Point", isDirectory: true)
+        let slots = stateSlots(game)
+        let names = ((try? fm.contentsOfDirectory(atPath: states.path)) ?? []).filter { $0.hasPrefix("slot-") }
+        guard !names.isEmpty, let sha1 = game.sha1 else { return 0 }
+        let backup = folder.appendingPathComponent("Save States", isDirectory: true)
         try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
         for name in names {
             try? fm.copyItem(at: states.appendingPathComponent(name), to: unusedURL(in: backup, named: name))
             try? fm.removeItem(at: states.appendingPathComponent(name))
         }
-        // Always told to sync: a copy of the old one in the cloud must not come back.
-        deletions.add([.state(sha1, slot: SaveStateStore.autoSlot)])
-        return true
+        // Always told to sync, whatever Settings says about deleting everywhere.
+        deletions.add(slots.map { .state(sha1, slot: $0) })
+        refreshFilesFolder()
+        return slots.count
     }
 
     /// The player's choice for a dropped save. Returns false if the game is open.
@@ -365,7 +368,7 @@ extension GameLibrary {
                 try? fm.copyItem(at: current, to: unusedURL(in: folder, named: "Replaced - " + baseName(game) + ".sav"))
             }
             guard (try? replaceFile(at: current, with: imported)) != nil else { return false }
-            clearResumePoint(of: game, backupTo: backupsFolder
+            clearStates(of: game, backupTo: backupsFolder
                 .appendingPathComponent(SyncEngine.stampFormatter.string(from: Date()) + " Imported", isDirectory: true)
                 .appendingPathComponent(Self.safeName(game.title), isDirectory: true))
         }

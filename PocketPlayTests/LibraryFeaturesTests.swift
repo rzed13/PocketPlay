@@ -480,7 +480,7 @@ final class LibraryFeaturesTests: XCTestCase {
         XCTAssertEqual(model.result?.skipped.count, 1)
     }
 
-    func testImportingASaveSetsTheResumePointAsideAndKeepsOtherStates() throws {
+    func testImportingASaveClearsAllStatesIntoSyncBackups() throws {
         let library = makeLibrary()
         let game = try addGame(library, title: "QUEST")
         let states = library.statesFolder(for: game)
@@ -491,13 +491,14 @@ final class LibraryFeaturesTests: XCTestCase {
         try Data(repeating: 9, count: 2048).write(to: url)
         let summary = library.importItems([url])
         XCTAssertEqual(summary.savesAdded, ["QUEST"])
-        XCTAssertEqual(summary.resumeCleared, ["QUEST"])
-        XCTAssertTrue(summary.message.contains("Resume point set aside"))
-        XCTAssertFalse(library.stateSlots(game).contains(0), "no resume point: a cold start loads the save")
-        XCTAssertTrue(library.stateSlots(game).contains(3), "the player's own states stay")
+        XCTAssertEqual(summary.statesCleared, ["QUEST (2)"])
+        XCTAssertTrue(summary.message.contains("Save states and resume point cleared"))
+        XCTAssertTrue(library.stateSlots(game).isEmpty, "no resume point or states: a cold start loads the save")
         let backups = (try? FileManager.default.subpathsOfDirectory(atPath: library.backupsFolder.path)) ?? []
-        XCTAssertTrue(backups.contains { $0.hasSuffix("Resume Point/slot-0.ss") }, "\(backups)")
+        XCTAssertTrue(backups.contains { $0.hasSuffix("Save States/slot-0.ss") }, "\(backups)")
+        XCTAssertTrue(backups.contains { $0.hasSuffix("Save States/slot-3.ss") }, "your own states are kept, not erased")
         XCTAssertTrue(library.deletions.all.keys.contains { $0.kind == .state && $0.slot == 0 }, "sync won't bring it back")
+        XCTAssertTrue(library.deletions.all.keys.contains { $0.kind == .state && $0.slot == 3 })
 
         // Choosing the imported save over an existing one does the same.
         try Data("newer memory".utf8).write(to: states.appendingPathComponent("slot-0.ss"))
@@ -505,9 +506,10 @@ final class LibraryFeaturesTests: XCTestCase {
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         try Data(repeating: 8, count: 2048).write(to: other.appendingPathComponent("QUEST.sav"))
         XCTAssertEqual(library.importItems([other]).savesToChoose, ["QUEST"])
-        XCTAssertTrue(library.stateSlots(game).contains(0), "nothing changes until the player chooses")
+        try Data("mine again".utf8).write(to: states.appendingPathComponent("slot-5.ss"))
+        XCTAssertEqual(library.stateSlots(game).count, 2, "nothing changes until the player chooses")
         XCTAssertTrue(library.resolveImport(library.pendingSaveImports[0], useImported: true))
-        XCTAssertFalse(library.stateSlots(game).contains(0))
+        XCTAssertTrue(library.stateSlots(game).isEmpty, "choosing the imported save clears the states too")
     }
 
     func testAnUnknownDeltaIdIsRememberedOnceTheGameIsPicked() async throws {

@@ -115,11 +115,11 @@ extension GameLibrary {
     /// Gives a game a save and records what happened (see `importSave` for when it asks first).
     func give(_ file: URL, name: String, to game: Game, into summary: inout ImportSummary) {
         do {
-            let hadResume = stateSlots(game).contains(SaveStateStore.autoSlot)
+            let hadStates = stateSlots(game).count
             switch try importSave(file, into: game, move: false) {
             case .added:
                 summary.savesAdded.append(game.title)
-                if hadResume, !stateSlots(game).contains(SaveStateStore.autoSlot) { summary.resumeCleared.append(game.title) }
+                if hadStates > 0, stateSlots(game).isEmpty { summary.statesCleared.append("\(game.title) (\(hadStates))") }
             case .same: summary.savesUnchanged.append(game.title)
             case .needsChoice: summary.savesToChoose.append(game.title)
             case .unavailable: summary.skipped.append("\(game.title): close the game, then import its save again")

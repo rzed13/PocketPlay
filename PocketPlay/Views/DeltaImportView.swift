@@ -38,7 +38,7 @@ struct DeltaImportView: View {
                     ForEach(library.pendingSaveImports) { pending in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(pending.title).font(.headline)
-                            Text("Already has a save. Keep it, or use \(pending.droppedName)? The one you don't use is copied to Sync Backups. Using the imported save also sets the game's resume point aside, so it starts from that save.")
+                            Text("Already has a save. Keep it, or use \(pending.droppedName)? The one you don't use is copied to Sync Backups. Using the imported save also clears the game's save states and resume point (copied to Sync Backups).")
                                 .font(.footnote).foregroundStyle(.secondary)
                             HStack {
                                 Button("Keep Current Save") { choose(pending, useImported: false) }
@@ -70,7 +70,7 @@ struct DeltaImportView: View {
                 } header: {
                     Text("Found \(model.candidates.count) \(model.candidates.count == 1 ? "Save" : "Saves")")
                 } footer: {
-                    Text("Tick the saves to import. A save whose game couldn't be found needs you to pick the game.")
+                    Text("Tick the saves to import. A save whose game couldn't be found needs you to pick the game.\n\nImporting a save for a game clears that game's save states and resume point, so it starts from the imported save. They're copied to Sync Backups, not erased.")
                 }
             }
             if !model.skipped.isEmpty && !model.candidates.isEmpty {
@@ -82,8 +82,8 @@ struct DeltaImportView: View {
                 step("3", "Or, if you use Delta Sync with Dropbox or Google Drive, open your Delta folder in Files and pick it whole. The GameSave-… files in it are each game's save.")
             }
             Section("Good to know") {
-                Text("Nothing is replaced behind your back. If a game already has a different save, you choose which to keep, and a save that gets replaced is copied to Files › PocketPlay › Saves › Sync Backups first.")
-                Text("Save states don't come over. Delta's states only work inside Delta, so use the game's own save (saving in the game, not a state) before you export.")
+                Text("Nothing is replaced behind your back. If a game already has a different save, you choose which to keep, and a save that gets replaced is copied to Files › PocketPlay › Saves › Sync Backups first. A game that takes an imported save also has its save states and resume point cleared, copied to Sync Backups the same way.")
+                Text("Delta's save states don't come over. Delta's states only work inside Delta, so use the game's own save (saving in the game, not a state) before you export.")
             }
             .font(.footnote)
         }
@@ -141,6 +141,11 @@ struct DeltaImportView: View {
                 Text(game?.title ?? (candidate.isHashName ? "Unknown game" : candidate.name)).font(.body).lineLimit(2)
                 Text(detail(candidate, game: game)).font(.caption).foregroundStyle(.secondary)
                 if let note = candidate.note { Text(note).font(.caption).foregroundStyle(.orange) }
+                if let game, !library.stateSlots(game).isEmpty, candidate.selected {
+                    let count = library.stateSlots(game).count
+                    Text("Its \(count) save \(count == 1 ? "state" : "states") and resume point will be cleared (copied to Sync Backups).")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 if game != nil, library.hasSave(game!) {
                     Text("This game already has a save. You'll choose which to keep.").font(.caption).foregroundStyle(.secondary)
                 }

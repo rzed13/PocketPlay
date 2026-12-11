@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.7",
+    "notes": [
+      "Importing a save for a game now clears all that game's save states and its resume point, so only the imported save remains and the game starts from it. They're copied to Sync Backups (not erased) and deleted from your other devices' sync. The Import from Delta page tells you before you import, and the Last Import summary lists which games were cleared. Choosing Keep Current Save leaves everything as it was."
+    ]
+  },
+  {
     "version": "0.10.6",
     "notes": [
       "A save you import now takes effect. Games used to resume from their old resume point, which still held the old save's memory and wrote over the imported save. Importing a save (or choosing Use Imported Save) now sets that game's resume point aside, with a copy in Sync Backups, so it starts from the imported save. Save states you made are untouched.",
