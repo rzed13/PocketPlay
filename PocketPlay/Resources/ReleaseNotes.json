@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.2",
+    "notes": [
+      "The soundtrack player is gone: the ♫ button, playing .gbs, .gsf and .spc music, and its lock-screen controls. Any music files you added stay in Files › PocketPlay › Music, untouched."
+    ]
+  },
+  {
     "version": "0.10.1",
     "notes": [
       "Renaming a game no longer closes the app. With iCloud sync on, every rename crashed while moving the game's folder in iCloud Drive to its new name."
